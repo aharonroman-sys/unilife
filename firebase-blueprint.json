@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Registry of appointed moderators for UniLife Algeciras.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe university student profile and living habits for compatibility scoring.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "age": { "type": "number" },
+        "faculty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "barrio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photo": { "type": "string", "maxLength": 160000 },
+        "miiConfig": { "type": "string", "maxLength": 600 },
+        "careerStartAcademicYear": { "type": "number" },
+        "habits": { "type": "object" },
+        "role": { "type": "string", "enum": ["client", "moderator"] },
+        "isBanned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "age", "faculty", "barrio", "habits", "role", "isBanned", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII for a student profile (email, WhatsApp, Instagram).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "instagram": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "HousingListing": {
+      "title": "HousingListing",
+      "description": "Roommate-seeking profile or available room listing in Algeciras.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["seeking", "offering"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "age": { "type": "number" },
+        "faculty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "budget": { "type": "number" },
+        "barrio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "locationName": { "type": "string", "maxLength": 160 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "photo": { "type": "string", "maxLength": 160000 },
+        "bio": { "type": "string", "minLength": 10, "maxLength": 800 },
+        "habits": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "userId", "name", "age", "faculty", "budget", "barrio", "bio", "habits", "status", "createdAt", "updatedAt"]
+    },
+    "HousingContact": {
+      "title": "HousingContact",
+      "description": "Contact handles for a housing listing, readable only by verified authenticated users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "instagram": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "University course in Campus Bahía de Algeciras (UCA).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "centerId": { "type": "string", "enum": ["enfermeria", "derecho", "etsia"] },
+        "degrees": { "type": "array" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "centerId", "degrees", "name", "userId", "status", "createdAt"]
+    },
+    "SubjectReview": {
+      "title": "SubjectReview",
+      "description": "Student review of a professor and course difficulty.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "professor": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "difficulty": { "type": "number" },
+        "passRate": { "type": "number" },
+        "tags": { "type": "array" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectId", "userId", "author", "professor", "difficulty", "passRate", "tags", "comment", "date", "status", "createdAt"]
+    },
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "Shared study notes, summaries, or past exams for a subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["Apuntes", "Resumen", "Exámenes resueltos"] },
+        "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "url": { "type": "string", "minLength": 5, "maxLength": 900000 },
+        "likesCount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectId", "title", "type", "author", "userId", "url", "likesCount", "date", "status", "createdAt"]
+    },
+    "NoteLike": {
+      "title": "NoteLike",
+      "description": "Upvote marker for a study note.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "NoteChunk": {
+      "title": "NoteChunk",
+      "description": "Base64 file chunk for study notes up to 8 MB stored directly in Firestore.",
+      "type": "object",
+      "properties": {
+        "noteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "data": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["noteId", "index", "totalChunks", "mimeType", "fileName", "data", "userId", "createdAt"]
+    },
+    "Meetup": {
+      "title": "Meetup",
+      "description": "University social event or study group in Algeciras.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Deporte", "Grupo de estudio", "Tardeo / Cañas", "Gaming / Juegos de mesa", "Playa / Escapada"] },
+        "datetime": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "maxSpots": { "type": "number" },
+        "attendeesCount": { "type": "number" },
+        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "flagged", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "datetime", "location", "maxSpots", "attendeesCount", "description", "userId", "creatorName", "status", "createdAt"]
+    },
+    "MeetupAttendee": {
+      "title": "MeetupAttendee",
+      "description": "Attendee registration for a meetup.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "joinedAt"]
+    },
+    "LocalSpot": {
+      "title": "LocalSpot",
+      "description": "Student-recommended spot in Algeciras.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Bares y tapas baratas", "Cafeterías para estudiar", "Ocio nocturno", "Copisterías", "Deporte y gimnasios"] },
+        "barrio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "locationName": { "type": "string", "maxLength": 160 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "photo": { "type": "string", "maxLength": 160000 },
+        "price": { "type": "string", "enum": ["€", "€€", "€€€"] },
+        "badge": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "barrio", "price", "badge", "description", "userId", "author", "status", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Client-submitted report for moderator review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetCollection": { "type": "string", "enum": ["housing", "reviews", "notes", "meetups", "spots", "tutors"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 500 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetCollection", "targetId", "targetTitle", "reason", "userId", "reporterName", "status", "createdAt", "updatedAt"]
+    },
+    "TutorOffer": {
+      "title": "TutorOffer",
+      "description": "Private tutoring offer by a student who passed the subject with grade > 6.5/10.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tutorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photo": { "type": "string", "maxLength": 160000 },
+        "centerId": { "type": "string", "enum": ["enfermeria", "derecho", "etsia"] },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "grade": { "type": "number" },
+        "gradeProofPhoto": { "type": "string", "maxLength": 160000 },
+        "pricePerHour": { "type": "number" },
+        "modality": { "type": "string", "enum": ["Presencial en Algeciras", "Online", "Presencial y Online"] },
+        "description": { "type": "string", "minLength": 10, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "tutorName", "centerId", "subjectId", "subjectName", "grade", "pricePerHour", "modality", "description", "status", "createdAt", "updatedAt"]
+    },
+    "TutorContact": {
+      "title": "TutorContact",
+      "description": "Contact handles for a private tutor offer, readable only by verified authenticated users.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "instagram": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Moderator registry documents"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student profiles and habits"
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated student PII"
+    },
+    "/housing/{housingId}": {
+      "schema": { "$ref": "#/entities/HousingListing" },
+      "description": "Housing and roommate listings"
+    },
+    "/housing/{housingId}/contact/details": {
+      "schema": { "$ref": "#/entities/HousingContact" },
+      "description": "Contact handles for housing listings"
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Campus Bahía de Algeciras subjects"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/SubjectReview" },
+      "description": "Professor and course reviews"
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Shared study notes and exams"
+    },
+    "/notes/{noteId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/NoteLike" },
+      "description": "Per-user upvotes on notes"
+    },
+    "/notes/{noteId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/NoteChunk" },
+      "description": "Chunked binary payloads for PDF/DOCX notes up to 8 MB"
+    },
+    "/meetups/{meetupId}": {
+      "schema": { "$ref": "#/entities/Meetup" },
+      "description": "Student meetups and plans"
+    },
+    "/meetups/{meetupId}/attendees/{userId}": {
+      "schema": { "$ref": "#/entities/MeetupAttendee" },
+      "description": "Confirmed attendees for each meetup"
+    },
+    "/spots/{spotId}": {
+      "schema": { "$ref": "#/entities/LocalSpot" },
+      "description": "Recommended student spots in Algeciras"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Moderation queue reports"
+    },
+    "/tutors/{tutorId}": {
+      "schema": { "$ref": "#/entities/TutorOffer" },
+      "description": "Private tutoring offers (tutors only, grade > 6.5)"
+    },
+    "/tutors/{tutorId}/contact/details": {
+      "schema": { "$ref": "#/entities/TutorContact" },
+      "description": "Contact handles for private tutoring offers"
+    }
+  }
+}

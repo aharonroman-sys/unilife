@@ -1,0 +1,6 @@
+{
+  "name": "UniLife Algeciras",
+  "description": "Plataforma universitaria en tiempo real para el Campus Bahía de Algeciras (UCA): pisos y compañeros con compatibilidad de convivencia, apuntes y opiniones de profesores, quedadas, guía local y moderación.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2451 @@
+```html
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#EFF6FF',
+              100: '#DBEAFE',
+              500: '#3B82F6',
+              600: '#2563EB',
+              700: '#1D4ED8',
+            },
+            surface: '#F8FAFC'
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            display: ['Plus Jakarta Sans', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      background-color: #F8FAFC;
+      color: #0F172A;
+      font-family: 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    h1, h2, h3, .font-display {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .safe-bottom {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.22s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#F8FAFC]">
+
+  <!-- TOP NAVIGATION BAR -->
+  <header class="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200/80 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <!-- Brand -->
+      <button onclick="app.navigate('pisos')" class="flex items-center gap-2.5 text-left group">
+        <div class="w-10 h-10 rounded-xl bg-[#2563EB] text-white flex items-center justify-center shadow-md shadow-blue-600/20 group-hover:scale-105 transition">
+          <i data-lucide="graduation-cap" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="font-display font-extrabold text-lg tracking-tight text-slate-900">UniLife</span>
+            <span class="font-display font-extrabold text-lg tracking-tight text-[#2563EB]">Algeciras</span>
+          </div>
+          <p class="text-[11px] font-medium text-slate-500 -mt-1">Campus Bahía de Algeciras · UCA</p>
+        </div>
+      </button>
+
+      <!-- Desktop Navigation -->
+      <nav class="hidden md:flex items-center gap-1 bg-slate-100/80 p-1 rounded-2xl border border-slate-200/60" id="desktop-nav">
+        <button data-tab="pisos" onclick="app.navigate('pisos')" class="nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i data-lucide="home" class="w-4 h-4"></i> Pisos y Compis
+        </button>
+        <button data-tab="academia" onclick="app.navigate('academia')" class="nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i data-lucide="book-open" class="w-4 h-4"></i> Academia
+        </button>
+        <button data-tab="quedadas" onclick="app.navigate('quedadas')" class="nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i data-lucide="users" class="w-4 h-4"></i> Quedadas
+        </button>
+        <button data-tab="guia" onclick="app.navigate('guia')" class="nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i data-lucide="map-pin" class="w-4 h-4"></i> Guía Local
+        </button>
+        <button data-tab="perfil" onclick="app.navigate('perfil')" class="nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2">
+          <i data-lucide="user" class="w-4 h-4"></i> Mi Perfil
+        </button>
+      </nav>
+
+      <!-- Auth / Status Right -->
+      <div class="flex items-center gap-2.5">
+        <span id="firebase-badge" onclick="app.openModal('firebase-modal')" class="hidden sm:inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition" title="Estado de conexión Firebase">
+          <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> Conectando...
+        </span>
+        <div id="header-auth-area"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-28 md:pb-12">
+    <div id="app-content" class="animate-fade-in"></div>
+  </main>
+
+  <!-- MOBILE BOTTOM NAVIGATION -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom shadow-[0_-4px_20px_rgba(15,23,42,0.06)]">
+    <div class="grid grid-cols-5 h-16">
+      <button data-tab="pisos" onclick="app.navigate('pisos')" class="nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition">
+        <i data-lucide="home" class="w-5 h-5"></i>
+        <span>Pisos</span>
+      </button>
+      <button data-tab="academia" onclick="app.navigate('academia')" class="nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition">
+        <i data-lucide="book-open" class="w-5 h-5"></i>
+        <span>Academia</span>
+      </button>
+      <button data-tab="quedadas" onclick="app.navigate('quedadas')" class="nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition">
+        <i data-lucide="users" class="w-5 h-5"></i>
+        <span>Quedadas</span>
+      </button>
+      <button data-tab="guia" onclick="app.navigate('guia')" class="nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition">
+        <i data-lucide="map-pin" class="w-5 h-5"></i>
+        <span>Guía</span>
+      </button>
+      <button data-tab="perfil" onclick="app.navigate('perfil')" class="nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition">
+        <i data-lucide="user" class="w-5 h-5"></i>
+        <span>Perfil</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-container" class="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <!-- MODALS ROOT -->
+  <div id="modals-root"></div>
+
+  <!-- FIREBASE & APPLICATION SCRIPT -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import { getFirestore, collection, doc, setDoc, getDoc, updateDoc, deleteDoc, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+    // =========================================================================
+    // 1. CONFIGURACIÓN DE FIREBASE (Proyecto: unilife-algeciras)
+    // =========================================================================
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyB31_Yk_Mz3YNHQi3F2DRce2CXwSLglSME",
+      authDomain: "unilife-algeciras.firebaseapp.com",
+      projectId: "unilife-algeciras",
+      storageBucket: "unilife-algeciras.firebasestorage.app",
+      messagingSenderId: "1065108164239",
+      appId: "1:1065108164239:web:c17a9e996ae73676686afa",
+      measurementId: "G-YLGQZ36V8J"
+    };
+
+    function getSavedFirebaseConfig() {
+      try {
+        const saved = localStorage.getItem('unilife_firebase_config');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && parsed.apiKey && !parsed.apiKey.startsWith("TU_API_KEY")) {
+            return parsed;
+          }
+        }
+      } catch (e) {}
+      return DEFAULT_FIREBASE_CONFIG;
+    }
+
+    const activeConfig = getSavedFirebaseConfig();
+    const isFirebaseConfigured = activeConfig && activeConfig.apiKey && !activeConfig.apiKey.startsWith("TU_API_KEY");
+
+    let fbApp = null, fbAuth = null, fbDb = null, fbStorage = null;
+
+    if (isFirebaseConfigured) {
+      try {
+        fbApp = initializeApp(activeConfig);
+        fbAuth = getAuth(fbApp);
+        fbDb = getFirestore(fbApp);
+        fbStorage = getStorage(fbApp);
+      } catch (err) {
+        console.error("Error inicializando Firebase:", err);
+      }
+    }
+
+    // =========================================================================
+    // 2. DATOS MAESTROS DEL CAMPUS BAHÍA DE ALGECIRAS (UCA)
+    // =========================================================================
+    const BARRIOS = [
+      "Campus / Capitán Ontañón",
+      "Getares",
+      "Centro",
+      "San José Artesano",
+      "El Rinconcillo",
+      "La Bajadilla"
+    ];
+
+    const HABITS_OPTIONS = {
+      ritmo: ["Búho nocturno", "Madrugador", "Estudio en biblioteca"],
+      ambiente: ["Súper tranquilo", "Sociable y visitas", "Nos gusta hacer planes juntos"],
+      orden: ["Muy estricto", "Normal", "Relajado"],
+      otros: ["No fumador", "Acepta mascotas", "Deporte"]
+    };
+
+    const ACADEMIC_CENTERS = [
+      {
+        id: "enfermeria",
+        name: "Facultad de Enfermería (Getares)",
+        shortName: "Enfermería",
+        icon: "heart-pulse",
+        color: "rose",
+        degrees: ["Grado en Enfermería"]
+      },
+      {
+        id: "derecho",
+        name: "Facultad de Derecho y Relaciones Laborales",
+        shortName: "Derecho y RRLL",
+        icon: "scale",
+        color: "indigo",
+        degrees: [
+          "Grado en Derecho",
+          "Grado en Relaciones Laborales y RRHH",
+          "Doble Grado Derecho-RRLL"
+        ]
+      },
+      {
+        id: "etsia",
+        name: "Escuela Técnica Superior de Ingeniería de Algeciras (ETSIA) y ADE",
+        shortName: "ETSIA y ADE",
+        icon: "cpu",
+        color: "blue",
+        degrees: [
+          "Ingeniería Mecánica",
+          "Ingeniería Eléctrica",
+          "Ingeniería Electrónica Industrial",
+          "Ingeniería en Tecnologías Industriales",
+          "Ingeniería Civil",
+          "Ingeniería en Energías Renovables",
+          "Administración y Dirección de Empresas (ADE)"
+        ]
+      }
+    ];
+
+    const INITIAL_SUBJECTS = [
+      // Centro 1: Enfermería (Getares)
+      { id: "enf-1", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Anatomía Humana" },
+      { id: "enf-2", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Bioquímica y Fisiología Básica" },
+      { id: "enf-3", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Bases Teóricas y Metodológicas de los Cuidados" },
+      { id: "enf-4", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Fisiopatología" },
+      { id: "enf-5", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Bioestadística" },
+      { id: "enf-6", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Alimentación y Nutrición" },
+      { id: "enf-7", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Farmacología" },
+      { id: "enf-8", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Enfermería del Adulto I y II" },
+      { id: "enf-9", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Enfermería Familiar y Comunitaria" },
+      { id: "enf-10", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Enfermería de la Infancia y Adolescencia" },
+      { id: "enf-11", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Atención al Paciente Crítico" },
+      { id: "enf-12", centerId: "enfermeria", degrees: ["Grado en Enfermería"], name: "Practicum" },
+
+      // Centro 2: Derecho y RRLL
+      { id: "der-1", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Constitucional I y II" },
+      { id: "der-2", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Romano" },
+      { id: "der-3", centerId: "derecho", degrees: ["Grado en Derecho", "Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL"], name: "Teoría del Derecho" },
+      { id: "der-4", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Civil (I-IV)" },
+      { id: "der-5", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Penal (I-II)" },
+      { id: "der-6", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Administrativo" },
+      { id: "der-7", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Mercantil" },
+      { id: "der-8", centerId: "derecho", degrees: ["Grado en Derecho", "Doble Grado Derecho-RRLL"], name: "Derecho Procesal" },
+      { id: "der-9", centerId: "derecho", degrees: ["Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL", "Grado en Derecho"], name: "Derecho del Trabajo I y II" },
+      { id: "der-10", centerId: "derecho", degrees: ["Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL"], name: "Derecho de la Seguridad Social" },
+      { id: "der-11", centerId: "derecho", degrees: ["Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL"], name: "Dirección y Gestión de Recursos Humanos" },
+      { id: "der-12", centerId: "derecho", degrees: ["Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL"], name: "Organización del Trabajo" },
+      { id: "der-13", centerId: "derecho", degrees: ["Grado en Relaciones Laborales y RRHH", "Doble Grado Derecho-RRLL"], name: "Prevención de Riesgos Laborales" },
+
+      // Centro 3: ETSIA y ADE
+      { id: "ets-1", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Cálculo" },
+      { id: "ets-2", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Álgebra y Geometría" },
+      { id: "ets-3", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Ampliación de Matemáticas" },
+      { id: "ets-4", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Física I y II" },
+      { id: "ets-5", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Expresión Gráfica y Dibujo Técnico" },
+      { id: "ets-6", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Fundamentos de Informática" },
+      { id: "ets-7", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería en Tecnologías Industriales", "Ingeniería en Energías Renovables"], name: "Termotecnia" },
+      { id: "ets-8", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Mecánica de Fluidos" },
+      { id: "ets-9", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil"], name: "Elasticidad y Resistencia de Materiales" },
+      { id: "ets-10", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería en Tecnologías Industriales"], name: "Teoría de Máquinas y Mecanismos" },
+      { id: "ets-11", centerId: "etsia", degrees: ["Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales", "Ingeniería en Energías Renovables"], name: "Electrotecnia" },
+      { id: "ets-12", centerId: "etsia", degrees: ["Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales"], name: "Electrónica" },
+      { id: "ets-13", centerId: "etsia", degrees: ["Ingeniería Eléctrica", "Ingeniería Electrónica Industrial", "Ingeniería en Tecnologías Industriales"], name: "Automática" },
+      { id: "ets-14", centerId: "etsia", degrees: ["Ingeniería Mecánica", "Ingeniería en Tecnologías Industriales", "Ingeniería Civil"], name: "Ciencia de los Materiales" },
+      { id: "ets-15", centerId: "etsia", degrees: ["Ingeniería Civil", "Ingeniería Mecánica"], name: "Teoría y Cálculo de Estructuras" },
+      { id: "ets-16", centerId: "etsia", degrees: ["Ingeniería Civil", "Ingeniería en Energías Renovables"], name: "Hidráulica" },
+      { id: "ets-17", centerId: "etsia", degrees: ["Ingeniería en Energías Renovables", "Ingeniería Eléctrica", "Ingeniería en Tecnologías Industriales"], name: "Energías Renovables" },
+      { id: "ets-18", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)", "Ingeniería en Tecnologías Industriales"], name: "Economía" },
+      { id: "ets-19", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Fundamentos de Contabilidad" },
+      { id: "ets-20", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Contabilidad Financiera" },
+      { id: "ets-21", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Introducción al Marketing" },
+      { id: "ets-22", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Dirección Estratégica" },
+      { id: "ets-23", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Dirección Financiera" },
+      { id: "ets-24", centerId: "etsia", degrees: ["Administración y Dirección de Empresas (ADE)"], name: "Econometría" }
+    ];
+
+    // =========================================================================
+    // 3. DATOS INICIALES DE PRUEBA (SEED DATA)
+    // =========================================================================
+    const SEED_DATA = {
+      housing: [
+        {
+          id: "h-1",
+          type: "seeking",
+          userId: "seed-u1",
+          name: "Lucía Romero",
+          age: 20,
+          faculty: "Enfermería (Getares)",
+          budget: 270,
+          barrio: "Getares",
+          photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80",
+          bio: "Paso a 3º de Enfermería. Busco piso cerca de la facultad o bien comunicado con el autobús. Me gusta estudiar en casa tranquila y salir a correr por el paseo.",
+          habits: {
+            ritmo: "Madrugador",
+            ambiente: "Súper tranquilo",
+            orden: "Muy estricto",
+            otros: ["No fumador", "Deporte"]
+          },
+          whatsapp: "34600112233",
+          instagram: "lucia.romero.uca",
+          createdAt: Date.now() - 86400000 * 3
+        },
+        {
+          id: "h-2",
+          type: "seeking",
+          userId: "seed-u2",
+          name: "Hugo Morales",
+          age: 21,
+          faculty: "Ingeniería Mecánica (ETSIA)",
+          budget: 250,
+          barrio: "Campus / Capitán Ontañón",
+          photo: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80",
+          bio: "Estudio en la ETSIA y suelo pasar las tardes en la biblioteca del Campus. Busco compis majos para compartir piso en Ontañón o Centro.",
+          habits: {
+            ritmo: "Estudio en biblioteca",
+            ambiente: "Nos gusta hacer planes juntos",
+            orden: "Normal",
+            otros: ["No fumador", "Deporte"]
+          },
+          whatsapp: "34611223344",
+          instagram: "hugom_etsia",
+          createdAt: Date.now() - 86400000 * 2
+        },
+        {
+          id: "h-3",
+          type: "seeking",
+          userId: "seed-u3",
+          name: "Marta Sánchez",
+          age: 19,
+          faculty: "Doble Grado Derecho-RRLL",
+          budget: 280,
+          barrio: "Centro",
+          photo: "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80",
+          bio: "Soy de Cádiz y empiezo 2º año en Algeciras. Tengo una gatita súper buena, así que necesito piso que acepte mascotas.",
+          habits: {
+            ritmo: "Búho nocturno",
+            ambiente: "Sociable y visitas",
+            orden: "Normal",
+            otros: ["Acepta mascotas"]
+          },
+          whatsapp: "34622334455",
+          instagram: "martasanchez.law",
+          createdAt: Date.now() - 86400000
+        },
+        {
+          id: "h-4",
+          type: "offering",
+          userId: "seed-u4",
+          title: "Habitación luminosa a 3 min de la ETSIA y Derecho",
+          name: "Pablo & Carmen",
+          age: 22,
+          faculty: "ADE / Ingeniería Eléctrica",
+          budget: 245,
+          barrio: "Campus / Capitán Ontañón",
+          photo: "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=600&q=80",
+          bio: "Piso de 3 habitaciones totalmente reformado junto a Capitán Ontañón. Internet fibra 1Gb incluido, cocina equipada y salón amplio. Ambiente genial de estudio y planes los findes.",
+          habits: {
+            ritmo: "Estudio en biblioteca",
+            ambiente: "Nos gusta hacer planes juntos",
+            orden: "Normal",
+            otros: ["No fumador", "Deporte"]
+          },
+          whatsapp: "34633445566",
+          instagram: "pablo_uca22",
+          createdAt: Date.now() - 86400000 * 4
+        },
+        {
+          id: "h-5",
+          type: "offering",
+          userId: "seed-u5",
+          title: "Habitación con terraza en Getares frente al mar",
+          name: "Ana Belén",
+          age: 23,
+          faculty: "Enfermería (4º curso)",
+          budget: 265,
+          barrio: "Getares",
+          photo: "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=600&q=80",
+          bio: "A 5 min andando de la Facultad de Enfermería. Piso súper tranquilo, ideal para estudiar oposiciones/EIR o prácticas de hospital. Gastos de agua incluidos.",
+          habits: {
+            ritmo: "Madrugador",
+            ambiente: "Súper tranquilo",
+            orden: "Muy estricto",
+            otros: ["No fumador"]
+          },
+          whatsapp: "34644556677",
+          instagram: "anabelen.enf",
+          createdAt: Date.now() - 86400000 * 2
+        },
+        {
+          id: "h-6",
+          type: "offering",
+          userId: "seed-u6",
+          title: "Habitación céntrica junto a Plaza Alta",
+          name: "Javier López",
+          age: 21,
+          faculty: "Grado en Derecho",
+          budget: 230,
+          barrio: "Centro",
+          photo: "https://images.unsplash.com/photo-1493809842364-78817add7ffb?auto=format&fit=crop&w=600&q=80",
+          bio: "Habitación amplia con escritorio grande en pleno centro, a 10 min andando del Campus y cerca de bares y parada de bus. Aceptamos perro o gato pequeño.",
+          habits: {
+            ritmo: "Búho nocturno",
+            ambiente: "Sociable y visitas",
+            orden: "Relajado",
+            otros: ["Acepta mascotas"]
+          },
+          whatsapp: "34655667788",
+          instagram: "javilopez_alg",
+          createdAt: Date.now() - 3600000 * 12
+        }
+      ],
+      reviews: [
+        {
+          id: "rev-1",
+          subjectId: "ets-7",
+          userId: "seed-u2",
+          author: "Hugo Morales",
+          professor: "Prof. Carlos Mendoza",
+          difficulty: 5,
+          passRate: 45,
+          tags: ["Hacer exámenes de años anteriores", "Cae mucho de seminarios"],
+          comment: "Asignatura filtro de la ETSIA, pero muy bonita si la entiendes. Fundamental machacar los problemas de ciclos Rankine, Brayton y psicrometría de convocatorias pasadas.",
+          date: "14/11/2026"
+        },
+        {
+          id: "rev-2",
+          subjectId: "enf-7",
+          userId: "seed-u1",
+          author: "Lucía Romero",
+          professor: "Dra. Elena Morales",
+          difficulty: 3,
+          passRate: 74,
+          tags: ["Importa mucho la asistencia", "Esquemas por familias"],
+          comment: "Mucho temario de golpe, pero en los seminarios da pistas clarísimas sobre los fármacos más preguntados en el test. Hacer tablas comparativas de efectos adversos salva la vida.",
+          date: "08/11/2026"
+        },
+        {
+          id: "rev-3",
+          subjectId: "der-4",
+          userId: "seed-u3",
+          author: "Marta Sánchez",
+          professor: "Prof. Javier Ruiz",
+          difficulty: 3,
+          passRate: 68,
+          tags: ["Cae mucho de seminarios", "Importa mucho la asistencia"],
+          comment: "Los casos prácticos de seminario cuentan muchísimo en la evaluación continua. Llevar el Código Civil subrayado desde octubre marca la diferencia en el oral.",
+          date: "19/11/2026"
+        },
+        {
+          id: "rev-4",
+          subjectId: "ets-19",
+          userId: "seed-u4",
+          author: "Carmen Torres",
+          professor: "Profa. Laura Domínguez",
+          difficulty: 2,
+          passRate: 86,
+          tags: ["Hacer exámenes de años anteriores"],
+          comment: "Si vas al día con los asientos contables desde la semana 2, se saca con nota alta. Los ejercicios de examen siguen exactamente la misma estructura que los boletines de clase.",
+          date: "21/11/2026"
+        }
+      ],
+      notes: [
+        {
+          id: "note-1",
+          subjectId: "ets-7",
+          title: "Formulario definitivo + Tablas Termodinámicas (Ciclos y Psicrometría)",
+          type: "Resumen",
+          author: "Hugo Morales",
+          userId: "seed-u2",
+          url: "https://drive.google.com/drive/folders/ejemplo-termotecnia-uca",
+          likes: 28,
+          likedBy: [],
+          date: "15/11/2026"
+        },
+        {
+          id: "note-2",
+          subjectId: "enf-7",
+          title: "Recopilación Exámenes Resueltos Farmacología (2022-2025)",
+          type: "Exámenes resueltos",
+          author: "Lucía Romero",
+          userId: "seed-u1",
+          url: "https://drive.google.com/drive/folders/ejemplo-farmacologia-uca",
+          likes: 34,
+          likedBy: [],
+          date: "10/11/2026"
+        },
+        {
+          id: "note-3",
+          subjectId: "der-4",
+          title: "Apuntes completos Derecho Civil: Obligaciones, Contratos y Reales",
+          type: "Apuntes",
+          author: "Marta Sánchez",
+          userId: "seed-u3",
+          url: "https://drive.google.com/drive/folders/ejemplo-civil-uca",
+          likes: 21,
+          likedBy: [],
+          date: "20/11/2026"
+        }
+      ],
+      meetups: [
+        {
+          id: "meet-1",
+          title: "Partido de Pádel 2vs2 (nivel medio)",
+          category: "Deporte",
+          datetime: "Viernes 27 Nov · 17:30h",
+          location: "Pistas Municipales / Zona Campus",
+          maxSpots: 4,
+          attendees: [
+            { uid: "seed-u2", name: "Hugo M." },
+            { uid: "seed-u4", name: "Pablo R." },
+            { uid: "seed-u6", name: "Javier L." }
+          ],
+          description: "Nos falta 1 persona para cerrar pista de hora y media. Luego podemos tomar algo por Ontañón.",
+          creatorId: "seed-u2",
+          creatorName: "Hugo Morales"
+        },
+        {
+          id: "meet-2",
+          title: "Tarde de estudio + café (pre-parciales)",
+          category: "Grupo de estudio",
+          datetime: "Sábado 28 Nov · 10:30h",
+          location: "Biblioteca Campus Bahía de Algeciras",
+          maxSpots: 8,
+          attendees: [
+            { uid: "seed-u1", name: "Lucía R." },
+            { uid: "seed-u3", name: "Marta S." },
+            { uid: "seed-u5", name: "Ana B." },
+            { uid: "seed-u2", name: "Hugo M." }
+          ],
+          description: "Pomodoros de 50/10 min para adelantar temario sin distraerse. ¡Quien quiera unirse es bienvenido!",
+          creatorId: "seed-u1",
+          creatorName: "Lucía Romero"
+        },
+        {
+          id: "meet-3",
+          title: "Tardeo, cañas y juegos de mesa",
+          category: "Tardeo / Cañas",
+          datetime: "Jueves 03 Dic · 19:30h",
+          location: "Plaza Alta (junto a la fuente)",
+          maxSpots: 10,
+          attendees: [
+            { uid: "seed-u6", name: "Javier L." },
+            { uid: "seed-u3", name: "Marta S." },
+            { uid: "seed-u4", name: "Carmen T." },
+            { uid: "seed-u5", name: "Ana B." },
+            { uid: "seed-u1", name: "Lucía R." }
+          ],
+          description: "Plan chill de jueves universitario para desconectar de prácticas y conocer gente de otras facultades.",
+          creatorId: "seed-u6",
+          creatorName: "Javier López"
+        }
+      ],
+      spots: [
+        {
+          id: "spot-1",
+          name: "Tapería El Rincón de Ontañón",
+          category: "Bares y tapas baratas",
+          barrio: "Campus / Capitán Ontañón",
+          price: "€",
+          badge: "Tapa gratis",
+          description: "Clásico entre clase y clase. Cañas a buen precio con tapa casera generosa y montaditos rápidos.",
+          author: "Equipo UniLife"
+        },
+        {
+          id: "spot-2",
+          name: "Café & Estudio Plaza Alta",
+          category: "Cafeterías para estudiar",
+          barrio: "Centro",
+          price: "€",
+          badge: "WiFi + Enchufes",
+          description: "Mesas amplias con enchufes en casi todas las paredes, WiFi estable y ambiente tranquilo entre semana.",
+          author: "Marta Sánchez"
+        },
+        {
+          id: "spot-3",
+          name: "Copistería Campus Ramón Puyol",
+          category: "Copisterías",
+          barrio: "Campus / Capitán Ontañón",
+          price: "€",
+          badge: "Descuento universitario",
+          description: "A 2 minutos de la ETSIA y Derecho. Impresión a doble cara muy económica, encuadernación rápida y envío por WhatsApp.",
+          author: "Hugo Morales"
+        },
+        {
+          id: "spot-4",
+          name: "Chiringuito Bahía Getares",
+          category: "Bares y tapas baratas",
+          barrio: "Getares",
+          price: "€€",
+          badge: "Post-clases Enfermería",
+          description: "Ideal para celebrar que terminaste el Practicum o hacer un descanso frente a la playa de Getares.",
+          author: "Lucía Romero"
+        },
+        {
+          id: "spot-5",
+          name: "Zona Pubs Trafalgar / Centro",
+          category: "Ocio nocturno",
+          barrio: "Centro",
+          price: "€€",
+          badge: "Jueves universitarios",
+          description: "El epicentro de los jueves por la noche en Algeciras. Varios locales juntos con promos enseñando el carné UCA.",
+          author: "Javier López"
+        },
+        {
+          id: "spot-6",
+          name: "Complejo Deportivo Bahía Fitness",
+          category: "Deporte y gimnasios",
+          barrio: "San José Artesano",
+          price: "€€",
+          badge: "Tarifa estudiante",
+          description: "Sala de musculación completa, clases dirigidas y pistas cerca. Matrícula reducida para estudiantes de la UCA.",
+          author: "Pablo R."
+        }
+      ]
+    };
+
+    // =========================================================================
+    // 4. ESTADO GLOBAL Y GESTOR DE DATOS (FIREBASE + DEMO FALLBACK)
+    // =========================================================================
+    const state = {
+      activeTab: "pisos",
+      user: null,
+      userProfile: null,
+      housingSubTab: "seeking",
+      housingFilters: {
+        barrio: "Todos",
+        maxBudget: 400,
+        ritmo: "Todos",
+        ambiente: "Todos",
+        orden: "Todos",
+        otros: []
+      },
+      academia: {
+        selectedCenter: "all",
+        selectedDegree: "Todos",
+        search: "",
+        activeSubjectId: null,
+        subjectTab: "reviews",
+        notesFilter: "Todos"
+      },
+      quedadasFilter: "Todas",
+      guiaFilter: "Todas",
+
+      housing: SEED_DATA.housing,
+      subjects: INITIAL_SUBJECTS,
+      reviews: SEED_DATA.reviews,
+      notes: SEED_DATA.notes,
+      meetups: SEED_DATA.meetups,
+      spots: SEED_DATA.spots
+    };
+
+    function loadLocal(key, fallback) {
+      try {
+        const raw = localStorage.getItem('unilife_' + key);
+        return raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(fallback));
+      } catch (e) {
+        return JSON.parse(JSON.stringify(fallback));
+      }
+    }
+
+    function saveLocal(key, data) {
+      localStorage.setItem('unilife_' + key, JSON.stringify(data));
+    }
+
+    async function initDataLayer() {
+      const badge = document.getElementById('firebase-badge');
+      if (isFirebaseConfigured && fbAuth && fbDb) {
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> Firebase Conectado`;
+        badge.className = "hidden sm:inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition";
+
+        onAuthStateChanged(fbAuth, async (user) => {
+          if (user) {
+            state.user = { uid: user.uid, email: user.email, displayName: user.displayName || user.email.split('@')[0] };
+            await seedFirestoreIfEmpty();
+            await loadUserProfileFromFirebase(user.uid);
+          } else {
+            state.user = null;
+            state.userProfile = null;
+          }
+          renderHeaderAuth();
+          renderCurrentView();
+        });
+
+        await seedFirestoreIfEmpty();
+        subscribeFirestoreCollections();
+        renderHeaderAuth();
+        renderCurrentView();
+      } else {
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> Modo Demo Local`;
+        state.housing = loadLocal('housing', SEED_DATA.housing);
+        state.subjects = loadLocal('subjects', INITIAL_SUBJECTS);
+        state.reviews = loadLocal('reviews', SEED_DATA.reviews);
+        state.notes = loadLocal('notes', SEED_DATA.notes);
+        state.meetups = loadLocal('meetups', SEED_DATA.meetups);
+        state.spots = loadLocal('spots', SEED_DATA.spots);
+
+        const savedUser = loadLocal('current_user', null);
+        if (savedUser) {
+          state.user = savedUser;
+          const profiles = loadLocal('profiles', {});
+          state.userProfile = profiles[savedUser.uid] || createDefaultProfile(savedUser);
+        }
+        renderHeaderAuth();
+        renderCurrentView();
+      }
+    }
+
+    function createDefaultProfile(user) {
+      return {
+        uid: user.uid,
+        name: user.displayName || "Estudiante UCA",
+        age: 20,
+        faculty: "ETSIA - Ingeniería",
+        barrio: "Campus / Capitán Ontañón",
+        whatsapp: "",
+        instagram: "",
+        habits: {
+          ritmo: "Estudio en biblioteca",
+          ambiente: "Nos gusta hacer planes juntos",
+          orden: "Normal",
+          otros: ["No fumador"]
+        }
+      };
+    }
+
+    async function loadUserProfileFromFirebase(uid) {
+      try {
+        const snap = await getDoc(doc(fbDb, "users", uid));
+        state.userProfile = snap.exists() ? snap.data() : createDefaultProfile(state.user);
+      } catch (e) {
+        state.userProfile = createDefaultProfile(state.user);
+      }
+    }
+
+    let seedAttempted = false;
+    async function seedFirestoreIfEmpty() {
+      if (seedAttempted) return;
+      try {
+        const subSnap = await getDocs(collection(fbDb, "subjects"));
+        if (subSnap.empty) {
+          seedAttempted = true;
+          for (const s of INITIAL_SUBJECTS) await setDoc(doc(fbDb, "subjects", s.id), s);
+          for (const h of SEED_DATA.housing) await setDoc(doc(fbDb, "housing", h.id), h);
+          for (const r of SEED_DATA.reviews) await setDoc(doc(fbDb, "reviews", r.id), r);
+          for (const n of SEED_DATA.notes) await setDoc(doc(fbDb, "notes", n.id), n);
+          for (const m of SEED_DATA.meetups) await setDoc(doc(fbDb, "meetups", m.id), m);
+          for (const sp of SEED_DATA.spots) await setDoc(doc(fbDb, "spots", sp.id), sp);
+        }
+      } catch (err) {
+        // Si las reglas aún requieren login, volverá a intentarse tras iniciar sesión
+        seedAttempted = false;
+      }
+    }
+
+    function subscribeFirestoreCollections() {
+      const bindCol = (colName, stateKey, fallback) => {
+        onSnapshot(collection(fbDb, colName), (snapshot) => {
+          const items = [];
+          snapshot.forEach(d => items.push({ id: d.id, ...d.data() }));
+          state[stateKey] = items.length ? items : fallback;
+          renderCurrentView();
+        }, (err) => {
+          console.warn(`Lectura ${colName}:`, err.message);
+        });
+      };
+      bindCol("housing", "housing", SEED_DATA.housing);
+      bindCol("subjects", "subjects", INITIAL_SUBJECTS);
+      bindCol("reviews", "reviews", SEED_DATA.reviews);
+      bindCol("notes", "notes", SEED_DATA.notes);
+      bindCol("meetups", "meetups", SEED_DATA.meetups);
+      bindCol("spots", "spots", SEED_DATA.spots);
+    }
+
+    async function dbAdd(colName, item) {
+      const id = item.id || `${colName}-${Date.now()}`;
+      const record = { ...item, id };
+      if (isFirebaseConfigured && fbDb) {
+        await setDoc(doc(fbDb, colName, id), record);
+      } else {
+        state[colName].unshift(record);
+        saveLocal(colName, state[colName]);
+        renderCurrentView();
+      }
+      return record;
+    }
+
+    async function dbUpdate(colName, id, patch) {
+      if (isFirebaseConfigured && fbDb) {
+        await updateDoc(doc(fbDb, colName, id), patch);
+      } else {
+        const idx = state[colName].findIndex(x => x.id === id);
+        if (idx !== -1) {
+          state[colName][idx] = { ...state[colName][idx], ...patch };
+          saveLocal(colName, state[colName]);
+          renderCurrentView();
+        }
+      }
+    }
+
+    async function dbDelete(colName, id) {
+      if (isFirebaseConfigured && fbDb) {
+        await deleteDoc(doc(fbDb, colName, id));
+      } else {
+        state[colName] = state[colName].filter(x => x.id !== id);
+        saveLocal(colName, state[colName]);
+        renderCurrentView();
+      }
+    }
+
+    // =========================================================================
+    // 5. UTILIDADES Y COMPATIBILIDAD
+    // =========================================================================
+    function showToast(msg, type = "success") {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = type === "error"
+        ? "bg-rose-600 text-white"
+        : type === "info"
+        ? "bg-slate-800 text-white"
+        : "bg-[#2563EB] text-white";
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-lg text-sm font-medium flex items-center gap-2.5 animate-fade-in ${colors}`;
+      el.innerHTML = `<i data-lucide="${type === 'error' ? 'alert-circle' : 'check-circle-2'}" class="w-4 h-4 shrink-0"></i><span>${msg}</span>`;
+      container.appendChild(el);
+      lucide.createIcons();
+      setTimeout(() => { el.remove(); }, 3200);
+    }
+
+    function escapeHTML(str = "") {
+      return String(str).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    function computeCompatibility(targetHabits) {
+      const myHabits = state.userProfile?.habits;
+      if (!myHabits || !targetHabits) return null;
+      let score = 0;
+      if (myHabits.ritmo === targetHabits.ritmo) score += 30;
+      else if (
+        (myHabits.ritmo === "Estudio en biblioteca" && targetHabits.ritmo === "Madrugador") ||
+        (targetHabits.ritmo === "Estudio en biblioteca" && myHabits.ritmo === "Madrugador")
+      ) score += 18;
+      else score += 8;
+
+      if (myHabits.ambiente === targetHabits.ambiente) score += 30;
+      else if (myHabits.ambiente !== "Súper tranquilo" && targetHabits.ambiente !== "Súper tranquilo") score += 20;
+      else score += 8;
+
+      if (myHabits.orden === targetHabits.orden) score += 25;
+      else if (myHabits.orden === "Normal" || targetHabits.orden === "Normal") score += 15;
+      else score += 5;
+
+      const myOtros = myHabits.otros || [];
+      const tOtros = targetHabits.otros || [];
+      const common = myOtros.filter(x => tOtros.includes(x)).length;
+      const union = new Set([...myOtros, ...tOtros]).size;
+      score += union === 0 ? 15 : Math.round((common / union) * 15);
+      return Math.min(99, Math.max(42, score));
+    }
+
+    function getDifficultyBadge(avg) {
+      if (!avg) return { label: "Sin valoraciones", cls: "bg-slate-100 text-slate-600 border-slate-200" };
+      if (avg < 2.5) return { label: "Fácil", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+      if (avg <= 3.6) return { label: "Media", cls: "bg-amber-50 text-amber-700 border-amber-200" };
+      return { label: "Difícil", cls: "bg-rose-50 text-rose-700 border-rose-200" };
+    }
+
+    function getSubjectStats(subjectId) {
+      const revs = state.reviews.filter(r => r.subjectId === subjectId);
+      const notesCount = state.notes.filter(n => n.subjectId === subjectId).length;
+      if (!revs.length) return { count: 0, avgDiff: 0, avgPass: null, notesCount };
+      const avgDiff = revs.reduce((a, b) => a + Number(b.difficulty), 0) / revs.length;
+      const avgPass = Math.round(revs.reduce((a, b) => a + Number(b.passRate || 65), 0) / revs.length);
+      return { count: revs.length, avgDiff: Number(avgDiff.toFixed(1)), avgPass, notesCount };
+    }
+
+    // =========================================================================
+    // 6. NAVEGACIÓN Y RENDER DE CABECERA
+    // =========================================================================
+    function updateNavActive() {
+      document.querySelectorAll('.nav-btn-desktop').forEach(btn => {
+        const active = btn.dataset.tab === state.activeTab;
+        btn.className = `nav-btn-desktop px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2 ${
+          active ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-white/50'
+        }`;
+      });
+      document.querySelectorAll('.nav-btn-mobile').forEach(btn => {
+        const active = btn.dataset.tab === state.activeTab;
+        btn.className = `nav-btn-mobile flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition relative ${
+          active ? 'text-[#2563EB]' : 'text-slate-400 hover:text-slate-700'
+        }`;
+      });
+    }
+
+    function renderHeaderAuth() {
+      const el = document.getElementById('header-auth-area');
+      if (state.user) {
+        const initials = (state.userProfile?.name || state.user.displayName || "U").slice(0, 2).toUpperCase();
+        el.innerHTML = `
+          <div class="flex items-center gap-2">
+            <button onclick="app.navigate('perfil')" class="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-blue-50 border border-blue-100 hover:bg-blue-100 transition">
+              <span class="w-7 h-7 rounded-full bg-[#2563EB] text-white text-xs font-bold flex items-center justify-center">${escapeHTML(initials)}</span>
+              <span class="text-xs font-semibold text-slate-800 max-w-[90px] truncate hidden sm:inline">${escapeHTML(state.userProfile?.name || state.user.displayName)}</span>
+            </button>
+          </div>
+        `;
+      } else {
+        el.innerHTML = `
+          <button onclick="app.openAuthModal()" class="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm shadow-blue-600/20 transition flex items-center gap-1.5">
+            <i data-lucide="log-in" class="w-4 h-4"></i>
+            <span>Entrar</span>
+          </button>
+        `;
+      }
+      lucide.createIcons();
+    }
+
+    function renderCurrentView() {
+      updateNavActive();
+      const root = document.getElementById('app-content');
+      if (state.activeTab === 'pisos') root.innerHTML = renderPisosSection();
+      else if (state.activeTab === 'academia') root.innerHTML = renderAcademiaSection();
+      else if (state.activeTab === 'quedadas') root.innerHTML = renderQuedadasSection();
+      else if (state.activeTab === 'guia') root.innerHTML = renderGuiaSection();
+      else if (state.activeTab === 'perfil') root.innerHTML = renderPerfilSection();
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 7. SECCIÓN 1: PISOS Y COMPIS
+    // =========================================================================
+    function renderPisosSection() {
+      const f = state.housingFilters;
+      const items = state.housing.filter(item => {
+        if (item.type !== state.housingSubTab) return false;
+        if (f.barrio !== "Todos" && item.barrio !== f.barrio) return false;
+        if (Number(item.budget) > Number(f.maxBudget)) return false;
+        if (f.ritmo !== "Todos" && item.habits?.ritmo !== f.ritmo) return false;
+        if (f.ambiente !== "Todos" && item.habits?.ambiente !== f.ambiente) return false;
+        if (f.orden !== "Todos" && item.habits?.orden !== f.orden) return false;
+        if (f.otros.length > 0) {
+          const itemOtros = item.habits?.otros || [];
+          if (!f.otros.every(tag => itemOtros.includes(tag))) return false;
+        }
+        return true;
+      });
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB] mb-2">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Match de convivencia UCA
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Pisos y Compis en Algeciras</h1>
+            <p class="text-sm text-slate-500 mt-1">Encuentra compañeros con tu mismo ritmo de estudio, orden y buen rollo.</p>
+          </div>
+          <button onclick="app.openHousingModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i>
+            <span>${state.housingSubTab === 'seeking' ? 'Publicar mi perfil' : 'Publicar habitación'}</span>
+          </button>
+        </div>
+
+        <div class="inline-flex p-1.5 bg-white rounded-2xl border border-slate-200 shadow-sm mb-5 w-full sm:w-auto">
+          <button onclick="app.setHousingSubTab('seeking')" class="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-semibold transition ${state.housingSubTab === 'seeking' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+            Busco habitación/compi
+          </button>
+          <button onclick="app.setHousingSubTab('offering')" class="flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-semibold transition ${state.housingSubTab === 'offering' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+            Tengo habitación libre
+          </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm mb-6">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Barrio de Algeciras</label>
+              <select onchange="app.updateHousingFilter('barrio', this.value)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]">
+                <option value="Todos">Todos los barrios</option>
+                ${BARRIOS.map(b => `<option value="${b}" ${f.barrio === b ? 'selected' : ''}>${b}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Presupuesto máx: <span class="text-[#2563EB] font-bold">${f.maxBudget}€/mes</span></label>
+              <input type="range" min="180" max="450" step="10" value="${f.maxBudget}" oninput="app.updateHousingFilter('maxBudget', this.value)" class="w-full accent-[#2563EB] mt-2 cursor-pointer" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Ritmo de estudio</label>
+              <select onchange="app.updateHousingFilter('ritmo', this.value)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]">
+                <option value="Todos">Cualquiera</option>
+                ${HABITS_OPTIONS.ritmo.map(o => `<option value="${o}" ${f.ritmo === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Ambiente en casa</label>
+              <select onchange="app.updateHousingFilter('ambiente', this.value)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]">
+                <option value="Todos">Cualquiera</option>
+                ${HABITS_OPTIONS.ambiente.map(o => `<option value="${o}" ${f.ambiente === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Nivel de orden</label>
+              <select onchange="app.updateHousingFilter('orden', this.value)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]">
+                <option value="Todos">Cualquiera</option>
+                ${HABITS_OPTIONS.orden.map(o => `<option value="${o}" ${f.orden === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-3 mt-3 pt-3 border-t border-slate-100">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-slate-500">Preferencias:</span>
+              ${HABITS_OPTIONS.otros.map(tag => {
+                const active = f.otros.includes(tag);
+                return `<button onclick="app.toggleHousingOtrosFilter('${tag}')" class="px-3 py-1 rounded-full text-xs font-semibold border transition ${active ? 'bg-[#2563EB] text-white border-[#2563EB]' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">${tag}</button>`;
+              }).join('')}
+            </div>
+            <button onclick="app.resetHousingFilters()" class="text-xs font-semibold text-[#2563EB] hover:underline">Limpiar filtros</button>
+          </div>
+        </div>
+
+        ${items.length === 0 ? `
+          <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+            <i data-lucide="search-x" class="w-10 h-10 text-slate-300 mx-auto mb-3"></i>
+            <h3 class="font-bold text-slate-800">No hay resultados con estos filtros</h3>
+            <p class="text-sm text-slate-500 mt-1">Prueba subiendo el presupuesto o cambiando de barrio.</p>
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            ${items.map(item => renderHousingCard(item)).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    function renderHousingCard(item) {
+      const compat = computeCompatibility(item.habits);
+      const compatBadge = compat !== null
+        ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${compat >= 80 ? 'bg-emerald-500 text-white' : compat >= 65 ? 'bg-blue-600 text-white' : 'bg-amber-500 text-white'} shadow-sm">
+            <i data-lucide="heart-handshake" class="w-3.5 h-3.5"></i> ${compat}% compatible
+          </span>`
+        : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-white/95 text-slate-700 shadow-sm">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-[#2563EB]"></i> Hábitos verificados
+          </span>`;
+
+      const fallbackImg = item.type === 'offering'
+        ? "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=600&q=80"
+        : "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=400&q=80";
+
+      const waLink = item.whatsapp ? `https://wa.me/${item.whatsapp.replace(/\D/g,'')}?text=${encodeURIComponent(`¡Hola ${item.name}! Te escribo desde UniLife Algeciras por tu anuncio de piso.`)}` : '#';
+      const igLink = item.instagram ? `https://instagram.com/${item.instagram.replace('@','')}` : '#';
+
+      return `
+        <article class="bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition overflow-hidden flex flex-col">
+          <div class="relative h-48 bg-slate-200 overflow-hidden">
+            <img src="${escapeHTML(item.photo || fallbackImg)}" alt="${escapeHTML(item.name)}" class="w-full h-full object-cover" onerror="this.src='${fallbackImg}'" />
+            <div class="absolute inset-0 bg-gradient-to-t from-slate-900/70 via-transparent to-transparent"></div>
+            <div class="absolute top-3 left-3">${compatBadge}</div>
+            <div class="absolute top-3 right-3 px-3 py-1 rounded-full bg-slate-900/80 backdrop-blur text-white text-xs font-bold">
+              ${item.type === 'seeking' ? 'Máx ' : ''}${escapeHTML(item.budget)}€/mes
+            </div>
+            <div class="absolute bottom-3 left-3 right-3 text-white">
+              <div class="flex items-center gap-1.5 text-xs font-medium text-blue-200">
+                <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> ${escapeHTML(item.barrio)}
+              </div>
+              <h3 class="font-bold text-base leading-snug truncate">${escapeHTML(item.type === 'offering' && item.title ? item.title : `${item.name}, ${item.age} años`)}</h3>
+            </div>
+          </div>
+
+          <div class="p-4 flex-1 flex flex-col justify-between gap-4">
+            <div>
+              <div class="flex items-center justify-between text-xs text-slate-500 mb-2">
+                <span class="font-semibold text-slate-700">${escapeHTML(item.name)} · ${escapeHTML(item.age)} años</span>
+                <span class="truncate max-w-[160px] text-right">${escapeHTML(item.faculty)}</span>
+              </div>
+              <p class="text-sm text-slate-600 line-clamp-3 mb-3">${escapeHTML(item.bio)}</p>
+
+              <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Compatibilidad de convivencia</p>
+                <div class="flex flex-wrap gap-1.5">
+                  <span class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-100">🕒 ${escapeHTML(item.habits?.ritmo)}</span>
+                  <span class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-sky-50 text-sky-700 border border-sky-100">🏠 ${escapeHTML(item.habits?.ambiente)}</span>
+                  <span class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-100">✨ Orden: ${escapeHTML(item.habits?.orden)}</span>
+                  ${(item.habits?.otros || []).map(tag => `
+                    <span class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">${escapeHTML(tag)}</span>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-3 border-t border-slate-100">
+              ${state.user ? `
+                <div class="grid grid-cols-2 gap-2">
+                  <a href="${waLink}" target="_blank" rel="noopener" class="py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition ${!item.whatsapp ? 'opacity-50 pointer-events-none' : ''}">
+                    <i data-lucide="message-circle" class="w-4 h-4"></i> WhatsApp
+                  </a>
+                  <a href="${igLink}" target="_blank" rel="noopener" class="py-2 px-3 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 hover:opacity-90 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition ${!item.instagram ? 'opacity-50 pointer-events-none' : ''}">
+                    <i data-lucide="instagram" class="w-4 h-4"></i> Instagram
+                  </a>
+                </div>
+              ` : `
+                <button onclick="app.openAuthModal()" class="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-[#2563EB] text-xs font-semibold flex items-center justify-center gap-2 transition border border-slate-200">
+                  <i data-lucide="lock" class="w-3.5 h-3.5"></i> Inicia sesión para ver WhatsApp e Instagram
+                </button>
+              `}
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    // =========================================================================
+    // 8. SECCIÓN 2: ACADEMIA (APUNTES Y PROFESORES)
+    // =========================================================================
+    function renderAcademiaSection() {
+      if (state.academia.activeSubjectId) {
+        return renderSubjectDetail(state.academia.activeSubjectId);
+      }
+
+      const ac = state.academia;
+      const availableCenters = ac.selectedCenter === "all"
+        ? ACADEMIC_CENTERS
+        : ACADEMIC_CENTERS.filter(c => c.id === ac.selectedCenter);
+
+      const availableDegrees = availableCenters.flatMap(c => c.degrees);
+
+      const filteredSubjects = state.subjects.filter(s => {
+        if (ac.selectedCenter !== "all" && s.centerId !== ac.selectedCenter) return false;
+        if (ac.selectedDegree !== "Todos" && !(s.degrees || []).includes(ac.selectedDegree)) return false;
+        if (ac.search.trim() !== "") {
+          const q = ac.search.toLowerCase();
+          if (!s.name.toLowerCase().includes(q)) return false;
+        }
+        return true;
+      });
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB] mb-2">
+              <i data-lucide="library" class="w-3.5 h-3.5"></i> Campus Bahía de Algeciras
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Academia: Apuntes y Profesores</h1>
+            <p class="text-sm text-slate-500 mt-1">Opiniones reales de asignaturas, dificultad y apuntes compartidos por estudiantes UCA.</p>
+          </div>
+          <button onclick="app.openAddSubjectModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
+            <i data-lucide="plus" class="w-4 h-4"></i> Añadir asignatura
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+          ${ACADEMIC_CENTERS.map(center => {
+            const active = ac.selectedCenter === center.id;
+            const count = state.subjects.filter(s => s.centerId === center.id).length;
+            return `
+              <button onclick="app.selectAcademicCenter('${active ? 'all' : center.id}')" class="text-left p-4 rounded-2xl border transition flex items-start gap-3 ${
+                active ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-md shadow-blue-600/20' : 'bg-white text-slate-800 border-slate-200 hover:border-blue-300'
+              }">
+                <div class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-white/20 text-white' : 'bg-blue-50 text-[#2563EB]'}">
+                  <i data-lucide="${center.icon}" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                  <h3 class="font-bold text-sm leading-snug">${center.name}</h3>
+                  <p class="text-xs mt-1 ${active ? 'text-blue-100' : 'text-slate-500'}">${center.degrees.length} grado(s) · ${count} asignaturas</p>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm mb-6 grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Filtrar por Grado</label>
+            <select onchange="app.selectAcademicDegree(this.value)" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]">
+              <option value="Todos">Todos los grados (${ac.selectedCenter === 'all' ? '3 centros' : 'centro seleccionado'})</option>
+              ${availableDegrees.map(deg => `<option value="${deg}" ${ac.selectedDegree === deg ? 'selected' : ''}>${deg}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Buscar Asignatura</label>
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"></i>
+              <input type="text" value="${escapeHTML(ac.search)}" oninput="app.searchSubject(this.value)" placeholder="Ej. Termotecnia, Farmacología, Derecho Civil..." class="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]" />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-8">
+          ${availableCenters.map(center => {
+            const centerSubjects = filteredSubjects.filter(s => s.centerId === center.id);
+            if (centerSubjects.length === 0) return '';
+            return `
+              <section>
+                <div class="flex items-center justify-between mb-3">
+                  <h2 class="font-display font-bold text-lg text-slate-800 flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-[#2563EB]"></span>
+                    ${center.name}
+                  </h2>
+                  <span class="text-xs font-semibold text-slate-500 bg-slate-200/70 px-2.5 py-1 rounded-full">${centerSubjects.length} asignaturas</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  ${centerSubjects.map(subj => {
+                    const stats = getSubjectStats(subj.id);
+                    const badge = getDifficultyBadge(stats.avgDiff);
+                    return `
+                      <button onclick="app.openSubject('${subj.id}')" class="text-left bg-white hover:bg-blue-50/30 rounded-2xl border border-slate-200/90 hover:border-blue-300 p-4 shadow-sm transition group flex flex-col justify-between gap-3">
+                        <div>
+                          <div class="flex items-start justify-between gap-2 mb-1.5">
+                            <h3 class="font-bold text-slate-900 group-hover:text-[#2563EB] transition text-sm sm:text-base leading-snug">${escapeHTML(subj.name)}</h3>
+                            <span class="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badge.cls}">${badge.label}</span>
+                          </div>
+                          <p class="text-xs text-slate-500 line-clamp-1">${(subj.degrees || []).join(' · ')}</p>
+                        </div>
+                        <div class="flex items-center justify-between pt-2.5 border-t border-slate-100 text-xs text-slate-600">
+                          <span class="flex items-center gap-1 font-medium">
+                            <i data-lucide="flame" class="w-3.5 h-3.5 ${stats.avgDiff >= 3.7 ? 'text-rose-500' : stats.avgDiff >= 2.5 ? 'text-amber-500' : 'text-emerald-500'}"></i>
+                            ${stats.avgDiff ? `${stats.avgDiff}/5 (${stats.count})` : 'Sin reseñas'}
+                          </span>
+                          <span class="flex items-center gap-1 font-medium text-[#2563EB]">
+                            <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                            ${stats.notesCount} apuntes
+                          </span>
+                        </div>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              </section>
+            `;
+          }).join('')}
+          ${filteredSubjects.length === 0 ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <i data-lucide="book-x" class="w-10 h-10 text-slate-300 mx-auto mb-3"></i>
+              <h3 class="font-bold text-slate-800">Asignatura no encontrada</h3>
+              <p class="text-sm text-slate-500 mt-1 mb-4">¿Es una optativa nueva? Puedes añadirla en un clic.</p>
+              <button onclick="app.openAddSubjectModal()" class="px-4 py-2 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">+ Añadir asignatura</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderSubjectDetail(subjectId) {
+      const subj = state.subjects.find(s => s.id === subjectId);
+      if (!subj) { state.academia.activeSubjectId = null; return renderAcademiaSection(); }
+      const center = ACADEMIC_CENTERS.find(c => c.id === subj.centerId);
+      const stats = getSubjectStats(subj.id);
+      const badge = getDifficultyBadge(stats.avgDiff);
+      const reviews = state.reviews.filter(r => r.subjectId === subj.id);
+      const notes = state.notes.filter(n => n.subjectId === subj.id && (state.academia.notesFilter === "Todos" || n.type === state.academia.notesFilter));
+
+      return `
+        <button onclick="app.closeSubject()" class="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#2563EB] mb-4 transition">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i> Volver al catálogo de asignaturas
+        </button>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm mb-6">
+          <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB]">${escapeHTML(center?.shortName || '')}</span>
+                <span class="px-2.5 py-1 rounded-full text-xs font-semibold border ${badge.cls}">Dificultad: ${badge.label}</span>
+              </div>
+              <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900">${escapeHTML(subj.name)}</h1>
+              <p class="text-xs sm:text-sm text-slate-500 mt-1">${(subj.degrees || []).join(' · ')}</p>
+            </div>
+
+            <div class="grid grid-cols-3 gap-3 shrink-0">
+              <div class="bg-slate-50 rounded-xl p-3 border border-slate-100 text-center">
+                <p class="text-[11px] font-semibold text-slate-400 uppercase">Dificultad</p>
+                <p class="text-lg sm:text-xl font-extrabold text-slate-900 mt-0.5">${stats.avgDiff ? `${stats.avgDiff}/5` : '—'}</p>
+              </div>
+              <div class="bg-slate-50 rounded-xl p-3 border border-slate-100 text-center">
+                <p class="text-[11px] font-semibold text-slate-400 uppercase">% Aprobados</p>
+                <p class="text-lg sm:text-xl font-extrabold text-emerald-600 mt-0.5">${stats.avgPass !== null ? `${stats.avgPass}%` : '—'}</p>
+              </div>
+              <div class="bg-slate-50 rounded-xl p-3 border border-slate-100 text-center">
+                <p class="text-[11px] font-semibold text-slate-400 uppercase">Apuntes</p>
+                <p class="text-lg sm:text-xl font-extrabold text-[#2563EB] mt-0.5">${stats.notesCount}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-3 mb-5">
+          <div class="inline-flex p-1.5 bg-white rounded-2xl border border-slate-200 shadow-sm">
+            <button onclick="app.setSubjectTab('reviews')" class="px-4 py-2 rounded-xl text-sm font-semibold transition ${state.academia.subjectTab === 'reviews' ? 'bg-[#2563EB] text-white' : 'text-slate-600 hover:text-slate-900'}">
+              Opiniones y Profesores (${reviews.length})
+            </button>
+            <button onclick="app.setSubjectTab('notes')" class="px-4 py-2 rounded-xl text-sm font-semibold transition ${state.academia.subjectTab === 'notes' ? 'bg-[#2563EB] text-white' : 'text-slate-600 hover:text-slate-900'}">
+              Intercambio de Apuntes (${state.notes.filter(n => n.subjectId === subj.id).length})
+            </button>
+          </div>
+
+          ${state.academia.subjectTab === 'reviews' ? `
+            <button onclick="app.openReviewModal('${subj.id}')" class="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm flex items-center gap-2 transition">
+              <i data-lucide="message-square-plus" class="w-4 h-4"></i> Publicar opinión
+            </button>
+          ` : `
+            <button onclick="app.openNoteModal('${subj.id}')" class="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm flex items-center gap-2 transition">
+              <i data-lucide="upload-cloud" class="w-4 h-4"></i> Subir apuntes
+            </button>
+          `}
+        </div>
+
+        ${state.academia.subjectTab === 'reviews' ? `
+          <div class="space-y-4">
+            ${reviews.length === 0 ? `
+              <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center">
+                <i data-lucide="message-circle" class="w-9 h-9 text-slate-300 mx-auto mb-2"></i>
+                <p class="font-bold text-slate-800">Aún no hay reseñas para esta asignatura</p>
+                <p class="text-sm text-slate-500 mt-1">Sé el primero en contar qué tal el profesor y cómo aprobar.</p>
+              </div>
+            ` : reviews.map(rev => {
+              const rBadge = getDifficultyBadge(rev.difficulty);
+              return `
+                <article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2.5">
+                      <div class="w-9 h-9 rounded-full bg-blue-50 text-[#2563EB] font-bold text-xs flex items-center justify-center">
+                        ${escapeHTML((rev.author || 'E').slice(0,2).toUpperCase())}
+                      </div>
+                      <div>
+                        <p class="text-sm font-bold text-slate-900">${escapeHTML(rev.professor)}</p>
+                        <p class="text-xs text-slate-500">Por ${escapeHTML(rev.author)} · ${escapeHTML(rev.date)}</p>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2.5 py-1 rounded-full text-xs font-semibold border ${rBadge.cls}">
+                        Dificultad ${rev.difficulty}/5 (${rBadge.label})
+                      </span>
+                      ${rev.passRate ? `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">${rev.passRate}% aprobados</span>` : ''}
+                    </div>
+                  </div>
+                  ${(rev.tags && rev.tags.length) ? `
+                    <div class="flex flex-wrap gap-1.5 mb-3">
+                      ${rev.tags.map(t => `<span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-blue-50 text-[#2563EB]">💡 ${escapeHTML(t)}</span>`).join('')}
+                    </div>
+                  ` : ''}
+                  <p class="text-sm text-slate-700 leading-relaxed">${escapeHTML(rev.comment)}</p>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="flex flex-wrap gap-2 mb-4">
+            ${["Todos", "Apuntes", "Resumen", "Exámenes resueltos"].map(t => `
+              <button onclick="app.setNotesFilter('${t}')" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${state.academia.notesFilter === t ? 'bg-[#2563EB] text-white border-[#2563EB]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}">${t}</button>
+            `).join('')}
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${notes.length === 0 ? `
+              <div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center">
+                <i data-lucide="file-plus" class="w-9 h-9 text-slate-300 mx-auto mb-2"></i>
+                <p class="font-bold text-slate-800">No hay archivos en esta categoría</p>
+                <p class="text-sm text-slate-500 mt-1">Comparte un enlace de Drive o archivo PDF para ayudar a tus compis.</p>
+              </div>
+            ` : notes.map(note => {
+              const typeCls = note.type === "Exámenes resueltos"
+                ? "bg-purple-50 text-purple-700 border-purple-200"
+                : note.type === "Resumen"
+                ? "bg-amber-50 text-amber-700 border-amber-200"
+                : "bg-blue-50 text-[#2563EB] border-blue-200";
+              const liked = state.user && (note.likedBy || []).includes(state.user.uid);
+              return `
+                <article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-4">
+                  <div>
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold border ${typeCls}">${escapeHTML(note.type)}</span>
+                      <span class="text-xs text-slate-400">${escapeHTML(note.date)}</span>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base leading-snug mb-1">${escapeHTML(note.title)}</h3>
+                    <p class="text-xs text-slate-500">Subido por <span class="font-semibold text-slate-700">${escapeHTML(note.author)}</span></p>
+                  </div>
+                  <div class="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <button onclick="app.toggleLikeNote('${note.id}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${liked ? 'bg-rose-50 text-rose-600 border-rose-200' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}">
+                      <i data-lucide="thumbs-up" class="w-3.5 h-3.5"></i>
+                      <span>${note.likes || 0}</span>
+                    </button>
+                    <a href="${escapeHTML(note.url)}" target="_blank" rel="noopener" download="${note.isLocalFile ? escapeHTML(note.title) : ''}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition">
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i> Abrir / Descargar
+                    </a>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        `}
+      `;
+    }
+
+    // =========================================================================
+    // 9. SECCIÓN 3: QUEDADAS Y PLANES
+    // =========================================================================
+    function renderQuedadasSection() {
+      const categories = ["Todas", "Deporte", "Grupo de estudio", "Tardeo / Cañas", "Gaming / Juegos de mesa", "Playa / Escapada"];
+      const filtered = state.meetups.filter(m => state.quedadasFilter === "Todas" || m.category === state.quedadasFilter);
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB] mb-2">
+              <i data-lucide="calendar-heart" class="w-3.5 h-3.5"></i> Tablón Social Universitario
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Quedadas y Planes</h1>
+            <p class="text-sm text-slate-500 mt-1">Pádel, grupos de estudio, tardeos en el centro o escapadas a Getares y Tarifa.</p>
+          </div>
+          <button onclick="app.openMeetupModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i> Crear plan
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-5">
+          ${categories.map(cat => `
+            <button onclick="app.setQuedadasFilter('${cat}')" class="shrink-0 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition ${
+              state.quedadasFilter === cat ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }">${cat}</button>
+          `).join('')}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          ${filtered.map(m => {
+            const attendees = m.attendees || [];
+            const isJoined = state.user && attendees.some(a => a.uid === state.user.uid);
+            const isFull = attendees.length >= Number(m.maxSpots);
+            const catIcons = {
+              "Deporte": "trophy",
+              "Grupo de estudio": "book-open-check",
+              "Tardeo / Cañas": "beer",
+              "Gaming / Juegos de mesa": "gamepad-2",
+              "Playa / Escapada": "sun"
+            };
+            return `
+              <article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-4">
+                <div>
+                  <div class="flex items-center justify-between gap-2 mb-3">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB]">
+                      <i data-lucide="${catIcons[m.category] || 'sparkles'}" class="w-3.5 h-3.5"></i> ${escapeHTML(m.category)}
+                    </span>
+                    <span class="px-2.5 py-1 rounded-full text-xs font-bold ${isFull ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'}">
+                      ${attendees.length}/${m.maxSpots} apuntados
+                    </span>
+                  </div>
+                  <h3 class="font-bold text-lg text-slate-900 leading-snug mb-2">${escapeHTML(m.title)}</h3>
+                  <p class="text-sm text-slate-600 mb-4">${escapeHTML(m.description)}</p>
+
+                  <div class="space-y-1.5 text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    <div class="flex items-center gap-2">
+                      <i data-lucide="clock" class="w-4 h-4 text-[#2563EB] shrink-0"></i>
+                      <span class="font-semibold">${escapeHTML(m.datetime)}</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <i data-lucide="map-pin" class="w-4 h-4 text-[#2563EB] shrink-0"></i>
+                      <span>${escapeHTML(m.location)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pt-3 border-t border-slate-100">
+                  <div class="flex flex-wrap items-center gap-1.5 mb-3">
+                    <span class="text-[11px] font-semibold text-slate-400 mr-1">Asistentes:</span>
+                    ${attendees.map(a => `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium">${escapeHTML(a.name)}</span>`).join('')}
+                  </div>
+                  <button onclick="app.toggleMeetupJoin('${m.id}')" class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 ${
+                    isJoined
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200'
+                      : isFull
+                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'bg-[#2563EB] hover:bg-blue-700 text-white shadow-sm'
+                  }" ${(!isJoined && isFull) ? 'disabled' : ''}>
+                    <i data-lucide="${isJoined ? 'user-minus' : 'user-plus'}" class="w-4 h-4"></i>
+                    <span>${isJoined ? 'Salir del plan' : isFull ? 'Plan completo' : 'Me apunto'}</span>
+                  </button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 10. SECCIÓN 4: GUÍA ESTUDIANTIL Y BARES
+    // =========================================================================
+    function renderGuiaSection() {
+      const cats = [
+        "Todas",
+        "Bares y tapas baratas",
+        "Cafeterías para estudiar",
+        "Ocio nocturno",
+        "Copisterías",
+        "Deporte y gimnasios"
+      ];
+      const filtered = state.spots.filter(s => state.guiaFilter === "Todas" || s.category === state.guiaFilter);
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#2563EB] mb-2">
+              <i data-lucide="compass" class="w-3.5 h-3.5"></i> Sitios clave en Algeciras
+            </span>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Guía Estudiantil y Bares</h1>
+            <p class="text-sm text-slate-500 mt-1">Los mejores sitios recomendados por universitarios para comer barato, estudiar o salir.</p>
+          </div>
+          <button onclick="app.openSpotModal()" class="shrink-0 px-4 py-2.5 rounded-2xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/20 transition flex items-center justify-center gap-2">
+            <i data-lucide="map-pin-plus" class="w-4 h-4"></i> Recomendar sitio
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-5">
+          ${cats.map(cat => `
+            <button onclick="app.setGuiaFilter('${cat}')" class="shrink-0 px-4 py-2 rounded-full text-xs sm:text-sm font-semibold border transition ${
+              state.guiaFilter === cat ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }">${cat}</button>
+          `).join('')}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          ${filtered.map(spot => `
+            <article class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between gap-4">
+              <div>
+                <div class="flex items-center justify-between gap-2 mb-3">
+                  <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    ${escapeHTML(spot.badge)}
+                  </span>
+                  <span class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700">${escapeHTML(spot.price)}</span>
+                </div>
+                <h3 class="font-bold text-lg text-slate-900 mb-1">${escapeHTML(spot.name)}</h3>
+                <p class="text-xs font-semibold text-[#2563EB] mb-3 flex items-center gap-1">
+                  <i data-lucide="navigation" class="w-3.5 h-3.5"></i> ${escapeHTML(spot.category)} · ${escapeHTML(spot.barrio)}
+                </p>
+                <p class="text-sm text-slate-600 leading-relaxed">${escapeHTML(spot.description)}</p>
+              </div>
+              <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+                <span>Recomendado por ${escapeHTML(spot.author || 'Estudiante UCA')}</span>
+                <i data-lucide="check-circle" class="w-4 h-4 text-blue-500"></i>
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 11. SECCIÓN 5: MI PERFIL
+    // =========================================================================
+    function renderPerfilSection() {
+      if (!state.user) {
+        return `
+          <div class="max-w-lg mx-auto bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm mt-6">
+            <div class="w-16 h-16 rounded-2xl bg-blue-50 text-[#2563EB] flex items-center justify-center mx-auto mb-4">
+              <i data-lucide="user-check" class="w-8 h-8"></i>
+            </div>
+            <h2 class="text-2xl font-extrabold text-slate-900 mb-2">Tu espacio universitario en Algeciras</h2>
+            <p class="text-sm text-slate-500 mb-6">Inicia sesión o regístrate con tu correo para configurar tu tarjeta de hábitos, calcular compatibilidad con pisos, subir apuntes y contactar por WhatsApp.</p>
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+              <button onclick="app.openAuthModal('login')" class="px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-md shadow-blue-600/20">Iniciar sesión</button>
+              <button onclick="app.openAuthModal('register')" class="px-6 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold">Crear cuenta</button>
+            </div>
+            <button onclick="app.openModal('firebase-modal')" class="mt-6 text-xs font-semibold text-slate-400 hover:text-[#2563EB] underline">Ver conexión Firebase</button>
+          </div>
+        `;
+      }
+
+      const p = state.userProfile || createDefaultProfile(state.user);
+      const myHousing = state.housing.filter(h => h.userId === state.user.uid);
+      const myNotes = state.notes.filter(n => n.userId === state.user.uid);
+      const myReviews = state.reviews.filter(r => r.userId === state.user.uid);
+      const myMeetups = state.meetups.filter(m => m.creatorId === state.user.uid);
+
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+          <div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900">Mi Perfil Universitario</h1>
+            <p class="text-sm text-slate-500">${escapeHTML(state.user.email)}</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="app.openModal('firebase-modal')" class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 flex items-center gap-1.5">
+              <i data-lucide="database" class="w-4 h-4 text-[#2563EB]"></i> Firebase
+            </button>
+            <button onclick="app.logout()" class="px-4 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold hover:bg-rose-100 flex items-center gap-1.5">
+              <i data-lucide="log-out" class="w-4 h-4"></i> Cerrar sesión
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="app.saveProfile(event)" class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm space-y-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 class="font-bold text-lg text-slate-900 flex items-center gap-2">
+                <i data-lucide="sliders" class="w-5 h-5 text-[#2563EB]"></i> Tarjeta de Hábitos y Contacto
+              </h2>
+              <span class="text-xs font-medium text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full">Calcula tu % match en Pisos</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre completo</label>
+                <input name="name" required value="${escapeHTML(p.name)}" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Edad</label>
+                <input name="age" type="number" min="17" max="50" required value="${escapeHTML(p.age)}" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Facultad / Grado</label>
+                <input name="faculty" required value="${escapeHTML(p.faculty)}" placeholder="Ej. Enfermería, ETSIA..." class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Barrio favorito</label>
+                <select name="barrio" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none">
+                  ${BARRIOS.map(b => `<option value="${b}" ${p.barrio === b ? 'selected' : ''}>${b}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">WhatsApp (con prefijo, ej. 34600123456)</label>
+                <input name="whatsapp" value="${escapeHTML(p.whatsapp)}" placeholder="34600000000" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Instagram (usuario sin @)</label>
+                <input name="instagram" value="${escapeHTML(p.instagram)}" placeholder="tu_usuario_uca" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-[#2563EB] outline-none" />
+              </div>
+            </div>
+
+            <div class="pt-2 space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Ritmo de estudio</label>
+                  <select name="ritmo" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                    ${HABITS_OPTIONS.ritmo.map(o => `<option value="${o}" ${p.habits?.ritmo === o ? 'selected' : ''}>${o}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Ambiente en casa</label>
+                  <select name="ambiente" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                    ${HABITS_OPTIONS.ambiente.map(o => `<option value="${o}" ${p.habits?.ambiente === o ? 'selected' : ''}>${o}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1">Nivel de orden</label>
+                  <select name="orden" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm">
+                    ${HABITS_OPTIONS.orden.map(o => `<option value="${o}" ${p.habits?.orden === o ? 'selected' : ''}>${o}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-2">Otros hábitos</label>
+                <div class="flex flex-wrap gap-3">
+                  ${HABITS_OPTIONS.otros.map(o => `
+                    <label class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-sm cursor-pointer">
+                      <input type="checkbox" name="otros" value="${o}" ${(p.habits?.otros || []).includes(o) ? 'checked' : ''} class="accent-[#2563EB]" />
+                      <span>${o}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition">
+              Guardar perfil y hábitos
+            </button>
+          </form>
+
+          <div class="space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <h3 class="font-bold text-base text-slate-900 mb-3 flex items-center gap-2">
+                <i data-lucide="folder-kanban" class="w-4 h-4 text-[#2563EB]"></i> Mi actividad en UniLife
+              </h3>
+              <div class="space-y-4 text-sm">
+                <div>
+                  <p class="text-xs font-bold uppercase text-slate-400 mb-1.5">Mis anuncios de piso (${myHousing.length})</p>
+                  ${myHousing.length === 0 ? `<p class="text-xs text-slate-400">Ninguno publicado.</p>` : myHousing.map(h => `
+                    <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
+                      <span class="truncate text-xs font-medium text-slate-700">${escapeHTML(h.title || `${h.barrio} · ${h.budget}€`)}</span>
+                      <button onclick="app.deleteItem('housing','${h.id}')" class="text-rose-500 hover:text-rose-700 text-xs font-semibold shrink-0">Eliminar</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <div>
+                  <p class="text-xs font-bold uppercase text-slate-400 mb-1.5">Mis apuntes subidos (${myNotes.length})</p>
+                  ${myNotes.length === 0 ? `<p class="text-xs text-slate-400">Aún no has subido apuntes.</p>` : myNotes.map(n => `
+                    <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
+                      <span class="truncate text-xs font-medium text-slate-700">${escapeHTML(n.title)}</span>
+                      <button onclick="app.deleteItem('notes','${n.id}')" class="text-rose-500 hover:text-rose-700 text-xs font-semibold shrink-0">Eliminar</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <div>
+                  <p class="text-xs font-bold uppercase text-slate-400 mb-1.5">Mis reseñas (${myReviews.length})</p>
+                  ${myReviews.length === 0 ? `<p class="text-xs text-slate-400">Sin reseñas aún.</p>` : myReviews.map(r => `
+                    <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
+                      <span class="truncate text-xs font-medium text-slate-700">${escapeHTML(r.professor)} (${r.difficulty}/5)</span>
+                      <button onclick="app.deleteItem('reviews','${r.id}')" class="text-rose-500 hover:text-rose-700 text-xs font-semibold shrink-0">Eliminar</button>
+                    </div>
+                  `).join('')}
+                </div>
+                <div>
+                  <p class="text-xs font-bold uppercase text-slate-400 mb-1.5">Quedadas creadas (${myMeetups.length})</p>
+                  ${myMeetups.length === 0 ? `<p class="text-xs text-slate-400">No has creado quedadas.</p>` : myMeetups.map(m => `
+                    <div class="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100">
+                      <span class="truncate text-xs font-medium text-slate-700">${escapeHTML(m.title)}</span>
+                      <button onclick="app.deleteItem('meetups','${m.id}')" class="text-rose-500 hover:text-rose-700 text-xs font-semibold shrink-0">Eliminar</button>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 12. MODALES Y FORMULARIOS
+    // =========================================================================
+    function renderModalWrapper(id, title, bodyHTML) {
+      const root = document.getElementById('modals-root');
+      root.innerHTML = `
+        <div id="${id}" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in" onclick="if(event.target===this) app.closeModals()">
+          <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <h3 class="font-display font-bold text-lg text-slate-900">${title}</h3>
+              <button onclick="app.closeModals()" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <div class="p-5 overflow-y-auto">${bodyHTML}</div>
+          </div>
+        </div>
+      `;
+      lucide.createIcons();
+    }
+
+    function openAuthModal(mode = 'login') {
+      const isReg = mode === 'register';
+      renderModalWrapper('auth-modal', isReg ? 'Crear cuenta en UniLife Algeciras' : 'Iniciar sesión', `
+        <div class="flex p-1 bg-slate-100 rounded-xl mb-4">
+          <button onclick="app.openAuthModal('login')" class="flex-1 py-2 text-xs font-semibold rounded-lg ${!isReg ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-600'}">Iniciar sesión</button>
+          <button onclick="app.openAuthModal('register')" class="flex-1 py-2 text-xs font-semibold rounded-lg ${isReg ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-600'}">Registrarse</button>
+        </div>
+        <form onsubmit="app.handleAuthSubmit(event, '${mode}')" class="space-y-3.5">
+          ${isReg ? `
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre y Apellidos</label>
+              <input name="name" required placeholder="Ej. Sofía García" class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]" />
+            </div>
+          ` : ''}
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Correo electrónico (recomendado @alum.uca.es)</label>
+            <input name="email" type="email" required placeholder="nombre@alum.uca.es" class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Contraseña</label>
+            <input name="password" type="password" minlength="6" required placeholder="Mínimo 6 caracteres" class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]" />
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition">
+            ${isReg ? 'Crear cuenta' : 'Entrar a UniLife'}
+          </button>
+        </form>
+      `);
+    }
+
+    function openFirebaseModal() {
+      const current = JSON.stringify(getSavedFirebaseConfig(), null, 2);
+      renderModalWrapper('firebase-modal', 'Conexión Firebase (Tiempo Real)', `
+        <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+          Esta app está conectada al proyecto <strong>unilife-algeciras</strong>. Puedes revisar o cambiar la configuración JSON de Firebase aquí si lo necesitas.
+        </p>
+        <form onsubmit="app.saveFirebaseConfig(event)" class="space-y-3">
+          <textarea name="config" rows="8" class="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs focus:ring-2 focus:ring-[#2563EB] outline-none">${escapeHTML(current)}</textarea>
+          <div class="flex gap-2">
+            <button type="submit" class="flex-1 py-2.5 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Guardar y recargar</button>
+            <button type="button" onclick="app.resetFirebaseConfig()" class="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">Restaurar por defecto</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function requireAuth(actionFn) {
+      if (!state.user) {
+        showToast("Inicia sesión para publicar o interactuar", "info");
+        openAuthModal('login');
+        return false;
+      }
+      actionFn();
+      return true;
+    }
+
+    function openHousingModal() {
+      requireAuth(() => {
+        const p = state.userProfile || createDefaultProfile(state.user);
+        const isOffering = state.housingSubTab === 'offering';
+        renderModalWrapper('housing-modal', isOffering ? 'Publicar habitación libre' : 'Publicar perfil buscando piso', `
+          <form onsubmit="app.submitHousing(event)" class="space-y-3.5">
+            ${isOffering ? `
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Título del anuncio</label>
+                <input name="title" required placeholder="Ej. Habitación soleada junto a la ETSIA" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            ` : ''}
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+                <input name="name" required value="${escapeHTML(p.name)}" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Edad</label>
+                <input name="age" type="number" required value="${escapeHTML(p.age)}" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Facultad / Grado</label>
+                <input name="faculty" required value="${escapeHTML(p.faculty)}" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">${isOffering ? 'Precio (€/mes)' : 'Presupuesto máx (€/mes)'}</label>
+                <input name="budget" type="number" required value="260" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Barrio de Algeciras</label>
+              <select name="barrio" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                ${BARRIOS.map(b => `<option value="${b}" ${p.barrio === b ? 'selected' : ''}>${b}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">URL de foto (opcional)</label>
+              <input name="photo" type="url" placeholder="https://..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Descripción</label>
+              <textarea name="bio" required rows="3" placeholder="Cuéntanos cómo es la convivencia o el piso..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Ritmo</label>
+                <select name="ritmo" class="w-full rounded-xl border border-slate-200 px-2 py-1.5 text-xs">
+                  ${HABITS_OPTIONS.ritmo.map(o => `<option value="${o}" ${p.habits?.ritmo === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Ambiente</label>
+                <select name="ambiente" class="w-full rounded-xl border border-slate-200 px-2 py-1.5 text-xs">
+                  ${HABITS_OPTIONS.ambiente.map(o => `<option value="${o}" ${p.habits?.ambiente === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-500 mb-1">Orden</label>
+                <select name="orden" class="w-full rounded-xl border border-slate-200 px-2 py-1.5 text-xs">
+                  ${HABITS_OPTIONS.orden.map(o => `<option value="${o}" ${p.habits?.orden === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-3">
+              ${HABITS_OPTIONS.otros.map(o => `
+                <label class="inline-flex items-center gap-1.5 text-xs font-medium">
+                  <input type="checkbox" name="otros" value="${o}" ${(p.habits?.otros || []).includes(o) ? 'checked' : ''} class="accent-[#2563EB]" /> ${o}
+                </label>
+              `).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">WhatsApp</label>
+                <input name="whatsapp" value="${escapeHTML(p.whatsapp)}" placeholder="34600112233" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Instagram</label>
+                <input name="instagram" value="${escapeHTML(p.instagram)}" placeholder="usuario_uca" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold">Publicar anuncio</button>
+          </form>
+        `);
+      });
+    }
+
+    function openAddSubjectModal() {
+      requireAuth(() => {
+        renderModalWrapper('subject-modal', 'Añadir nueva asignatura / optativa', `
+          <form onsubmit="app.submitNewSubject(event)" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Centro del Campus de Algeciras</label>
+              <select name="centerId" onchange="app.updateModalDegrees(this.value)" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                ${ACADEMIC_CENTERS.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Grado</label>
+              <select id="modal-degree-select" name="degree" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                ${ACADEMIC_CENTERS[0].degrees.map(d => `<option value="${d}">${d}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre de la asignatura</label>
+              <input name="name" required placeholder="Ej. Ingeniería Térmica Avanzada" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Guardar asignatura</button>
+          </form>
+        `);
+      });
+    }
+
+    function openReviewModal(subjectId) {
+      requireAuth(() => {
+        renderModalWrapper('review-modal', 'Publicar opinión de asignatura', `
+          <form onsubmit="app.submitReview(event, '${subjectId}')" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre del profesor/a</label>
+              <input name="professor" required placeholder="Ej. Prof. García López" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Dificultad (1 fácil - 5 muy difícil)</label>
+                <select name="difficulty" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  <option value="1">1 - Muy fácil</option>
+                  <option value="2">2 - Fácil</option>
+                  <option value="3" selected>3 - Media</option>
+                  <option value="4">4 - Difícil</option>
+                  <option value="5">5 - Muy difícil</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">% Aprobados percibido</label>
+                <input name="passRate" type="number" min="5" max="100" value="70" required class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1.5">Consejos rápidos</label>
+              <div class="flex flex-wrap gap-2">
+                ${["Cae mucho de seminarios", "Importa mucho la asistencia", "Hacer exámenes de años anteriores", "Evaluación continua recomendable"].map(t => `
+                  <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs cursor-pointer">
+                    <input type="checkbox" name="tags" value="${t}" class="accent-[#2563EB]" /> ${t}
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Consejo para aprobar y experiencia</label>
+              <textarea name="comment" required rows="3" placeholder="Explica cómo son los exámenes, prácticas o seminarios..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Publicar opinión</button>
+          </form>
+        `);
+      });
+    }
+
+    function openNoteModal(subjectId) {
+      requireAuth(() => {
+        renderModalWrapper('note-modal', 'Compartir apuntes o exámenes', `
+          <form onsubmit="app.submitNote(event, '${subjectId}')" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Título del documento</label>
+              <input name="title" required placeholder="Ej. Apuntes completos Tema 1-6 + Ejercicios" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Tipo de material</label>
+              <select name="type" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                <option value="Apuntes">Apuntes</option>
+                <option value="Resumen">Resumen / Formulario</option>
+                <option value="Exámenes resueltos">Exámenes resueltos</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Enlace (Google Drive, Notion, Dropbox...)</label>
+              <input name="url" type="url" placeholder="https://drive.google.com/..." class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">O sube un archivo (PDF, DOCX, JPG)</label>
+              <input name="file" type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#2563EB]" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Compartir material</button>
+          </form>
+        `);
+      });
+    }
+
+    function openMeetupModal() {
+      requireAuth(() => {
+        renderModalWrapper('meetup-modal', 'Crear nueva quedada o plan', `
+          <form onsubmit="app.submitMeetup(event)" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Título del plan</label>
+              <input name="title" required placeholder="Ej. Escapada a Getares + vóley" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Categoría</label>
+                <select name="category" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  <option value="Deporte">Deporte</option>
+                  <option value="Grupo de estudio">Grupo de estudio</option>
+                  <option value="Tardeo / Cañas">Tardeo / Cañas</option>
+                  <option value="Gaming / Juegos de mesa">Gaming / Juegos de mesa</option>
+                  <option value="Playa / Escapada">Playa / Escapada</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Plazas máximas</label>
+                <input name="maxSpots" type="number" min="2" max="50" value="6" required class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Fecha y hora</label>
+              <input name="datetime" required placeholder="Ej. Viernes 4 Dic · 18:00h" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Punto de encuentro en Algeciras</label>
+              <input name="location" required placeholder="Ej. Puerta principal ETSIA / Plaza Alta" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Descripción</label>
+              <textarea name="description" required rows="2" placeholder="Detalles del plan..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Publicar plan</button>
+          </form>
+        `);
+      });
+    }
+
+    function openSpotModal() {
+      requireAuth(() => {
+        renderModalWrapper('spot-modal', 'Recomendar sitio en Algeciras', `
+          <form onsubmit="app.submitSpot(event)" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nombre del local o sitio</label>
+              <input name="name" required placeholder="Ej. Cafetería La Marina" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Categoría</label>
+                <select name="category" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  <option value="Bares y tapas baratas">Bares y tapas baratas</option>
+                  <option value="Cafeterías para estudiar">Cafeterías para estudiar</option>
+                  <option value="Ocio nocturno">Ocio nocturno</option>
+                  <option value="Copisterías">Copisterías</option>
+                  <option value="Deporte y gimnasios">Deporte y gimnasios</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Zona / Barrio</label>
+                <select name="barrio" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  ${BARRIOS.map(b => `<option value="${b}">${b}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Rango de precios</label>
+                <select name="price" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm">
+                  <option value="€">€ (Muy económico)</option>
+                  <option value="€€">€€ (Precio medio)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1">Etiqueta destacada</label>
+                <input name="badge" required placeholder="Ej. Descuento UCA / Tapa gratis" class="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">¿Por qué lo recomiendas?</label>
+              <textarea name="description" required rows="2" placeholder="Buen café, precios baratos, enchufes..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"></textarea>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#2563EB] text-white text-sm font-semibold">Publicar recomendación</button>
+          </form>
+        `);
+      });
+    }
+
+    // =========================================================================
+    // 13. CONTROLADORES Y ACCIONES GLOBALES (window.app)
+    // =========================================================================
+    window.app = {
+      navigate(tab) {
+        state.activeTab = tab;
+        if (tab !== 'academia') state.academia.activeSubjectId = null;
+        renderCurrentView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+
+      setHousingSubTab(sub) { state.housingSubTab = sub; renderCurrentView(); },
+      updateHousingFilter(key, val) { state.housingFilters[key] = val; renderCurrentView(); },
+      toggleHousingOtrosFilter(tag) {
+        const arr = state.housingFilters.otros;
+        state.housingFilters.otros = arr.includes(tag) ? arr.filter(x => x !== tag) : [...arr, tag];
+        renderCurrentView();
+      },
+      resetHousingFilters() {
+        state.housingFilters = { barrio: "Todos", maxBudget: 400, ritmo: "Todos", ambiente: "Todos", orden: "Todos", otros: [] };
+        renderCurrentView();
+      },
+      openHousingModal,
+      async submitHousing(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const otros = fd.getAll('otros');
+        await dbAdd('housing', {
+          type: state.housingSubTab,
+          userId: state.user.uid,
+          title: fd.get('title') || '',
+          name: fd.get('name'),
+          age: Number(fd.get('age')),
+          faculty: fd.get('faculty'),
+          budget: Number(fd.get('budget')),
+          barrio: fd.get('barrio'),
+          photo: fd.get('photo') || '',
+          bio: fd.get('bio'),
+          habits: {
+            ritmo: fd.get('ritmo'),
+            ambiente: fd.get('ambiente'),
+            orden: fd.get('orden'),
+            otros
+          },
+          whatsapp: fd.get('whatsapp') || '',
+          instagram: fd.get('instagram') || '',
+          createdAt: Date.now()
+        });
+        this.closeModals();
+        showToast("Anuncio publicado correctamente");
+      },
+
+      selectAcademicCenter(centerId) {
+        state.academia.selectedCenter = centerId;
+        state.academia.selectedDegree = "Todos";
+        renderCurrentView();
+      },
+      selectAcademicDegree(deg) { state.academia.selectedDegree = deg; renderCurrentView(); },
+      searchSubject(q) { state.academia.search = q; renderCurrentView(); },
+      openSubject(id) { state.academia.activeSubjectId = id; state.academia.subjectTab = 'reviews'; renderCurrentView(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+      closeSubject() { state.academia.activeSubjectId = null; renderCurrentView(); },
+      setSubjectTab(tab) { state.academia.subjectTab = tab; renderCurrentView(); },
+      setNotesFilter(f) { state.academia.notesFilter = f; renderCurrentView(); },
+      openAddSubjectModal,
+      updateModalDegrees(centerId) {
+        const c = ACADEMIC_CENTERS.find(x => x.id === centerId);
+        const sel = document.getElementById('modal-degree-select');
+        if (c && sel) sel.innerHTML = c.degrees.map(d => `<option value="${d}">${d}</option>`).join('');
+      },
+      async submitNewSubject(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await dbAdd('subjects', {
+          id: `custom-${Date.now()}`,
+          centerId: fd.get('centerId'),
+          degrees: [fd.get('degree')],
+          name: fd.get('name').trim()
+        });
+        this.closeModals();
+        showToast("Asignatura añadida al catálogo");
+      },
+      openReviewModal,
+      async submitReview(e, subjectId) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await dbAdd('reviews', {
+          subjectId,
+          userId: state.user.uid,
+          author: state.userProfile?.name || state.user.displayName,
+          professor: fd.get('professor'),
+          difficulty: Number(fd.get('difficulty')),
+          passRate: Number(fd.get('passRate')),
+          tags: fd.getAll('tags'),
+          comment: fd.get('comment'),
+          date: new Date().toLocaleDateString('es-ES')
+        });
+        this.closeModals();
+        showToast("¡Gracias por compartir tu opinión!");
+      },
+      openNoteModal,
+      async submitNote(e, subjectId) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        let url = (fd.get('url') || '').trim();
+        const file = fd.get('file');
+        let isLocalFile = false;
+
+        if (file && file.size > 0) {
+          if (isFirebaseConfigured && fbStorage) {
+            try {
+              showToast("Subiendo archivo a Firebase...", "info");
+              const storageRef = ref(fbStorage, `notes/${subjectId}/${Date.now()}_${file.name}`);
+              await uploadBytes(storageRef, file);
+              url = await getDownloadURL(storageRef);
+            } catch (err) {
+              showToast("Error subiendo a Storage; usa un enlace de Drive", "error");
+              return;
+            }
+          } else {
+            url = await new Promise((res) => {
+              const reader = new FileReader();
+              reader.onload = () => res(reader.result);
+              reader.readAsDataURL(file);
+            });
+            isLocalFile = true;
+          }
+        }
+
+        if (!url) {
+          showToast("Indica un enlace de Drive o selecciona un archivo", "error");
+          return;
+        }
+
+        await dbAdd('notes', {
+          subjectId,
+          title: fd.get('title'),
+          type: fd.get('type'),
+          author: state.userProfile?.name || state.user.displayName,
+          userId: state.user.uid,
+          url,
+          isLocalFile,
+          likes: 0,
+          likedBy: [],
+          date: new Date().toLocaleDateString('es-ES')
+        });
+        this.closeModals();
+        showToast("Apuntes compartidos con la comunidad");
+      },
+      async toggleLikeNote(noteId) {
+        if (!state.user) { showToast("Inicia sesión para valorar apuntes", "info"); openAuthModal(); return; }
+        const note = state.notes.find(n => n.id === noteId);
+        if (!note) return;
+        const likedBy = note.likedBy || [];
+        const hasLiked = likedBy.includes(state.user.uid);
+        const newLikedBy = hasLiked ? likedBy.filter(id => id !== state.user.uid) : [...likedBy, state.user.uid];
+        const newLikes = Math.max(0, (note.likes || 0) + (hasLiked ? -1 : 1));
+        await dbUpdate('notes', noteId, { likedBy: newLikedBy, likes: newLikes });
+      },
+
+      setQuedadasFilter(cat) { state.quedadasFilter = cat; renderCurrentView(); },
+      openMeetupModal,
+      async submitMeetup(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const myName = state.userProfile?.name || state.user.displayName;
+        await dbAdd('meetups', {
+          title: fd.get('title'),
+          category: fd.get('category'),
+          datetime: fd.get('datetime'),
+          location: fd.get('location'),
+          maxSpots: Number(fd.get('maxSpots')),
+          description: fd.get('description'),
+          attendees: [{ uid: state.user.uid, name: myName }],
+          creatorId: state.user.uid,
+          creatorName: myName
+        });
+        this.closeModals();
+        showToast("¡Plan publicado en el tablón!");
+      },
+      async toggleMeetupJoin(meetupId) {
+        if (!state.user) { showToast("Inicia sesión para apuntarte a un plan", "info"); openAuthModal(); return; }
+        const m = state.meetups.find(x => x.id === meetupId);
+        if (!m) return;
+        const attendees = m.attendees || [];
+        const isJoined = attendees.some(a => a.uid === state.user.uid);
+        if (!isJoined && attendees.length >= Number(m.maxSpots)) {
+          showToast("El plan ya está completo", "error");
+          return;
+        }
+        const myName = state.userProfile?.name || state.user.displayName;
+        const updated = isJoined
+          ? attendees.filter(a => a.uid !== state.user.uid)
+          : [...attendees, { uid: state.user.uid, name: myName }];
+        await dbUpdate('meetups', meetupId, { attendees: updated });
+        showToast(isJoined ? "Has salido del plan" : "¡Te has apuntado al plan!");
+      },
+
+      setGuiaFilter(cat) { state.guiaFilter = cat; renderCurrentView(); },
+      openSpotModal,
+      async submitSpot(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        await dbAdd('spots', {
+          name: fd.get('name'),
+          category: fd.get('category'),
+          barrio: fd.get('barrio'),
+          price: fd.get('price'),
+          badge: fd.get('badge'),
+          description: fd.get('description'),
+          author: state.userProfile?.name || state.user.displayName
+        });
+        this.closeModals();
+        showToast("¡Sitio añadido a la guía de Algeciras!");
+      },
+
+      openAuthModal,
+      openModal(id) { if (id === 'firebase-modal') openFirebaseModal(); },
+      closeModals() { document.getElementById('modals-root').innerHTML = ''; },
+      async handleAuthSubmit(e, mode) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const email = fd.get('email').trim().toLowerCase();
+        const password = fd.get('password');
+        const name = (fd.get('name') || '').trim();
+
+        if (isFirebaseConfigured && fbAuth) {
+          try {
+            if (mode === 'register') {
+              const cred = await createUserWithEmailAndPassword(fbAuth, email, password);
+              await updateProfile(cred.user, { displayName: name });
+              const profile = { ...createDefaultProfile({ uid: cred.user.uid, displayName: name }), name };
+              await setDoc(doc(fbDb, "users", cred.user.uid), profile);
+              state.user = { uid: cred.user.uid, email: cred.user.email, displayName: name };
+              state.userProfile = profile;
+              renderHeaderAuth();
+              renderCurrentView();
+              showToast("¡Bienvenido/a a UniLife Algeciras!");
+            } else {
+              await signInWithEmailAndPassword(fbAuth, email, password);
+              showToast("Sesión iniciada");
+            }
+            this.closeModals();
+          } catch (err) {
+            showToast("Error Auth: " + err.message, "error");
+          }
+        } else {
+          const users = loadLocal('demo_users', {});
+          if (mode === 'register') {
+            if (users[email]) { showToast("Este correo ya está registrado", "error"); return; }
+            const uid = 'demo-' + Date.now();
+            users[email] = { uid, email, password, displayName: name };
+            saveLocal('demo_users', users);
+            const profile = { ...createDefaultProfile({ uid, displayName: name }), name };
+            const profiles = loadLocal('profiles', {});
+            profiles[uid] = profile;
+            saveLocal('profiles', profiles);
+            state.user = { uid, email, displayName: name };
+            state.userProfile = profile;
+            saveLocal('current_user', state.user);
+          } else {
+            const found = users[email];
+            if (!found) {
+              const uid = 'demo-' + Date.now();
+              const autoName = email.split('@')[0];
+              users[email] = { uid, email, password, displayName: autoName };
+              saveLocal('demo_users', users);
+              const profile = createDefaultProfile({ uid, displayName: autoName });
+              const profiles = loadLocal('profiles', {});
+              profiles[uid] = profile;
+              saveLocal('profiles', profiles);
+              state.user = { uid, email, displayName: autoName };
+              state.userProfile = profile;
+              saveLocal('current_user', state.user);
+            } else if (found.password !== password) {
+              showToast("Contraseña incorrecta", "error");
+              return;
+            } else {
+              state.user = { uid: found.uid, email: found.email, displayName: found.displayName };
+              const profiles = loadLocal('profiles', {});
+              state.userProfile = profiles[found.uid] || createDefaultProfile(state.user);
+              saveLocal('current_user', state.user);
+            }
+          }
+          this.closeModals();
+          renderHeaderAuth();
+          renderCurrentView();
+          showToast("¡Sesión iniciada!");
+        }
+      },
+      async logout() {
+        if (isFirebaseConfigured && fbAuth) await signOut(fbAuth);
+        state.user = null;
+        state.userProfile = null;
+        localStorage.removeItem('unilife_current_user');
+        renderHeaderAuth();
+        renderCurrentView();
+        showToast("Has cerrado sesión", "info");
+      },
+      async saveProfile(e) {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const profile = {
+          uid: state.user.uid,
+          name: fd.get('name'),
+          age: Number(fd.get('age')),
+          faculty: fd.get('faculty'),
+          barrio: fd.get('barrio'),
+          whatsapp: fd.get('whatsapp'),
+          instagram: fd.get('instagram'),
+          habits: {
+            ritmo: fd.get('ritmo'),
+            ambiente: fd.get('ambiente'),
+            orden: fd.get('orden'),
+            otros: fd.getAll('otros')
+          }
+        };
+        state.userProfile = profile;
+        if (isFirebaseConfigured && fbDb) {
+          await setDoc(doc(fbDb, "users", state.user.uid), profile, { merge: true });
+        } else {
+          const profiles = loadLocal('profiles', {});
+          profiles[state.user.uid] = profile;
+          saveLocal('profiles', profiles);
+        }
+        renderHeaderAuth();
+        showToast("Perfil y hábitos guardados");
+      },
+      async deleteItem(col, id) {
+        await dbDelete(col, id);
+        showToast("Elemento eliminado", "info");
+      },
+      saveFirebaseConfig(e) {
+        e.preventDefault();
+        try {
+          const cfg = JSON.parse(new FormData(e.target).get('config'));
+          localStorage.setItem('unilife_firebase_config', JSON.stringify(cfg));
+          location.reload();
+        } catch (err) {
+          showToast("JSON inválido. Revisa las llaves y comillas.", "error");
+        }
+      },
+      resetFirebaseConfig() {
+        localStorage.removeItem('unilife_firebase_config');
+        location.reload();
+      }
+    };
+
+    initDataLayer();
+  </script>
+</body>
+</html>
+```

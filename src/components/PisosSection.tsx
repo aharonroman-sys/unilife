@@ -1,0 +1,1254 @@
+import React, { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { useMapsLibrary } from '@vis.gl/react-google-maps';
+import {
+  Compass,
+  Flag,
+  Home,
+  Lock,
+  Map as MapIcon,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Plus,
+  SearchX,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  HousingPerimeterMap,
+  type PerimeterSearchCenter,
+} from './HousingPerimeterMap';
+import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
+import { Modal } from './Modal';
+import { PhotoPicker } from './PhotoPicker';
+import { PlaceAutocompleteInput } from './PlaceAutocompleteInput';
+import { BARRIOS, computeCompatibility, HABITS_OPTIONS } from '../data/campusData';
+import {
+  computeDistanceMeters,
+  formatDistance,
+  isValidCoordinates,
+  PERIMETER_OPTIONS_KM,
+  requestCurrentBrowserCoordinates,
+} from '../lib/maps';
+import {
+  createHousingListing,
+  deleteContentItem,
+  getHousingContact,
+  updateHousingLocation,
+} from '../services/firestoreService';
+import type {
+  HousingContact,
+  HousingListing,
+  ReportTargetCollection,
+  UserPrivateInfo,
+  UserProfile,
+} from '../types/unilife';
+
+interface PisosSectionProps {
+  listings: HousingListing[];
+  user: User | null;
+  userProfile: UserProfile | null;
+  userPrivate: UserPrivateInfo | null;
+  isModerator: boolean;
+  onRequireAuth: () => void;
+  onReport: (col: ReportTargetCollection, id: string, title: string) => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export function PisosSection({
+  listings,
+  user,
+  userProfile,
+  userPrivate,
+  isModerator,
+  onRequireAuth,
+  onReport,
+  onNotify,
+}: PisosSectionProps) {
+  const geometryLib = useMapsLibrary('geometry');
+
+  const [subTab, setSubTab] = useState<'seeking' | 'offering'>('seeking');
+  const [barrio, setBarrio] = useState('Todos');
+  const [maxBudget, setMaxBudget] = useState(400);
+  const [ritmo, setRitmo] = useState('Todos');
+  const [ambiente, setAmbiente] = useState('Todos');
+  const [orden, setOrden] = useState('Todos');
+  const [otrosFilter, setOtrosFilter] = useState<string[]>([]);
+  const [sortBy, setSortBy] = useState<'compat' | 'budget-asc' | 'distance' | 'recent'>('compat');
+
+  // Location & perimeter search state
+  const [searchLocationInput, setSearchLocationInput] = useState('');
+  const [searchCenter, setSearchCenter] = useState<PerimeterSearchCenter | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number>(2);
+  const [showMap, setShowMap] = useState(false);
+  const [locatingSearch, setLocatingSearch] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+
+  const [revealedContacts, setRevealedContacts] = useState<Record<string, HousingContact | null>>({});
+  const [loadingContactId, setLoadingContactId] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [modalOpen, setModalOpen] = useState(false);
+
+  // Edit-location modal state
+  const [editingLocationItem, setEditingLocationItem] = useState<HousingListing | null>(null);
+  const [editLocationValue, setEditLocationValue] = useState<PickedLocation | null>(null);
+  const [savingLocation, setSavingLocation] = useState(false);
+
+  // Publish modal form state
+  const [formTitle, setFormTitle] = useState('');
+  const [formName, setFormName] = useState('');
+  const [formAge, setFormAge] = useState(20);
+  const [formFaculty, setFormFaculty] = useState('');
+  const [formBudget, setFormBudget] = useState(260);
+  const [formBarrio, setFormBarrio] = useState<string>(BARRIOS[0]);
+  const [formLocation, setFormLocation] = useState<PickedLocation | null>(null);
+  const [formPhoto, setFormPhoto] = useState('');
+  const [formBio, setFormBio] = useState('');
+  const [formRitmo, setFormRitmo] = useState(HABITS_OPTIONS.ritmo[2]);
+  const [formAmbiente, setFormAmbiente] = useState(HABITS_OPTIONS.ambiente[2]);
+  const [formOrden, setFormOrden] = useState(HABITS_OPTIONS.orden[1]);
+  const [formOtros, setFormOtros] = useState<string[]>(['No fumador']);
+  const [formWhatsapp, setFormWhatsapp] = useState('');
+  const [formInstagram, setFormInstagram] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const openPublishModal = () => {
+    if (!user) {
+      onNotify('Inicia sesión para publicar tu perfil o habitación', 'info');
+      onRequireAuth();
+      return;
+    }
+    if (userProfile?.isBanned) {
+      onNotify('Tu cuenta está suspendida y no puede publicar', 'error');
+      return;
+    }
+    setFormTitle('');
+    setFormName(userProfile?.name || user.displayName || '');
+    setFormAge(userProfile?.age || 20);
+    setFormFaculty(userProfile?.faculty || 'ETSIA - Ingeniería');
+    setFormBudget(260);
+    setFormBarrio(userProfile?.barrio || BARRIOS[0]);
+    setFormLocation(null);
+    setFormPhoto(subTab === 'seeking' ? userProfile?.photo || '' : '');
+    setFormBio('');
+    setFormRitmo(userProfile?.habits?.ritmo || HABITS_OPTIONS.ritmo[2]);
+    setFormAmbiente(userProfile?.habits?.ambiente || HABITS_OPTIONS.ambiente[2]);
+    setFormOrden(userProfile?.habits?.orden || HABITS_OPTIONS.orden[1]);
+    setFormOtros(userProfile?.habits?.otros || ['No fumador']);
+    setFormWhatsapp(userPrivate?.whatsapp || '');
+    setFormInstagram(userPrivate?.instagram || '');
+    setModalOpen(true);
+  };
+
+  const openEditLocationModal = (item: HousingListing) => {
+    setEditingLocationItem(item);
+    if (isValidCoordinates(item.lat, item.lng)) {
+      setEditLocationValue({
+        locationName: item.locationName || item.barrio,
+        lat: item.lat as number,
+        lng: item.lng as number,
+      });
+    } else {
+      setEditLocationValue(null);
+    }
+  };
+
+  const handleSaveEditedLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLocationItem) return;
+    setSavingLocation(true);
+    try {
+      await updateHousingLocation(editingLocationItem.id, editLocationValue);
+      setEditingLocationItem(null);
+      onNotify(
+        editLocationValue
+          ? 'Ubicación del anuncio actualizada'
+          : 'Ubicación eliminada del anuncio',
+        'success'
+      );
+    } catch {
+      onNotify('No se pudo actualizar la ubicación', 'error');
+    } finally {
+      setSavingLocation(false);
+    }
+  };
+
+  const toggleOtrosFilter = (tag: string) => {
+    setOtrosFilter((prev) =>
+      prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]
+    );
+  };
+
+  const clearLocationSearch = () => {
+    setSearchLocationInput('');
+    setSearchCenter(null);
+    if (sortBy === 'distance') {
+      setSortBy('compat');
+    }
+  };
+
+  const resetFilters = () => {
+    setBarrio('Todos');
+    setMaxBudget(400);
+    setRitmo('Todos');
+    setAmbiente('Todos');
+    setOrden('Todos');
+    setOtrosFilter([]);
+    clearLocationSearch();
+  };
+
+  const handleSearchCurrentGps = async () => {
+    setLocatingSearch(true);
+    try {
+      const coords = await requestCurrentBrowserCoordinates();
+      const next: PerimeterSearchCenter = {
+        label: 'Mi ubicación actual',
+        lat: coords.lat,
+        lng: coords.lng,
+      };
+      setSearchLocationInput(next.label);
+      setSearchCenter(next);
+      setShowMap(true);
+      setSortBy('distance');
+      onNotify(`Buscando en un radio de ${radiusKm} km alrededor de ti`, 'info');
+    } catch (err) {
+      setShowMap(true);
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo obtener tu ubicación. Toca un punto en el mapa o busca una calle arriba.';
+      onNotify(message, 'error');
+    } finally {
+      setLocatingSearch(false);
+    }
+  };
+
+  const { filtered, distancesById, hiddenWithoutCoordsCount } = useMemo(() => {
+    const preLocation = listings.filter((item) => {
+      if (item.status !== 'active') return false;
+      if (item.type !== subTab) return false;
+      if (barrio !== 'Todos' && item.barrio !== barrio) return false;
+      if (Number(item.budget) > Number(maxBudget)) return false;
+      if (ritmo !== 'Todos' && item.habits?.ritmo !== ritmo) return false;
+      if (ambiente !== 'Todos' && item.habits?.ambiente !== ambiente) return false;
+      if (orden !== 'Todos' && item.habits?.orden !== orden) return false;
+      if (otrosFilter.length > 0) {
+        const itemOtros = item.habits?.otros || [];
+        if (!otrosFilter.every((t) => itemOtros.includes(t))) return false;
+      }
+      return true;
+    });
+
+    const dists: Record<string, number> = {};
+    let withoutCoords = 0;
+
+    if (searchCenter) {
+      for (const item of preLocation) {
+        if (isValidCoordinates(item.lat, item.lng)) {
+          dists[item.id] = computeDistanceMeters(
+            searchCenter,
+            { lat: item.lat as number, lng: item.lng as number },
+            geometryLib
+          );
+        } else {
+          withoutCoords += 1;
+        }
+      }
+    }
+
+    const withinPerimeter = searchCenter
+      ? preLocation.filter(
+          (item) =>
+            typeof dists[item.id] === 'number' &&
+            dists[item.id] <= radiusKm * 1000
+        )
+      : preLocation;
+
+    const sorted = [...withinPerimeter].sort((a, b) => {
+      if (sortBy === 'distance' && searchCenter) {
+        const da = dists[a.id] ?? Number.MAX_SAFE_INTEGER;
+        const db = dists[b.id] ?? Number.MAX_SAFE_INTEGER;
+        return da - db;
+      }
+      if (sortBy === 'budget-asc') return Number(a.budget) - Number(b.budget);
+      if (sortBy === 'compat' && userProfile?.habits) {
+        const ca = computeCompatibility(userProfile.habits, a.habits) || 0;
+        const cb = computeCompatibility(userProfile.habits, b.habits) || 0;
+        if (cb !== ca) return cb - ca;
+      }
+      if (searchCenter) {
+        const da = dists[a.id] ?? Number.MAX_SAFE_INTEGER;
+        const db = dists[b.id] ?? Number.MAX_SAFE_INTEGER;
+        return da - db;
+      }
+      return 0;
+    });
+
+    return {
+      filtered: sorted,
+      distancesById: dists,
+      hiddenWithoutCoordsCount: withoutCoords,
+    };
+  }, [
+    listings,
+    subTab,
+    barrio,
+    maxBudget,
+    ritmo,
+    ambiente,
+    orden,
+    otrosFilter,
+    sortBy,
+    userProfile,
+    searchCenter,
+    radiusKm,
+    geometryLib,
+  ]);
+
+  const handleFocusCard = (housingId: string) => {
+    setHighlightedId(housingId);
+    const el = document.getElementById(`housing-card-${housingId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    window.setTimeout(() => {
+      setHighlightedId((curr) => (curr === housingId ? null : curr));
+    }, 2400);
+  };
+
+  const handleRevealContact = async (item: HousingListing) => {
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+    if (item.isSeedPreview) {
+      setRevealedContacts((prev) => ({
+        ...prev,
+        [item.id]: {
+          userId: item.userId,
+          whatsapp: item.whatsapp || '',
+          instagram: item.instagram || '',
+        },
+      }));
+      return;
+    }
+    setLoadingContactId(item.id);
+    try {
+      const contact = await getHousingContact(item.id);
+      setRevealedContacts((prev) => ({
+        ...prev,
+        [item.id]: contact || { userId: item.userId, whatsapp: '', instagram: '' },
+      }));
+    } catch {
+      onNotify('No se pudieron cargar los datos de contacto', 'error');
+    } finally {
+      setLoadingContactId(null);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    if (formBio.trim().length < 10) {
+      onNotify('Escribe al menos 10 caracteres en la descripción', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await createHousingListing({
+        type: subTab,
+        userId: user.uid,
+        title: subTab === 'offering' ? formTitle : undefined,
+        name: formName,
+        age: formAge,
+        faculty: formFaculty,
+        budget: formBudget,
+        barrio: formBarrio,
+        locationName: formLocation?.locationName,
+        lat: formLocation?.lat,
+        lng: formLocation?.lng,
+        photo: formPhoto,
+        bio: formBio,
+        habits: {
+          ritmo: formRitmo,
+          ambiente: formAmbiente,
+          orden: formOrden,
+          otros: formOtros,
+        },
+        whatsapp: formWhatsapp,
+        instagram: formInstagram,
+      });
+      setModalOpen(false);
+      onNotify('Anuncio publicado en tiempo real');
+    } catch {
+      onNotify('Error al publicar el anuncio', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section aria-label="Pisos y compañeros en Algeciras">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <p className="text-xs font-semibold text-[#2563EB] mb-1">
+            Campus Bahía de Algeciras · Match de convivencia
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            Pisos y Compis en Algeciras
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+            Encuentra compañeros universitarios con tu mismo ritmo de estudio, orden y zona.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openPublishModal}
+          className="shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{subTab === 'seeking' ? 'Publicar mi perfil' : 'Publicar habitación'}</span>
+        </button>
+      </div>
+
+      {/* Segmented Switch + Sort */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/70 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setSubTab('seeking')}
+            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+              subTab === 'seeking'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Busco habitación o compi
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('offering')}
+            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+              subTab === 'offering'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Tengo habitación libre
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <label htmlFor="pisos-sort" className="text-xs font-medium text-slate-500 whitespace-nowrap">
+            Ordenar por:
+          </label>
+          <select
+            id="pisos-sort"
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value as 'compat' | 'budget-asc' | 'distance' | 'recent')
+            }
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+          >
+            {searchCenter && <option value="distance">Más cercanos</option>}
+            <option value="compat">Mayor compatibilidad</option>
+            <option value="budget-asc">Menor precio</option>
+            <option value="recent">Más recientes</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => setShowMap((prev) => !prev)}
+            className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              showMap
+                ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>{showMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filters & Perimeter Search Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-6 space-y-4">
+        <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3">
+          <div className="flex flex-col lg:flex-row lg:items-end gap-2.5">
+            <div className="flex-1 min-w-0">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Buscar por ubicación en Algeciras (cercanía)
+              </label>
+              <PlaceAutocompleteInput
+                value={searchLocationInput}
+                onInputChange={setSearchLocationInput}
+                onPlaceSelect={({ label, location }) => {
+                  setSearchLocationInput(label);
+                  setSearchCenter({
+                    label,
+                    lat: location.lat,
+                    lng: location.lng,
+                  });
+                  setShowMap(true);
+                  setSortBy('distance');
+                }}
+                onClear={clearLocationSearch}
+                placeholder="Ej. ETSIA, Plaza Alta, El Saladillo, Av. España..."
+              />
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-end gap-2">
+              <div className="w-28 sm:w-32">
+                <label
+                  htmlFor="pisos-radius"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Perímetro
+                </label>
+                <select
+                  id="pisos-radius"
+                  value={radiusKm}
+                  onChange={(e) => setRadiusKm(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                >
+                  {PERIMETER_OPTIONS_KM.map((km) => (
+                    <option key={km} value={km}>
+                      {km < 1 ? `${km * 1000} m` : `${km} km`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSearchCurrentGps}
+                disabled={locatingSearch}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                <Compass className="w-4 h-4 text-[#2563EB]" />
+                <span>{locatingSearch ? 'Ubicando...' : 'Mi ubicación'}</span>
+              </button>
+
+              {searchCenter && (
+                <button
+                  type="button"
+                  onClick={clearLocationSearch}
+                  className="px-3 py-2 rounded-xl bg-slate-200/70 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Quitar zona</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {searchCenter && (
+            <p className="text-[11px] text-[#2563EB] font-medium mt-2">
+              Filtrando anuncios dentro de {radiusKm < 1 ? `${radiusKm * 1000} m` : `${radiusKm} km`} de{' '}
+              <strong>{searchCenter.label}</strong> ({filtered.length}{' '}
+              {filtered.length === 1 ? 'resultado' : 'resultados'})
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Barrio</label>
+            <select
+              value={barrio}
+              onChange={(e) => setBarrio(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="Todos">Todos los barrios</option>
+              {BARRIOS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">
+              Presupuesto máx:{' '}
+              <span className="text-[#2563EB] font-bold tabular-nums">{maxBudget}€/mes</span>
+            </label>
+            <input
+              type="range"
+              min={180}
+              max={450}
+              step={10}
+              value={maxBudget}
+              onChange={(e) => setMaxBudget(Number(e.target.value))}
+              className="w-full accent-[#2563EB] mt-2 cursor-pointer"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Ritmo</label>
+            <select
+              value={ritmo}
+              onChange={(e) => setRitmo(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="Todos">Cualquiera</option>
+              {HABITS_OPTIONS.ritmo.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Ambiente</label>
+            <select
+              value={ambiente}
+              onChange={(e) => setAmbiente(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="Todos">Cualquiera</option>
+              {HABITS_OPTIONS.ambiente.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Orden</label>
+            <select
+              value={orden}
+              onChange={(e) => setOrden(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              <option value="Todos">Cualquiera</option>
+              {HABITS_OPTIONS.orden.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500">Preferencias:</span>
+            {HABITS_OPTIONS.otros.map((tag) => {
+              const active = otrosFilter.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => toggleOtrosFilter(tag)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="text-xs font-semibold text-[#2563EB] hover:underline"
+          >
+            Restablecer filtros
+          </button>
+        </div>
+      </div>
+
+      {searchCenter && hiddenWithoutCoordsCount > 0 && (
+        <div className="mb-5 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-blue-900">
+          <span>
+            Hay <strong>{hiddenWithoutCoordsCount}</strong>{' '}
+            {hiddenWithoutCoordsCount === 1
+              ? 'anuncio previo sin ubicación exacta guardada'
+              : 'anuncios previos sin ubicación exacta guardada'}{' '}
+            que no aparecen en la búsqueda por perímetro.
+          </span>
+          <button
+            type="button"
+            onClick={clearLocationSearch}
+            className="font-semibold text-[#2563EB] hover:underline self-start sm:self-auto cursor-pointer"
+          >
+            Ver todos los anuncios
+          </button>
+        </div>
+      )}
+
+      {showMap && (
+        <HousingPerimeterMap
+          listings={filtered}
+          searchCenter={searchCenter}
+          radiusKm={radiusKm}
+          geometryLib={geometryLib}
+          onUpdateSearchCenter={(next) => {
+            setSearchLocationInput(next.label);
+            setSearchCenter(next);
+            setSortBy('distance');
+          }}
+          onFocusCard={handleFocusCard}
+        />
+      )}
+
+      {/* Results Grid */}
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+          <SearchX className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+          <h3 className="font-bold text-slate-900">
+            {searchCenter
+              ? `Sin anuncios dentro de ${radiusKm < 1 ? `${radiusKm * 1000} m` : `${radiusKm} km`}`
+              : 'Sin resultados con estos filtros'}
+          </h3>
+          <p className="text-sm text-slate-500 mt-1 mb-4">
+            {searchCenter
+              ? 'Prueba ampliando el perímetro de búsqueda o quitando el filtro de ubicación.'
+              : 'Prueba ampliando el presupuesto máximo o seleccionando otro barrio.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {searchCenter && radiusKm < 10 && (
+              <button
+                type="button"
+                onClick={() => setRadiusKm(10)}
+                className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Ampliar a 10 km
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer"
+            >
+              Mostrar todos
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filtered.map((item) => {
+            const compat = userProfile?.habits
+              ? computeCompatibility(userProfile.habits, item.habits)
+              : null;
+            const contact = revealedContacts[item.id];
+            const canEditOrDelete = Boolean(
+              user && !item.isSeedPreview && (item.userId === user.uid || isModerator)
+            );
+            const hasPhoto = Boolean(item.photo && !brokenImages[item.id]);
+            const distanceMeters =
+              typeof distancesById[item.id] === 'number' ? distancesById[item.id] : null;
+            const hasCoords = isValidCoordinates(item.lat, item.lng);
+
+            return (
+              <article
+                id={`housing-card-${item.id}`}
+                key={item.id}
+                className={`bg-white rounded-2xl border overflow-hidden flex flex-col transition-all hover:shadow-md ${
+                  highlightedId === item.id
+                    ? 'border-[#2563EB] ring-2 ring-[#2563EB]/30 shadow-lg'
+                    : 'border-slate-200'
+                }`}
+              >
+                <div className="relative h-48 bg-slate-100 overflow-hidden">
+                  {hasPhoto ? (
+                    <img
+                      src={item.photo}
+                      alt={item.title || item.name}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setBrokenImages((prev) => ({ ...prev, [item.id]: true }))
+                      }
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-slate-100 via-blue-50 to-slate-200 flex flex-col items-center justify-center p-4 text-center">
+                      <Home className="w-8 h-8 text-[#2563EB]/60 mb-2" />
+                      <span className="text-xs font-semibold text-slate-600 line-clamp-1">
+                        {item.barrio}
+                      </span>
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+
+                  {(distanceMeters !== null || hasCoords) && (
+                    <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                      {distanceMeters !== null ? (
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-900/80 backdrop-blur-xs text-white text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
+                          <MapPin className="w-3 h-3 text-blue-300" />
+                          a {formatDistance(distanceMeters)}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-1 rounded-lg bg-slate-900/70 backdrop-blur-xs text-blue-100 text-[10px] font-semibold inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3" />
+                          Ubicación exacta
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="absolute bottom-3 left-4 right-4 text-white">
+                    <div className="flex items-center justify-between gap-2 text-xs text-blue-200 font-medium mb-0.5">
+                      <span className="truncate">{item.barrio}</span>
+                      <span className="font-bold text-white tabular-nums shrink-0">
+                        {item.type === 'seeking' ? 'Máx ' : ''}
+                        {item.budget}€/mes
+                      </span>
+                    </div>
+                    <h2 className="font-display font-bold text-base leading-snug truncate">
+                      {item.type === 'offering' && item.title
+                        ? item.title
+                        : `${item.name}, ${item.age} años`}
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="truncate">
+                        <strong className="text-slate-800">{item.name}</strong> ·{' '}
+                        <span className="tabular-nums">{item.age}</span> años · {item.faculty}
+                      </span>
+                      {compat !== null && (
+                        <span
+                          className={`font-bold tabular-nums shrink-0 ${
+                            compat >= 80
+                              ? 'text-emerald-600'
+                              : compat >= 65
+                              ? 'text-[#2563EB]'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          {compat}% match
+                        </span>
+                      )}
+                    </div>
+
+                    {item.locationName && (
+                      <p className="text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1 max-w-full">
+                        <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                        <span className="truncate">{item.locationName}</span>
+                      </p>
+                    )}
+
+                    <p className="text-sm text-slate-600 leading-relaxed line-clamp-3">
+                      {item.bio}
+                    </p>
+
+                    <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
+                      <p>
+                        <span className="text-slate-400">Convivencia:</span>{' '}
+                        {item.habits?.ritmo} · {item.habits?.ambiente} · Orden{' '}
+                        {item.habits?.orden}
+                      </p>
+                      {item.habits?.otros && item.habits.otros.length > 0 && (
+                        <p className="text-slate-500">{item.habits.otros.join(' · ')}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                    {!user ? (
+                      <button
+                        type="button"
+                        onClick={onRequireAuth}
+                        className="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Inicia sesión para ver contacto</span>
+                      </button>
+                    ) : contact ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <a
+                          href={
+                            contact.whatsapp
+                              ? `https://wa.me/${contact.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                                  `¡Hola ${item.name}! Te escribo desde UniLife Algeciras por tu anuncio de piso.`
+                                )}`
+                              : '#'
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
+                          }`}
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>{contact.whatsapp ? 'WhatsApp' : 'Sin WhatsApp'}</span>
+                        </a>
+                        <a
+                          href={
+                            contact.instagram
+                              ? `https://instagram.com/${contact.instagram.replace('@', '')}`
+                              : '#'
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            !contact.instagram ? 'opacity-40 pointer-events-none' : ''
+                          }`}
+                        >
+                          <span>{contact.instagram ? `@${contact.instagram}` : 'Sin IG'}</span>
+                        </a>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={loadingContactId === item.id}
+                        onClick={() => handleRevealContact(item)}
+                        className="w-full py-2.5 px-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>
+                          {loadingContactId === item.id
+                            ? 'Cargando contacto...'
+                            : 'Ver WhatsApp e Instagram'}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      {user && !item.isSeedPreview ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onReport('housing', item.id, item.title || `${item.name} (${item.barrio})`)
+                          }
+                          className="text-[11px] font-medium text-slate-400 hover:text-rose-600 inline-flex items-center gap-1"
+                        >
+                          <Flag className="w-3 h-3" />
+                          Reportar
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+
+                      <div className="flex items-center gap-3">
+                        {user && !item.isSeedPreview && item.userId === user.uid && (
+                          <button
+                            type="button"
+                            onClick={() => openEditLocationModal(item)}
+                            className="text-[11px] font-semibold text-[#2563EB] hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {hasCoords ? 'Editar ubicación' : 'Añadir ubicación'}
+                          </button>
+                        )}
+
+                        {canEditOrDelete && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await deleteContentItem('housing', item.id);
+                                onNotify('Anuncio eliminado', 'info');
+                              } catch {
+                                onNotify('Error al eliminar anuncio', 'error');
+                              }
+                            }}
+                            className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Publish Housing Modal */}
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        maxWidthClass="max-w-md"
+        title={
+          subTab === 'offering'
+            ? 'Publicar habitación libre'
+            : 'Publicar perfil buscando piso'
+        }
+      >
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
+              {subTab === 'offering' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Título del anuncio
+                  </label>
+                  <input
+                    required
+                    maxLength={120}
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    placeholder="Ej. Habitación soleada junto a la ETSIA"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Edad</label>
+                  <input
+                    type="number"
+                    required
+                    min={16}
+                    max={99}
+                    value={formAge}
+                    onChange={(e) => setFormAge(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Facultad / Grado
+                  </label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={formFaculty}
+                    onChange={(e) => setFormFaculty(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    {subTab === 'offering' ? 'Precio (€/mes)' : 'Presupuesto máx (€/mes)'}
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={50}
+                    max={2000}
+                    value={formBudget}
+                    onChange={(e) => setFormBudget(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Barrio de Algeciras
+                </label>
+                <select
+                  value={formBarrio}
+                  onChange={(e) => setFormBarrio(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                >
+                  {BARRIOS.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <LocationPickerMap
+                value={formLocation}
+                onChange={setFormLocation}
+                onNotify={onNotify}
+              />
+
+              <PhotoPicker
+                value={formPhoto}
+                onChange={setFormPhoto}
+                facingMode={subTab === 'seeking' ? 'user' : 'environment'}
+                shape={subTab === 'seeking' ? 'square' : 'wide'}
+                allowMii={subTab === 'seeking'}
+                initialMiiConfig={userProfile?.miiConfig}
+                label={
+                  subTab === 'seeking'
+                    ? 'Tu foto o Avatar Mii (opcional)'
+                    : 'Foto de la habitación o piso (galería o cámara)'
+                }
+                onNotify={onNotify}
+              />
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Descripción (mínimo 10 caracteres)
+                </label>
+                <textarea
+                  required
+                  minLength={10}
+                  maxLength={800}
+                  rows={3}
+                  value={formBio}
+                  onChange={(e) => setFormBio(e.target.value)}
+                  placeholder="Cuéntanos cómo es el piso o tu estilo de convivencia..."
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Ritmo
+                  </label>
+                  <select
+                    value={formRitmo}
+                    onChange={(e) => setFormRitmo(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-2 py-2 text-xs"
+                  >
+                    {HABITS_OPTIONS.ritmo.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Ambiente
+                  </label>
+                  <select
+                    value={formAmbiente}
+                    onChange={(e) => setFormAmbiente(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-2 py-2 text-xs"
+                  >
+                    {HABITS_OPTIONS.ambiente.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                    Orden
+                  </label>
+                  <select
+                    value={formOrden}
+                    onChange={(e) => setFormOrden(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 px-2 py-2 text-xs"
+                  >
+                    {HABITS_OPTIONS.orden.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                {HABITS_OPTIONS.otros.map((o) => (
+                  <label key={o} className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={formOtros.includes(o)}
+                      onChange={(e) =>
+                        setFormOtros((prev) =>
+                          e.target.checked ? [...prev, o] : prev.filter((x) => x !== o)
+                        )
+                      }
+                      className="accent-[#2563EB]"
+                    />
+                    {o}
+                  </label>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    WhatsApp (con prefijo)
+                  </label>
+                  <input
+                    maxLength={24}
+                    value={formWhatsapp}
+                    onChange={(e) => setFormWhatsapp(e.target.value)}
+                    placeholder="34600112233"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Instagram
+                  </label>
+                  <input
+                    maxLength={60}
+                    value={formInstagram}
+                    onChange={(e) => setFormInstagram(e.target.value)}
+                    placeholder="usuario_uca"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+              >
+                {submitting ? 'Publicando...' : 'Publicar anuncio'}
+              </button>
+            </form>
+      </Modal>
+
+      {/* Edit Listing Location Modal */}
+      <Modal
+        isOpen={Boolean(editingLocationItem)}
+        onClose={() => setEditingLocationItem(null)}
+        maxWidthClass="max-w-md"
+        title="Ubicación del anuncio"
+      >
+        <form onSubmit={handleSaveEditedLocation} className="p-4 sm:p-5 space-y-4">
+          <p className="text-xs text-slate-600">
+            Añade o ajusta la calle/zona exacta para que otros estudiantes te encuentren al buscar por perímetro en Algeciras.
+          </p>
+          <LocationPickerMap
+            value={editLocationValue}
+            onChange={setEditLocationValue}
+            onNotify={onNotify}
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingLocationItem(null)}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingLocation}
+              className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+            >
+              {savingLocation ? 'Guardando...' : 'Guardar ubicación'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </section>
+  );
+}

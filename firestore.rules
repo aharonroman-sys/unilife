@@ -1,0 +1,682 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HELPERS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedModerator() {
+      return isVerifiedUser() && request.auth.token.email == 'aharonroman@gmail.com';
+    }
+
+    function isModerator() {
+      return isBootstrappedModerator() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isNotBanned() {
+      return isVerifiedUser() && (
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned == false
+      );
+    }
+
+    function isValidHabits(h) {
+      return h is map
+        && h.keys().hasAll(['ritmo', 'ambiente', 'orden', 'otros'])
+        && h.keys().hasOnly(['ritmo', 'ambiente', 'orden', 'otros'])
+        && h.ritmo is string && h.ritmo.size() >= 2 && h.ritmo.size() <= 60
+        && h.ambiente is string && h.ambiente.size() >= 2 && h.ambiente.size() <= 60
+        && h.orden is string && h.orden.size() >= 2 && h.orden.size() <= 60
+        && h.otros is list && h.otros.size() <= 6
+        && (h.otros.size() == 0 || h.otros[0] is string);
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'age', 'faculty', 'barrio', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.age is number && data.age >= 16 && data.age <= 99
+        && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
+        && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
+        && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
+        && (!('miiConfig' in data) || (data.miiConfig is string && data.miiConfig.size() <= 600))
+        && (!('careerStartAcademicYear' in data) || (data.careerStartAcademicYear is number && data.careerStartAcademicYear >= 1980 && data.careerStartAcademicYear <= 2100))
+        && isValidHabits(data.habits)
+        && data.role in ['client', 'moderator']
+        && data.isBanned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'whatsapp', 'instagram', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
+        && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 60))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHousing(data) {
+      return data.keys().hasAll(['id', 'type', 'userId', 'name', 'age', 'faculty', 'budget', 'barrio', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'budget', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.type in ['seeking', 'offering']
+        && isValidId(data.userId)
+        && (!('title' in data) || (data.title is string && data.title.size() <= 120))
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.age is number && data.age >= 16 && data.age <= 99
+        && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
+        && data.budget is number && data.budget >= 50 && data.budget <= 2000
+        && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
+        && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 160))
+        && ((!('lat' in data) && !('lng' in data)) || ('lat' in data && 'lng' in data && data.lat is number && data.lat >= -90 && data.lat <= 90 && data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
+        && data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 800
+        && isValidHabits(data.habits)
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHousingContact(data) {
+      return data.keys().hasAll(['userId', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'whatsapp', 'instagram', 'updatedAt'])
+        && isValidId(data.userId)
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
+        && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 60))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'centerId', 'degrees', 'name', 'userId', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'centerId', 'degrees', 'name', 'userId', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.centerId in ['enfermeria', 'derecho', 'etsia']
+        && data.degrees is list && data.degrees.size() >= 1 && data.degrees.size() <= 10
+        && data.degrees[0] is string
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && isValidId(data.userId)
+        && data.status in ['active', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'subjectId', 'userId', 'author', 'professor', 'difficulty', 'passRate', 'tags', 'comment', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'userId', 'author', 'professor', 'difficulty', 'passRate', 'tags', 'comment', 'date', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.subjectId)
+        && isValidId(data.userId)
+        && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && data.professor is string && data.professor.size() >= 2 && data.professor.size() <= 100
+        && data.difficulty is number && data.difficulty >= 1 && data.difficulty <= 5
+        && data.passRate is number && data.passRate >= 0 && data.passRate <= 100
+        && data.tags is list && data.tags.size() <= 6
+        && (data.tags.size() == 0 || data.tags[0] is string)
+        && data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 1000
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 20
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll(['id', 'subjectId', 'title', 'type', 'author', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'title', 'type', 'author', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.subjectId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.type in ['Apuntes', 'Resumen', 'Exámenes resueltos']
+        && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && isValidId(data.userId)
+        && data.url is string && data.url.size() >= 5 && data.url.size() <= 900000
+        && data.likesCount is number && data.likesCount >= 0
+        && data.date is string && data.date.size() >= 4 && data.date.size() <= 20
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNoteChunk(data) {
+      return data.keys().hasAll(['noteId', 'index', 'totalChunks', 'mimeType', 'fileName', 'data', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['noteId', 'index', 'totalChunks', 'mimeType', 'fileName', 'data', 'userId', 'createdAt'])
+        && isValidId(data.noteId)
+        && data.index is number && data.index >= 0 && data.index < 24
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 24
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 120
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
+        && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMeetup(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.category in ['Deporte', 'Grupo de estudio', 'Tardeo / Cañas', 'Gaming / Juegos de mesa', 'Playa / Escapada']
+        && data.datetime is string && data.datetime.size() >= 3 && data.datetime.size() <= 80
+        && data.location is string && data.location.size() >= 3 && data.location.size() <= 120
+        && data.maxSpots is number && data.maxSpots >= 2 && data.maxSpots <= 100
+        && data.attendeesCount is number && data.attendeesCount >= 0 && data.attendeesCount <= data.maxSpots
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
+        && isValidId(data.userId)
+        && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 80
+        && data.status in ['active', 'flagged', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSpot(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'barrio', 'price', 'badge', 'description', 'userId', 'author', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'userId', 'author', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.category in ['Bares y tapas baratas', 'Cafeterías para estudiar', 'Ocio nocturno', 'Copisterías', 'Deporte y gimnasios']
+        && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
+        && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 160))
+        && ((!('lat' in data) && !('lng' in data)) || ('lat' in data && 'lng' in data && data.lat is number && data.lat >= -90 && data.lat <= 90 && data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
+        && data.price in ['€', '€€', '€€€']
+        && data.badge is string && data.badge.size() >= 2 && data.badge.size() <= 60
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
+        && isValidId(data.userId)
+        && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'details', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.targetCollection in ['housing', 'reviews', 'notes', 'meetups', 'spots', 'tutors']
+        && isValidId(data.targetId)
+        && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 80
+        && (!('details' in data) || (data.details is string && data.details.size() <= 500))
+        && isValidId(data.userId)
+        && data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 80
+        && data.status in ['pending', 'resolved', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTutor(data) {
+      return data.keys().hasAll(['id', 'userId', 'tutorName', 'centerId', 'subjectId', 'subjectName', 'grade', 'pricePerHour', 'modality', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'tutorName', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.tutorName is string && data.tutorName.size() >= 2 && data.tutorName.size() <= 80
+        && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
+        && data.centerId in ['enfermeria', 'derecho', 'etsia']
+        && isValidId(data.subjectId)
+        && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 120
+        && data.grade is number && data.grade > 6.5 && data.grade <= 10
+        && (!('gradeProofPhoto' in data) || (data.gradeProofPhoto is string && data.gradeProofPhoto.size() <= 160000))
+        && data.pricePerHour is number && data.pricePerHour >= 3 && data.pricePerHour <= 80
+        && data.modality in ['Presencial en Algeciras', 'Online', 'Presencial y Online']
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 800
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTutorContact(data) {
+      return data.keys().hasAll(['userId', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'whatsapp', 'instagram', 'updatedAt'])
+        && isValidId(data.userId)
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
+        && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 60))
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // CONNECTION TEST HEALTH CHECK
+    // =========================================================================
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // =========================================================================
+    // ADMINS (MODERATORS)
+    // =========================================================================
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isModerator());
+      allow list: if isBootstrappedModerator();
+      allow create: if isValidId(userId) && isModerator() && isValidAdmin(incoming()) && incoming().uid == userId && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isModerator();
+    }
+
+    // =========================================================================
+    // USERS & ISOLATED PRIVATE INFO
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isModerator());
+      allow list: if isBootstrappedModerator() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && (incoming().role == 'client' || isBootstrappedModerator())
+        && incoming().isBanned == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().isBanned == existing().isBanned
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'habits', 'updatedAt']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
+
+      match /private/info {
+        allow get: if isValidId(userId) && (isOwner(userId) || isModerator());
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && (isOwner(userId) || isModerator())
+          && isValidUserPrivate(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'whatsapp', 'instagram', 'updatedAt']);
+        allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // HOUSING & CONTACT SUBCOLLECTION
+    // =========================================================================
+    match /housing/{housingId} {
+      allow get: if isValidId(housingId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(housingId)
+        && isNotBanned()
+        && isValidHousing(incoming())
+        && incoming().id == housingId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(housingId)
+        && isValidHousing(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'name', 'age', 'faculty', 'budget', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(housingId) && (isOwner(existing().userId) || isModerator());
+
+      match /contact/details {
+        allow get: if isValidId(housingId) && isNotBanned();
+        allow create: if isValidId(housingId)
+          && isNotBanned()
+          && isValidHousingContact(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/housing/$(housingId)).data.userId == request.auth.uid;
+        allow update: if isValidId(housingId)
+          && (isOwner(existing().userId) || isModerator())
+          && isValidHousingContact(incoming())
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['whatsapp', 'instagram', 'updatedAt']);
+        allow delete: if isValidId(housingId) && (isOwner(existing().userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // SUBJECTS
+    // =========================================================================
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (existing().status == 'active' || isModerator());
+      allow list: if resource.data.status == 'active' || isBootstrappedModerator();
+      allow create: if isValidId(subjectId)
+        && isNotBanned()
+        && isValidSubject(incoming())
+        && incoming().id == subjectId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'degrees', 'centerId']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'degrees', 'centerId']))
+        );
+      allow delete: if isValidId(subjectId) && (isOwner(existing().userId) || isModerator());
+    }
+
+    // =========================================================================
+    // REVIEWS
+    // =========================================================================
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(reviewId)
+        && isNotBanned()
+        && isValidReview(incoming())
+        && incoming().id == reviewId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+      allow update: if isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().id == existing().id
+        && incoming().subjectId == existing().subjectId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professor', 'difficulty', 'passRate', 'tags', 'comment', 'date']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if isValidId(reviewId) && (isOwner(existing().userId) || isModerator());
+    }
+
+    // =========================================================================
+    // NOTES & ATOMIC LIKES SUBCOLLECTION
+    // =========================================================================
+    match /notes/{noteId} {
+      allow get: if isValidId(noteId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(noteId)
+        && isNotBanned()
+        && isValidNote(incoming())
+        && incoming().id == noteId
+        && incoming().userId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+      allow update: if isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().id == existing().id
+        && incoming().subjectId == existing().subjectId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount + 1
+            && existsAfter(/databases/$(database)/documents/notes/$(noteId)/likes/$(request.auth.uid)))
+          ||
+          (isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount - 1
+            && !existsAfter(/databases/$(database)/documents/notes/$(noteId)/likes/$(request.auth.uid)))
+          ||
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().likesCount == existing().likesCount
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'url']))
+          ||
+          (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if isValidId(noteId) && (isOwner(existing().userId) || isModerator());
+
+      match /likes/{userId} {
+        allow get: if isValidId(noteId) && isValidId(userId) && isVerifiedUser();
+        allow list: if isVerifiedUser() && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(noteId) && isValidId(userId)
+          && isOwner(userId)
+          && isNotBanned()
+          && incoming().keys().hasAll(['userId', 'createdAt'])
+          && incoming().keys().hasOnly(['userId', 'createdAt'])
+          && incoming().userId == userId
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(noteId) && isValidId(userId) && isOwner(userId);
+      }
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(noteId) && isValidId(chunkId)
+          && (get(/databases/$(database)/documents/notes/$(noteId)).data.status == 'active'
+            || isOwner(existing().userId)
+            || isModerator());
+        allow list: if isValidId(noteId)
+          && (get(/databases/$(database)/documents/notes/$(noteId)).data.status == 'active'
+            || (isVerifiedUser() && resource.data.userId == request.auth.uid)
+            || isBootstrappedModerator());
+        allow create: if isValidId(noteId) && isValidId(chunkId)
+          && isNotBanned()
+          && isValidNoteChunk(incoming())
+          && incoming().noteId == noteId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time
+          && getAfter(/databases/$(database)/documents/notes/$(noteId)).data.userId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(noteId) && isValidId(chunkId) && (isOwner(existing().userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // MEETUPS & ATOMIC ATTENDEES SUBCOLLECTION
+    // =========================================================================
+    match /meetups/{meetupId} {
+      allow get: if isValidId(meetupId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(meetupId)
+        && isNotBanned()
+        && isValidMeetup(incoming())
+        && incoming().id == meetupId
+        && incoming().userId == request.auth.uid
+        && incoming().attendeesCount == 1
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/meetups/$(meetupId)/attendees/$(request.auth.uid));
+      allow update: if isValidId(meetupId)
+        && isValidMeetup(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (existing().status == 'active' || isModerator())
+        && (
+          (isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['attendeesCount'])
+            && incoming().attendeesCount == existing().attendeesCount + 1
+            && incoming().attendeesCount <= existing().maxSpots
+            && existsAfter(/databases/$(database)/documents/meetups/$(meetupId)/attendees/$(request.auth.uid)))
+          ||
+          (isNotBanned()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['attendeesCount'])
+            && incoming().attendeesCount == existing().attendeesCount - 1
+            && !existsAfter(/databases/$(database)/documents/meetups/$(meetupId)/attendees/$(request.auth.uid)))
+          ||
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().attendeesCount == existing().attendeesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'datetime', 'location', 'maxSpots', 'description', 'status']))
+          ||
+          (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if isValidId(meetupId) && (isOwner(existing().userId) || isModerator());
+
+      match /attendees/{userId} {
+        allow get: if isValidId(meetupId) && isValidId(userId) && isVerifiedUser();
+        allow list: if resource.data.userId is string && isVerifiedUser();
+        allow create: if isValidId(meetupId) && isValidId(userId)
+          && isOwner(userId)
+          && isNotBanned()
+          && incoming().keys().hasAll(['userId', 'name', 'joinedAt'])
+          && incoming().keys().hasOnly(['userId', 'name', 'joinedAt'])
+          && incoming().userId == userId
+          && incoming().name is string && incoming().name.size() >= 2 && incoming().name.size() <= 80
+          && incoming().joinedAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(meetupId) && isValidId(userId) && (isOwner(userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // SPOTS (LOCAL GUIDE)
+    // =========================================================================
+    match /spots/{spotId} {
+      allow get: if isValidId(spotId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(spotId)
+        && isNotBanned()
+        && isValidSpot(incoming())
+        && incoming().id == spotId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(spotId)
+        && isValidSpot(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+        );
+      allow delete: if isValidId(spotId) && (isOwner(existing().userId) || isModerator());
+    }
+
+    // =========================================================================
+    // MODERATION REPORTS
+    // =========================================================================
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isOwner(existing().userId) || isModerator());
+      allow list: if isBootstrappedModerator() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isNotBanned()
+        && isValidReport(incoming())
+        && incoming().id == reportId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isModerator()
+        && isValidReport(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status == 'pending' || isModerator())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isModerator();
+    }
+
+    // =========================================================================
+    // PRIVATE TUTORS (GRADE > 6.5/10 ENFORCED) & CONTACT SUBCOLLECTION
+    // =========================================================================
+    match /tutors/{tutorId} {
+      allow get: if isValidId(tutorId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(tutorId)
+        && isNotBanned()
+        && isValidTutor(incoming())
+        && incoming().id == tutorId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(tutorId)
+        && isValidTutor(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tutorName', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'updatedAt']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(tutorId) && (isOwner(existing().userId) || isModerator());
+
+      match /contact/details {
+        allow get: if isValidId(tutorId) && isNotBanned();
+        allow create: if isValidId(tutorId)
+          && isNotBanned()
+          && isValidTutorContact(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/tutors/$(tutorId)).data.userId == request.auth.uid;
+        allow update: if isValidId(tutorId)
+          && (isOwner(existing().userId) || isModerator())
+          && isValidTutorContact(incoming())
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['whatsapp', 'instagram', 'updatedAt']);
+        allow delete: if isValidId(tutorId) && (isOwner(existing().userId) || isModerator());
+      }
+    }
+  }
+}
