@@ -25,6 +25,8 @@
         "photo": { "type": "string", "maxLength": 160000 },
         "miiConfig": { "type": "string", "maxLength": 600 },
         "careerStartAcademicYear": { "type": "number" },
+        "credits": { "type": "number" },
+        "favorites": { "type": "array" },
         "habits": { "type": "object" },
         "role": { "type": "string", "enum": ["client", "moderator"] },
         "isBanned": { "type": "boolean" },
@@ -58,8 +60,10 @@
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
         "age": { "type": "number" },
         "faculty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "budget": { "type": "number" },
         "barrio": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "zoneTags": { "type": "array" },
         "locationName": { "type": "string", "maxLength": 160 },
         "lat": { "type": "number" },
         "lng": { "type": "number" },
@@ -108,8 +112,11 @@
         "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "professor": { "type": "string", "minLength": 2, "maxLength": 100 },
         "difficulty": { "type": "number" },
+        "attendanceImportance": { "type": "number" },
+        "notesRequired": { "type": "number" },
         "passRate": { "type": "number" },
         "tags": { "type": "array" },
         "comment": { "type": "string", "minLength": 5, "maxLength": 1000 },
@@ -129,6 +136,7 @@
         "title": { "type": "string", "minLength": 3, "maxLength": 160 },
         "type": { "type": "string", "enum": ["Apuntes", "Resumen", "Exámenes resueltos"] },
         "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "url": { "type": "string", "minLength": 5, "maxLength": 900000 },
         "likesCount": { "type": "number" },
@@ -179,6 +187,7 @@
         "description": { "type": "string", "minLength": 5, "maxLength": 600 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "creatorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["active", "flagged", "cancelled"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -213,6 +222,7 @@
         "description": { "type": "string", "minLength": 5, "maxLength": 600 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "author": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -224,7 +234,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetCollection": { "type": "string", "enum": ["housing", "reviews", "notes", "meetups", "spots", "tutors"] },
+        "targetCollection": { "type": "string", "enum": ["housing", "reviews", "notes", "meetups", "spots", "tutors", "carpools"] },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
         "reason": { "type": "string", "minLength": 3, "maxLength": 80 },
@@ -245,6 +255,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "tutorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
         "photo": { "type": "string", "maxLength": 160000 },
         "centerId": { "type": "string", "enum": ["enfermeria", "derecho", "etsia"] },
         "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -271,6 +282,72 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "updatedAt"]
+    },
+    "CarpoolRide": {
+      "title": "CarpoolRide",
+      "description": "Daily university carpool ride from Campo de Gibraltar towns to Algeciras Campus.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "driverName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
+        "origin": { "type": "string", "enum": ["La Línea", "Los Barrios", "San Roque", "Tarifa"] },
+        "destination": { "type": "string", "enum": ["Campus ETSIA / Derecho", "Facultad de Enfermería (Getares)", "Campus y Getares"] },
+        "departureTime": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "returnTime": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "daysSummary": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "seatsAvailable": { "type": "number" },
+        "fuelContribution": { "type": "number" },
+        "notes": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "driverName", "origin", "destination", "departureTime", "returnTime", "daysSummary", "seatsAvailable", "fuelContribution", "notes", "status", "createdAt", "updatedAt"]
+    },
+    "CarpoolContact": {
+      "title": "CarpoolContact",
+      "description": "Contact handles for a carpool ride offer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "instagram": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII UniLife credits leaderboard entry for a student.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "faculty": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "credits": { "type": "number" },
+        "careerStartAcademicYear": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "faculty", "credits", "status", "updatedAt"]
+    },
+    "UserCreditNotification": {
+      "title": "UserCreditNotification",
+      "description": "In-app notification sent by a moderator when deducting UniLife credits for misconduct.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["credit_penalty"] },
+        "creditsDeducted": { "type": "number" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "moderatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "creditsDeducted", "reason", "moderatorUid", "seen", "createdAt"]
     }
   },
   "firestore": {
@@ -285,6 +362,10 @@
     "/users/{userId}/private/info": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Isolated student PII"
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserCreditNotification" },
+      "description": "Moderator credit penalty notifications for a student"
     },
     "/housing/{housingId}": {
       "schema": { "$ref": "#/entities/HousingListing" },
@@ -337,6 +418,18 @@
     "/tutors/{tutorId}/contact/details": {
       "schema": { "$ref": "#/entities/TutorContact" },
       "description": "Contact handles for private tutoring offers"
+    },
+    "/carpools/{carpoolId}": {
+      "schema": { "$ref": "#/entities/CarpoolRide" },
+      "description": "Shared carpool rides to campus from nearby Campo de Gibraltar towns"
+    },
+    "/carpools/{carpoolId}/contact/details": {
+      "schema": { "$ref": "#/entities/CarpoolContact" },
+      "description": "Contact handles for carpool rides"
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII UniLife credits ranking entries"
     }
   }
 }

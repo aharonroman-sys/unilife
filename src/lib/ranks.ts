@@ -1,3 +1,22 @@
+import {
+  SEED_CARPOOLS,
+  SEED_HOUSING,
+  SEED_MEETUPS,
+  SEED_NOTES,
+  SEED_REVIEWS,
+  SEED_SPOTS,
+  SEED_TUTORS,
+} from '../data/campusData';
+import type {
+  CarpoolRide,
+  HousingListing,
+  LocalSpot,
+  Meetup,
+  StudyNote,
+  SubjectReview,
+  TutorOffer,
+} from '../types/unilife';
+
 export interface CareerRankInfo {
   tier: 1 | 2 | 3 | 4 | 5;
   name: 'Novato' | 'Veterano' | 'Curtido' | 'Profesional' | 'Rango Dios';
@@ -154,3 +173,116 @@ export function getCareerRankInfo(careerYear: number): CareerRankInfo {
     accentClass: 'text-amber-700',
   };
 }
+
+export const CREDIT_REWARDS = {
+  note: 25,
+  review: 15,
+  meetup: 20,
+  housing: 15,
+  carpool: 20,
+  spot: 10,
+  tutor: 20,
+} as const;
+
+export interface ActivityRankInfo {
+  title: 'Novato de 1º' | 'Veterano de Biblioteca' | 'RRPP del Campus';
+  credits: number;
+  nextTitle: string | null;
+  nextThreshold: number | null;
+  colorClass: string;
+}
+
+export function getActivityRankInfo(credits: number): ActivityRankInfo {
+  const safeCredits = Math.max(0, Math.round(credits || 0));
+  if (safeCredits >= 140) {
+    return {
+      title: 'RRPP del Campus',
+      credits: safeCredits,
+      nextTitle: null,
+      nextThreshold: null,
+      colorClass: 'text-amber-600',
+    };
+  }
+  if (safeCredits >= 50) {
+    return {
+      title: 'Veterano de Biblioteca',
+      credits: safeCredits,
+      nextTitle: 'RRPP del Campus',
+      nextThreshold: 140,
+      colorClass: 'text-[#2563EB]',
+    };
+  }
+  return {
+    title: 'Novato de 1º',
+    credits: safeCredits,
+    nextTitle: 'Veterano de Biblioteca',
+    nextThreshold: 50,
+    colorClass: 'text-emerald-600',
+  };
+}
+
+export const SEEDED_ITEM_IDS = new Set<string>([
+  ...SEED_HOUSING.map((x) => x.id),
+  ...SEED_REVIEWS.map((x) => x.id),
+  ...SEED_NOTES.map((x) => x.id),
+  ...SEED_MEETUPS.map((x) => x.id),
+  ...SEED_SPOTS.map((x) => x.id),
+  ...SEED_TUTORS.map((x) => x.id),
+  ...SEED_CARPOOLS.map((x) => x.id),
+]);
+
+export function computeUserActivityCreditsMap(data: {
+  notes: StudyNote[];
+  meetups: Meetup[];
+  carpools: CarpoolRide[];
+  tutors: TutorOffer[];
+  reviews: SubjectReview[];
+  housing: HousingListing[];
+  spots: LocalSpot[];
+}): Map<string, number> {
+  const totals = new Map<string, number>();
+  const add = (
+    items: { id: string; userId: string; status: string; isSeedPreview?: boolean }[],
+    reward: number
+  ) => {
+    for (const item of items) {
+      if (item.status !== 'active') continue;
+      if (item.isSeedPreview || SEEDED_ITEM_IDS.has(item.id)) continue;
+      if (!item.userId) continue;
+      totals.set(item.userId, (totals.get(item.userId) || 0) + reward);
+    }
+  };
+
+  add(data.notes, CREDIT_REWARDS.note);
+  add(data.meetups, CREDIT_REWARDS.meetup);
+  add(data.carpools, CREDIT_REWARDS.carpool);
+  add(data.tutors, CREDIT_REWARDS.tutor);
+  add(data.reviews, CREDIT_REWARDS.review);
+  add(data.housing, CREDIT_REWARDS.housing);
+  add(data.spots, CREDIT_REWARDS.spot);
+  return totals;
+}
+
+export function resolveRealUserCredits(params: {
+  storedCredits?: number;
+  activityCredits: number;
+  totalPenaltiesDeducted: number;
+}): number {
+  const { storedCredits, activityCredits, totalPenaltiesDeducted } = params;
+  const safeActivity = Math.max(0, Math.round(activityCredits || 0));
+  const safeDeducted = Math.max(0, Math.round(totalPenaltiesDeducted || 0));
+
+  if (
+    typeof storedCredits !== 'number' ||
+    (storedCredits === 0 && safeDeducted === 0 && safeActivity > 0)
+  ) {
+    return Math.max(0, safeActivity - safeDeducted);
+  }
+
+  if (storedCredits === 0 && safeDeducted > 0 && safeActivity > safeDeducted) {
+    return safeActivity - safeDeducted;
+  }
+
+  return Math.max(0, Math.round(storedCredits));
+}
+

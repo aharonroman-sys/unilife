@@ -1,29 +1,39 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Ban,
   CheckCircle2,
+  Clock,
   Database,
   ExternalLink,
   EyeOff,
+  History,
   RotateCcw,
   Shield,
   ShieldAlert,
+  Skull,
   Trash2,
   UserCheck,
 } from 'lucide-react';
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
+import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
+import { Modal } from './Modal';
 import { RankBadge } from './RankBadge';
 import {
+  deductUserCreditsWithPenalty,
   deleteContentItem,
   resolveModerationReport,
   seedCampusDatabase,
   setContentStatus,
   setUserBanStatus,
   setUserModeratorRole,
+  subscribeUserPenaltyHistory,
+  syncUserCreditsAndLeaderboard,
 } from '../services/firestoreService';
 import type {
+  CarpoolRide,
   HousingListing,
+  LeaderboardEntry,
   LocalSpot,
   Meetup,
   ModerationReport,
@@ -31,14 +41,36 @@ import type {
   Subject,
   SubjectReview,
   TutorOffer,
+  UserCreditNotification,
   UserProfile,
 } from '../types/unilife';
+
+function getNotificationMillis(n: UserCreditNotification): number {
+  const ts = n.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /^pen-(\d+)/.exec(n.id);
+  return match ? Number(match[1]) : 0;
+}
+
+function formatPenaltyDate(n: UserCreditNotification): string {
+  const ms = getNotificationMillis(n);
+  if (!ms) return 'Reciente';
+  return new Date(ms).toLocaleString('es-ES', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 interface ModerationSectionProps {
   user: User | null;
   isModerator: boolean;
   reports: ModerationReport[];
   users: UserProfile[];
+  leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
   subjects: Subject[];
   reviews: SubjectReview[];
@@ -46,8 +78,9 @@ interface ModerationSectionProps {
   tutors: TutorOffer[];
   meetups: Meetup[];
   spots: LocalSpot[];
+  carpools: CarpoolRide[];
   hasSeedPreviewOnly: boolean;
-  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'penalty') => void;
 }
 
 type ModTab = 'reports' | 'content' | 'users' | 'firebase-guide';
@@ -57,6 +90,7 @@ export function ModerationSection({
   isModerator,
   reports,
   users,
+  leaderboard,
   housing,
   subjects,
   reviews,
@@ -64,14 +98,137 @@ export function ModerationSection({
   tutors,
   meetups,
   spots,
+  carpools,
   hasSeedPreviewOnly,
   onNotify,
 }: ModerationSectionProps) {
   const [tab, setTab] = useState<ModTab>('reports');
-  const [contentFilter, setContentFilter] = useState<'all' | 'housing' | 'reviews' | 'notes' | 'tutors' | 'meetups' | 'spots'>('all');
+  const [contentFilter, setContentFilter] = useState<
+    'all' | 'housing' | 'reviews' | 'notes' | 'tutors' | 'meetups' | 'spots' | 'carpools'
+  >('all');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [penaltyTargetUser, setPenaltyTargetUser] = useState<UserProfile | null>(null);
+  const [penaltyCredits, setPenaltyCredits] = useState<number>(15);
+  const [penaltyReason, setPenaltyReason] = useState<string>('');
+  const [penaltyBusy, setPenaltyBusy] = useState(false);
+  const [penaltiesByUid, setPenaltiesByUid] = useState<Record<string, UserCreditNotification[]>>({});
+  const [historyTargetUser, setHistoryTargetUser] = useState<UserProfile | null>(null);
+  const [userSearch, setUserSearch] = useState('');
+  const [onlyPenalizedUsers, setOnlyPenalizedUsers] = useState(false);
+
+  const syncedUsersRef = useRef<Set<string>>(new Set());
+
+  const userUidsKey = useMemo(
+    () =>
+      users
+        .map((u) => u.uid)
+        .sort()
+        .join(','),
+    [users]
+  );
+
+  useEffect(() => {
+    if (!user || !isModerator || !userUidsKey) {
+      setPenaltiesByUid({});
+      return;
+    }
+
+    const uids = userUidsKey.split(',').filter(Boolean);
+    const grouped: Record<string, UserCreditNotification[]> = {};
+    const unsubs = uids.map((uid) =>
+      subscribeUserPenaltyHistory(uid, (items) => {
+        grouped[uid] = [...items].sort(
+          (a, b) => getNotificationMillis(b) - getNotificationMillis(a)
+        );
+        setPenaltiesByUid({ ...grouped });
+      })
+    );
+
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, [user, isModerator, userUidsKey]);
+
+  const activityByUid = useMemo(
+    () =>
+      computeUserActivityCreditsMap({
+        notes,
+        meetups,
+        carpools,
+        tutors,
+        reviews,
+        housing,
+        spots,
+      }),
+    [notes, meetups, carpools, tutors, reviews, housing, spots]
+  );
+
+  const effectiveCreditsByUid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const u of users) {
+      const list = penaltiesByUid[u.uid] || [];
+      const totalDeducted = list.reduce((sum, p) => sum + (p.creditsDeducted || 0), 0);
+      map.set(
+        u.uid,
+        resolveRealUserCredits({
+          storedCredits: u.credits,
+          activityCredits: activityByUid.get(u.uid) || 0,
+          totalPenaltiesDeducted: totalDeducted,
+        })
+      );
+    }
+    return map;
+  }, [users, penaltiesByUid, activityByUid]);
+
+  useEffect(() => {
+    if (!user || !isModerator || hasSeedPreviewOnly) return;
+    for (const u of users) {
+      if (!(u.uid in penaltiesByUid)) continue;
+      const effectiveCredits = effectiveCreditsByUid.get(u.uid) ?? 0;
+      const lbEntry = leaderboard.find((e) => e.uid === u.uid);
+      const needsSync =
+        u.credits !== effectiveCredits ||
+        (!u.isBanned && (!lbEntry || lbEntry.credits !== effectiveCredits));
+      if (!needsSync) continue;
+
+      const syncKey = `${u.uid}:${effectiveCredits}:${u.credits ?? 'none'}:${lbEntry?.credits ?? 'none'}`;
+      if (syncedUsersRef.current.has(syncKey)) continue;
+      syncedUsersRef.current.add(syncKey);
+      void syncUserCreditsAndLeaderboard(u, effectiveCredits);
+    }
+  }, [user, isModerator, hasSeedPreviewOnly, users, penaltiesByUid, effectiveCreditsByUid, leaderboard]);
+
+  const penaltyStats = useMemo(() => {
+    let totalCount = 0;
+    let totalCredits = 0;
+    let penalizedUsersCount = 0;
+    for (const u of users) {
+      const list = penaltiesByUid[u.uid] || [];
+      if (list.length > 0) {
+        penalizedUsersCount++;
+        totalCount += list.length;
+        totalCredits += list.reduce((sum, p) => sum + (p.creditsDeducted || 0), 0);
+      }
+    }
+    return { totalCount, totalCredits, penalizedUsersCount };
+  }, [users, penaltiesByUid]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      const list = penaltiesByUid[u.uid] || [];
+      if (onlyPenalizedUsers && list.length === 0) return false;
+      if (q) {
+        const matchesName = u.name.toLowerCase().includes(q);
+        const matchesFaculty = u.faculty.toLowerCase().includes(q);
+        const matchesReason = list.some((p) => p.reason.toLowerCase().includes(q));
+        return matchesName || matchesFaculty || matchesReason;
+      }
+      return true;
+    });
+  }, [users, penaltiesByUid, userSearch, onlyPenalizedUsers]);
 
   const pendingReports = useMemo(
     () => reports.filter((r) => r.status === 'pending'),
@@ -80,7 +237,7 @@ export function ModerationSection({
 
   const unifiedContent = useMemo(() => {
     const rows: {
-      col: 'housing' | 'reviews' | 'notes' | 'tutors' | 'meetups' | 'spots';
+      col: 'housing' | 'reviews' | 'notes' | 'tutors' | 'meetups' | 'spots' | 'carpools';
       id: string;
       title: string;
       author: string;
@@ -135,6 +292,14 @@ export function ModerationSection({
         status: s.status,
         isPreview: s.isSeedPreview,
       })),
+      ...carpools.map((c) => ({
+        col: 'carpools' as const,
+        id: c.id,
+        title: `${c.origin} → ${c.destination} (${c.departureTime})`,
+        author: c.driverName,
+        status: c.status,
+        isPreview: c.isSeedPreview,
+      })),
     ];
 
     return rows.filter((r) => {
@@ -146,7 +311,7 @@ export function ModerationSection({
       }
       return true;
     });
-  }, [housing, reviews, notes, tutors, meetups, spots, contentFilter, search]);
+  }, [housing, reviews, notes, tutors, meetups, spots, carpools, contentFilter, search]);
 
   if (!user || !isModerator) {
     return (
@@ -396,13 +561,22 @@ export function ModerationSection({
               value={contentFilter}
               onChange={(e) =>
                 setContentFilter(
-                  e.target.value as 'all' | 'housing' | 'reviews' | 'notes' | 'tutors' | 'meetups' | 'spots'
+                  e.target.value as
+                    | 'all'
+                    | 'housing'
+                    | 'reviews'
+                    | 'notes'
+                    | 'tutors'
+                    | 'meetups'
+                    | 'spots'
+                    | 'carpools'
                 )
               }
               className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium"
             >
               <option value="all">Todas las colecciones</option>
               <option value="housing">Pisos y Compis</option>
+              <option value="carpools">Coche compartido / Trayectos</option>
               <option value="reviews">Reseñas</option>
               <option value="notes">Apuntes</option>
               <option value="tutors">Clases Particulares</option>
@@ -504,100 +678,220 @@ export function ModerationSection({
 
       {/* TAB 3: USERS & ROLES */}
       {tab === 'users' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                <th className="py-3 px-4">Estudiante</th>
-                <th className="py-3 px-4">Rango</th>
-                <th className="py-3 px-4">Facultad / Barrio</th>
-                <th className="py-3 px-4">Rol</th>
-                <th className="py-3 px-4">Estado</th>
-                <th className="py-3 px-4 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {users.map((u) => {
-                const isSelf = u.uid === user.uid;
-                return (
-                  <tr key={u.uid} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{u.name}</p>
-                      <p className="text-xs font-mono text-slate-400">{u.uid.slice(0, 12)}...</p>
-                    </td>
-                    <td className="py-3 px-4">
-                      {u.careerStartAcademicYear ? (
-                        <RankBadge careerStartAcademicYear={u.careerStartAcademicYear} size="sm" />
-                      ) : (
-                        <span className="text-xs text-slate-400">Sin configurar</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-600">
-                      {u.faculty} · {u.barrio}
-                    </td>
-                    <td className="py-3 px-4 text-xs font-semibold">
-                      <span
-                        className={
-                          u.role === 'moderator' ? 'text-[#2563EB]' : 'text-slate-700'
-                        }
-                      >
-                        {u.role === 'moderator' ? 'Moderador' : 'Cliente'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-xs font-semibold">
-                      <span className={u.isBanned ? 'text-rose-600' : 'text-emerald-600'}>
-                        {u.isBanned ? 'Suspendido' : 'Activo'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap">
-                      {!isSelf && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await setUserModeratorRole(u.uid, '', u.role !== 'moderator');
-                              onNotify(
-                                u.role === 'moderator'
-                                  ? 'Rol cambiado a Cliente'
-                                  : 'Usuario promovido a Moderador'
-                              );
-                            }}
-                            className="text-xs font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
-                          >
-                            <Shield className="w-3.5 h-3.5" />
-                            {u.role === 'moderator' ? 'Hacer Cliente' : 'Hacer Moderador'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await setUserBanStatus(u.uid, !u.isBanned);
-                              onNotify(
-                                u.isBanned ? 'Cuenta reactivada' : 'Cuenta suspendida',
-                                'info'
-                              );
-                            }}
-                            className={`text-xs font-semibold hover:underline inline-flex items-center gap-1 ${
-                              u.isBanned ? 'text-emerald-600' : 'text-rose-600'
-                            }`}
-                          >
-                            {u.isBanned ? (
-                              <>
-                                <UserCheck className="w-3.5 h-3.5" /> Reactivar
-                              </>
-                            ) : (
-                              <>
-                                <Ban className="w-3.5 h-3.5" /> Suspender
-                              </>
-                            )}
-                          </button>
-                        </>
-                      )}
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                <Skull className="w-3.5 h-3.5" />
+                {penaltyStats.totalCount}{' '}
+                {penaltyStats.totalCount === 1 ? 'penalización' : 'penalizaciones'} registradas
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold">
+                -{penaltyStats.totalCredits} cr. restados en total
+              </span>
+              <span className="text-slate-500">
+                ({penaltyStats.penalizedUsersCount}{' '}
+                {penaltyStats.penalizedUsersCount === 1 ? 'estudiante' : 'estudiantes'})
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Buscar estudiante o motivo..."
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm min-w-[210px]"
+              />
+              <button
+                type="button"
+                onClick={() => setOnlyPenalizedUsers((v) => !v)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                  onlyPenalizedUsers
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {onlyPenalizedUsers ? 'Mostrando solo penalizados' : 'Solo con penalizaciones'}
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                  <th className="py-3 px-4">Estudiante</th>
+                  <th className="py-3 px-4">Rango</th>
+                  <th className="py-3 px-4">Facultad / Barrio</th>
+                  <th className="py-3 px-4">Créditos</th>
+                  <th className="py-3 px-4">Penalizaciones</th>
+                  <th className="py-3 px-4">Rol</th>
+                  <th className="py-3 px-4">Estado</th>
+                  <th className="py-3 px-4 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-slate-500 text-sm">
+                      No hay estudiantes que coincidan con ese filtro.
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ) : (
+                  filteredUsers.map((u) => {
+                    const isSelf = u.uid === user.uid;
+                    const userPenalties = penaltiesByUid[u.uid] || [];
+                    const penaltyCount = userPenalties.length;
+                    const totalDeducted = userPenalties.reduce(
+                      (sum, p) => sum + (p.creditsDeducted || 0),
+                      0
+                    );
+                    const latestPenalty = userPenalties[0];
+
+                    return (
+                      <tr key={u.uid} className="hover:bg-slate-50/70 align-top">
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-slate-900">
+                            {u.name}
+                            {isSelf && (
+                              <span className="ml-1.5 text-[11px] font-medium text-slate-400">
+                                (Tú)
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-xs font-mono text-slate-400">{u.uid.slice(0, 12)}...</p>
+                        </td>
+                        <td className="py-3 px-4">
+                          {u.careerStartAcademicYear ? (
+                            <RankBadge careerStartAcademicYear={u.careerStartAcademicYear} size="sm" />
+                          ) : (
+                            <span className="text-xs text-slate-400">Sin configurar</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-600">
+                          {u.faculty} · {u.barrio}
+                        </td>
+                    <td className="py-3 px-4 text-xs font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                          {effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} cr.
+                        </td>
+                        <td className="py-3 px-4 text-xs max-w-[250px]">
+                          {penaltyCount === 0 ? (
+                            <span className="text-slate-400">0 veces</span>
+                          ) : (
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => setHistoryTargetUser(u)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <Skull className="w-3.5 h-3.5 text-rose-500" />
+                                <span>
+                                  {penaltyCount} {penaltyCount === 1 ? 'vez' : 'veces'} · -
+                                  {totalDeducted} cr.
+                                </span>
+                              </button>
+                              {latestPenalty && (
+                                <p
+                                  className="text-[11px] text-slate-600 leading-snug line-clamp-2"
+                                  title={`-${latestPenalty.creditsDeducted} cr.: ${latestPenalty.reason}`}
+                                >
+                                  <span className="font-semibold text-rose-700">
+                                    -{latestPenalty.creditsDeducted} cr.:
+                                  </span>{' '}
+                                  {latestPenalty.reason}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
+                          <span
+                            className={
+                              u.role === 'moderator' ? 'text-[#2563EB]' : 'text-slate-700'
+                            }
+                          >
+                            {u.role === 'moderator' ? 'Moderador' : 'Cliente'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
+                          <span className={u.isBanned ? 'text-rose-600' : 'text-emerald-600'}>
+                            {u.isBanned ? 'Suspendido' : 'Activo'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap">
+                          {penaltyCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryTargetUser(u)}
+                              className="text-xs font-semibold text-slate-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              Historial ({penaltyCount})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPenaltyTargetUser(u);
+                              setPenaltyCredits(15);
+                              setPenaltyReason('');
+                            }}
+                            className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Skull className="w-3.5 h-3.5" />
+                            Restar créditos
+                          </button>
+                          {!isSelf && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await setUserModeratorRole(u.uid, '', u.role !== 'moderator');
+                                  onNotify(
+                                    u.role === 'moderator'
+                                      ? 'Rol cambiado a Cliente'
+                                      : 'Usuario promovido a Moderador'
+                                  );
+                                }}
+                                className="text-xs font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                              >
+                                <Shield className="w-3.5 h-3.5" />
+                                {u.role === 'moderator' ? 'Hacer Cliente' : 'Hacer Moderador'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await setUserBanStatus(u.uid, !u.isBanned);
+                                  onNotify(
+                                    u.isBanned ? 'Cuenta reactivada' : 'Cuenta suspendida',
+                                    'info'
+                                  );
+                                }}
+                                className={`text-xs font-semibold hover:underline inline-flex items-center gap-1 ${
+                                  u.isBanned ? 'text-emerald-600' : 'text-rose-600'
+                                }`}
+                              >
+                                {u.isBanned ? (
+                                  <>
+                                    <UserCheck className="w-3.5 h-3.5" /> Reactivar
+                                  </>
+                                ) : (
+                                  <>
+                                    <Ban className="w-3.5 h-3.5" /> Suspender
+                                  </>
+                                )}
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -657,6 +951,284 @@ export function ModerationSection({
           </a>
         </div>
       )}
+
+      <Modal
+        isOpen={Boolean(penaltyTargetUser)}
+        onClose={() => {
+          if (!penaltyBusy) setPenaltyTargetUser(null);
+        }}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Skull className="w-4 h-4 text-rose-600" />
+            <span>Restar créditos UniLife</span>
+          </span>
+        }
+      >
+        {penaltyTargetUser && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!penaltyReason.trim() || penaltyReason.trim().length < 3) {
+                onNotify('Indica el motivo del mal comportamiento (mínimo 3 caracteres)', 'error');
+                return;
+              }
+              setPenaltyBusy(true);
+              try {
+                const res = await deductUserCreditsWithPenalty({
+                  targetUid: penaltyTargetUser.uid,
+                  creditsToDeduct: penaltyCredits,
+                  reason: penaltyReason,
+                  moderatorUid: user.uid,
+                  currentCreditsHint:
+                    effectiveCreditsByUid.get(penaltyTargetUser.uid) ?? penaltyTargetUser.credits ?? 0,
+                });
+                onNotify(
+                  `Se restaron ${res.deducted} créditos a ${penaltyTargetUser.name} (saldo: ${res.nextCredits} cr.)`
+                );
+                setPenaltyTargetUser(null);
+              } catch (err) {
+                const msg =
+                  err instanceof Error ? err.message : 'No se pudieron restar los créditos';
+                onNotify(msg, 'error');
+              } finally {
+                setPenaltyBusy(false);
+              }
+            }}
+            className="p-4 sm:p-5 space-y-4"
+          >
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-slate-500">Estudiante</p>
+                <p className="text-sm font-bold text-slate-900">{penaltyTargetUser.name}</p>
+                {(penaltiesByUid[penaltyTargetUser.uid]?.length || 0) > 0 && (
+                  <p className="text-[11px] text-rose-600 font-semibold mt-0.5">
+                    Historial previo: {penaltiesByUid[penaltyTargetUser.uid].length}{' '}
+                    {penaltiesByUid[penaltyTargetUser.uid].length === 1 ? 'vez' : 'veces'} (-
+                    {penaltiesByUid[penaltyTargetUser.uid].reduce(
+                      (sum, p) => sum + (p.creditsDeducted || 0),
+                      0
+                    )}{' '}
+                    cr.)
+                  </p>
+                )}
+              </div>
+              <div className="text-right">
+                <p className="text-xs text-slate-500">Saldo actual</p>
+                <p className="text-sm font-extrabold tabular-nums text-slate-900">
+                  {effectiveCreditsByUid.get(penaltyTargetUser.uid) ?? penaltyTargetUser.credits ?? 0} cr.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Créditos a restar
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {[5, 10, 20, 30, 50].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setPenaltyCredits(amt)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      penaltyCredits === amt
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    -{amt} cr.
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                required
+                value={penaltyCredits}
+                onChange={(e) =>
+                  setPenaltyCredits(Math.min(10000, Math.max(1, Number(e.target.value) || 1)))
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-semibold tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Motivo (comportamiento)
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {[
+                  'spam o publicaciones repetidas',
+                  'falta de respeto en la comunidad',
+                  'apuntes falsos o engañosos',
+                  'incumplimiento de normas del campus',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setPenaltyReason(preset)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                      penaltyReason === preset
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={240}
+                value={penaltyReason}
+                onChange={(e) => setPenaltyReason(e.target.value)}
+                placeholder="Describe brevemente el mal comportamiento..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-slate-500">
+                Vista previa de la notificación al cliente (arriba a la derecha):
+              </p>
+              <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 text-white border border-rose-500/75 ring-1 ring-rose-500/35 text-xs flex items-start gap-2">
+                <Skull className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span className="leading-snug">
+                  Se te han restado {penaltyCredits} créditos UniLife por:{' '}
+                  {penaltyReason.trim() || '[motivo del comportamiento]'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={penaltyBusy}
+                onClick={() => setPenaltyTargetUser(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={penaltyBusy}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Skull className="w-3.5 h-3.5" />
+                <span>{penaltyBusy ? 'Aplicando...' : 'Aplicar penalización'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(historyTargetUser)}
+        onClose={() => setHistoryTargetUser(null)}
+        maxWidthClass="max-w-lg"
+        title={
+          <span className="inline-flex items-center gap-2">
+            <History className="w-4 h-4 text-rose-600" />
+            <span>Historial de créditos restados</span>
+          </span>
+        }
+      >
+        {historyTargetUser && (() => {
+          const list = penaltiesByUid[historyTargetUser.uid] || [];
+          const totalDeducted = list.reduce((sum, p) => sum + (p.creditsDeducted || 0), 0);
+
+          return (
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs text-slate-500">Estudiante</p>
+                  <p className="text-sm font-bold text-slate-900">{historyTargetUser.name}</p>
+                  <p className="text-[11px] text-slate-500">{historyTargetUser.faculty}</p>
+                </div>
+                <div className="flex items-center gap-4 text-right">
+                  <div>
+                    <p className="text-[11px] text-slate-500">Veces penalizado</p>
+                    <p className="text-sm font-extrabold text-slate-900 tabular-nums">
+                      {list.length} {list.length === 1 ? 'vez' : 'veces'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">Total restado</p>
+                    <p className="text-sm font-extrabold text-rose-600 tabular-nums">
+                      -{totalDeducted} cr.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {list.length === 0 ? (
+                <div className="py-8 text-center text-sm text-slate-500">
+                  Este estudiante no tiene penalizaciones de créditos registradas.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
+                  {list.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold tabular-nums">
+                          <Skull className="w-3.5 h-3.5 text-rose-500" />
+                          -{item.creditsDeducted} cr.
+                        </span>
+                        <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {formatPenaltyDate(item)}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-800 leading-snug">
+                        <strong className="font-semibold text-slate-900">
+                          #{list.length - idx} · Motivo:
+                        </strong>{' '}
+                        {item.reason}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Estado de aviso:{' '}
+                        <span className={item.seen ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
+                          {item.seen ? 'Notificación vista por el estudiante' : 'Pendiente de ver'}
+                        </span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = historyTargetUser;
+                    setHistoryTargetUser(null);
+                    setPenaltyTargetUser(target);
+                    setPenaltyCredits(15);
+                    setPenaltyReason('');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Skull className="w-3.5 h-3.5" />
+                  <span>Restar más créditos</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryTargetUser(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Flag, Map as MapIcon, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { FacultyBadge } from './FacultyBadge';
 import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
@@ -83,6 +84,7 @@ export function GuiaSection({
         description,
         userId: user.uid,
         author: userProfile?.name || user.displayName || 'Estudiante UCA',
+        authorFaculty: userProfile?.faculty,
       });
       setModalOpen(false);
       setName('');
@@ -286,7 +288,10 @@ export function GuiaSection({
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-400">
-                <span className="truncate">Por {spot.author}</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="truncate">Por {spot.author}</span>
+                  <FacultyBadge faculty={spot.authorFaculty} compact />
+                </div>
                 <div className="flex items-center gap-3 shrink-0">
                   {canEditLocation && (
                     <button

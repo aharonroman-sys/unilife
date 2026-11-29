@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Flag,
+  Heart,
   HeartPulse,
   MessageSquarePlus,
   Plus,
@@ -17,8 +18,15 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
+import {
+  getStudyFacultyLabel,
+  getStudyFacultyThemeKey,
+  StudyMotifsOverlay,
+  type StudyFacultyThemeKey,
+} from './StudyMotifsOverlay';
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { ACADEMIC_CENTERS } from '../data/campusData';
 import {
@@ -48,6 +56,8 @@ interface AcademiaSectionProps {
   user: User | null;
   userProfile: UserProfile | null;
   isModerator: boolean;
+  favorites: string[];
+  onToggleFavorite: (itemKey: string) => void;
   onRequireAuth: () => void;
   onReport: (col: ReportTargetCollection, id: string, title: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -67,6 +77,68 @@ function getDifficultyMeta(avg: number) {
   return { label: 'Difícil', color: 'text-rose-600' };
 }
 
+function resolveSubjectThemeKey(
+  centerId?: CenterId,
+  degrees?: string[]
+): StudyFacultyThemeKey {
+  if (centerId === 'enfermeria' || centerId === 'derecho' || centerId === 'etsia') {
+    return centerId;
+  }
+  return getStudyFacultyThemeKey((degrees || []).join(' '));
+}
+
+function getSubjectThemeVisuals(key: StudyFacultyThemeKey) {
+  if (key === 'enfermeria') {
+    return {
+      heroClass: 'study-hero-enfermeria',
+      cardClass: 'study-card-enfermeria',
+      accentText: 'text-emerald-600 dark:text-emerald-400',
+      hoverTitle: 'group-hover:text-emerald-600 dark:group-hover:text-emerald-400',
+      badgeClass:
+        'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+      buttonClass: 'bg-emerald-600 hover:bg-emerald-700',
+      filterActiveClass: 'bg-emerald-600 text-white border-emerald-600',
+      centerActiveClass: 'bg-emerald-600 text-white border-emerald-600',
+      centerIconIdleClass: 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400',
+      chipActiveClass:
+        'bg-emerald-500/12 text-emerald-700 border-emerald-500/30 dark:text-emerald-300',
+      barFillClass: 'bg-emerald-600',
+    };
+  }
+  if (key === 'derecho') {
+    return {
+      heroClass: 'study-hero-derecho',
+      cardClass: 'study-card-derecho',
+      accentText: 'text-amber-700 dark:text-amber-300',
+      hoverTitle: 'group-hover:text-amber-700 dark:group-hover:text-amber-300',
+      badgeClass:
+        'bg-amber-500/12 text-amber-800 dark:text-amber-300 border-amber-500/30',
+      buttonClass: 'bg-amber-600 hover:bg-amber-700',
+      filterActiveClass: 'bg-amber-600 text-white border-amber-600',
+      centerActiveClass: 'bg-amber-600 text-white border-amber-600',
+      centerIconIdleClass: 'bg-amber-500/12 text-amber-700 dark:text-amber-300',
+      chipActiveClass:
+        'bg-amber-500/12 text-amber-800 border-amber-500/30 dark:text-amber-300',
+      barFillClass: 'bg-amber-600',
+    };
+  }
+  return {
+    heroClass: 'study-hero-etsia',
+    cardClass: 'study-card-etsia',
+    accentText: 'text-[#2563EB] dark:text-blue-400',
+    hoverTitle: 'group-hover:text-[#2563EB] dark:group-hover:text-blue-400',
+    badgeClass:
+      'bg-blue-500/12 text-[#2563EB] dark:text-blue-300 border-blue-500/30',
+    buttonClass: 'bg-[#2563EB] hover:bg-blue-700',
+    filterActiveClass: 'bg-[#2563EB] text-white border-[#2563EB]',
+    centerActiveClass: 'bg-[#2563EB] text-white border-[#2563EB]',
+    centerIconIdleClass: 'bg-blue-500/12 text-[#2563EB] dark:text-blue-400',
+    chipActiveClass:
+      'bg-blue-500/12 text-[#2563EB] border-blue-500/30 dark:text-blue-300',
+    barFillClass: 'bg-[#2563EB]',
+  };
+}
+
 export function AcademiaSection({
   subjects,
   reviews,
@@ -74,6 +146,8 @@ export function AcademiaSection({
   user,
   userProfile,
   isModerator,
+  favorites,
+  onToggleFavorite,
   onRequireAuth,
   onReport,
   onNotify,
@@ -100,6 +174,8 @@ export function AcademiaSection({
 
   const [revProfessor, setRevProfessor] = useState('');
   const [revDifficulty, setRevDifficulty] = useState(3);
+  const [revAttendance, setRevAttendance] = useState(3);
+  const [revNotesRequired, setRevNotesRequired] = useState(4);
   const [revPassRate, setRevPassRate] = useState(70);
   const [revTags, setRevTags] = useState<string[]>([]);
   const [revComment, setRevComment] = useState('');
@@ -233,14 +309,33 @@ export function AcademiaSection({
   const getSubjectStats = (subjectId: string) => {
     const revs = reviews.filter((r) => r.subjectId === subjectId && r.status === 'active');
     const notesCount = notes.filter((n) => n.subjectId === subjectId && n.status === 'active').length;
-    if (!revs.length) return { count: 0, avgDiff: 0, avgPass: null as number | null, notesCount };
+    if (!revs.length) {
+      return {
+        count: 0,
+        avgDiff: 0,
+        avgAttendance: 0,
+        avgNotesReq: 0,
+        avgPass: null as number | null,
+        notesCount,
+      };
+    }
     const avgDiff = Number(
       (revs.reduce((acc, r) => acc + Number(r.difficulty), 0) / revs.length).toFixed(1)
+    );
+    const avgAttendance = Number(
+      (
+        revs.reduce((acc, r) => acc + Number(r.attendanceImportance ?? 3), 0) / revs.length
+      ).toFixed(1)
+    );
+    const avgNotesReq = Number(
+      (
+        revs.reduce((acc, r) => acc + Number(r.notesRequired ?? 3), 0) / revs.length
+      ).toFixed(1)
     );
     const avgPass = Math.round(
       revs.reduce((acc, r) => acc + Number(r.passRate || 65), 0) / revs.length
     );
-    return { count: revs.length, avgDiff, avgPass, notesCount };
+    return { count: revs.length, avgDiff, avgAttendance, avgNotesReq, avgPass, notesCount };
   };
 
   const guardAction = (fn: () => void) => {
@@ -313,8 +408,11 @@ export function AcademiaSection({
         subjectId: activeSubject.id,
         userId: user.uid,
         author: userProfile?.name || user.displayName || 'Estudiante UCA',
+        authorFaculty: userProfile?.faculty,
         professor: revProfessor,
         difficulty: revDifficulty,
+        attendanceImportance: revAttendance,
+        notesRequired: revNotesRequired,
         passRate: revPassRate,
         tags: revTags,
         comment: revComment,
@@ -323,7 +421,7 @@ export function AcademiaSection({
       setRevProfessor('');
       setRevComment('');
       setRevTags([]);
-      onNotify('Opinión publicada');
+      onNotify('Opinión publicada (+15 Créditos UniLife)');
     } catch {
       onNotify('Error al publicar opinión', 'error');
     } finally {
@@ -348,6 +446,7 @@ export function AcademiaSection({
           title: noteTitle,
           type: noteType,
           author: authorName,
+          authorFaculty: userProfile?.faculty,
           userId: user.uid,
           file: noteFile,
           onProgress: setUploadProgress,
@@ -366,6 +465,7 @@ export function AcademiaSection({
           title: noteTitle,
           type: noteType,
           author: authorName,
+          authorFaculty: userProfile?.faculty,
           userId: user.uid,
           url: finalUrl,
         });
@@ -391,6 +491,11 @@ export function AcademiaSection({
   // SUBJECT DETAIL VIEW
   if (activeSubject) {
     const center = ACADEMIC_CENTERS.find((c) => c.id === activeSubject.centerId);
+    const subjectThemeKey = resolveSubjectThemeKey(
+      activeSubject.centerId,
+      activeSubject.degrees
+    );
+    const subjectVisuals = getSubjectThemeVisuals(subjectThemeKey);
     const stats = getSubjectStats(activeSubject.id);
     const diffMeta = getDifficultyMeta(stats.avgDiff);
     const subjectReviews = reviews.filter(
@@ -408,19 +513,30 @@ export function AcademiaSection({
         <button
           type="button"
           onClick={() => setActiveSubjectId(null)}
-          className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-[#2563EB] mb-4 transition-colors cursor-pointer"
+          className={`inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:opacity-80 mb-4 transition-colors cursor-pointer`}
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Volver al catálogo de asignaturas</span>
         </button>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 mb-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div
+          className={`relative overflow-hidden theme-card ${subjectVisuals.heroClass} animate-party-hero rounded-2xl border p-6 mb-6 space-y-5`}
+        >
+          <StudyMotifsOverlay facultyKey={subjectThemeKey} studyKey={1} isHero />
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div>
-              <p className="text-xs font-semibold text-[#2563EB] mb-1">
-                {center?.shortName} ·{' '}
-                <span className={diffMeta.color}>Dificultad {diffMeta.label}</span>
-              </p>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${subjectVisuals.badgeClass}`}
+                >
+                  {getStudyFacultyLabel(subjectThemeKey)}
+                </span>
+                <p className={`text-xs font-semibold ${subjectVisuals.accentText}`}>
+                  {center?.shortName} ·{' '}
+                  <span className={diffMeta.color}>Dificultad {diffMeta.label}</span>
+                </p>
+              </div>
               <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
                 {activeSubject.name}
               </h1>
@@ -429,13 +545,7 @@ export function AcademiaSection({
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-6 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 lg:border-l border-slate-100 lg:pl-6">
-              <div>
-                <p className="text-xs text-slate-500">Dificultad</p>
-                <p className="font-display text-xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-                  {stats.avgDiff ? `${stats.avgDiff}/5` : '—'}
-                </p>
-              </div>
+            <div className="grid grid-cols-3 gap-6 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 lg:border-l border-slate-200/60 lg:pl-6">
               <div>
                 <p className="text-xs text-slate-500">Aprobados</p>
                 <p className="font-display text-xl font-extrabold text-emerald-600 tabular-nums mt-0.5">
@@ -443,10 +553,67 @@ export function AcademiaSection({
                 </p>
               </div>
               <div>
+                <p className="text-xs text-slate-500">Reseñas</p>
+                <p className="font-display text-xl font-extrabold text-slate-900 tabular-nums mt-0.5">
+                  {stats.count}
+                </p>
+              </div>
+              <div>
                 <p className="text-xs text-slate-500">Apuntes</p>
-                <p className="font-display text-xl font-extrabold text-[#2563EB] tabular-nums mt-0.5">
+                <p className={`font-display text-xl font-extrabold ${subjectVisuals.accentText} tabular-nums mt-0.5`}>
                   {stats.notesCount}
                 </p>
+              </div>
+            </div>
+          </div>
+
+          {/* 3-Bar Termómetro de Asignatura */}
+          <div className="relative z-10 pt-4 border-t border-slate-200/60">
+            <p className="text-xs font-bold text-slate-700 mb-3">
+              Termómetro de Asignatura (media de estudiantes)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-slate-600">Dificultad del examen</span>
+                  <span className="font-bold text-rose-500 tabular-nums">
+                    {stats.avgDiff ? `${stats.avgDiff}/5` : '—'}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-200/70 overflow-hidden">
+                  <div
+                    className="h-full bg-rose-500 rounded-full transition-all"
+                    style={{ width: `${(stats.avgDiff / 5) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-slate-600">Importancia de ir a clase</span>
+                  <span className="font-bold text-amber-500 tabular-nums">
+                    {stats.avgAttendance ? `${stats.avgAttendance}/5` : '—'}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-200/70 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-500 rounded-full transition-all"
+                    style={{ width: `${(stats.avgAttendance / 5) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="font-semibold text-slate-600">Nivel de apuntes necesarios</span>
+                  <span className={`font-bold ${subjectVisuals.accentText} tabular-nums`}>
+                    {stats.avgNotesReq ? `${stats.avgNotesReq}/5` : '—'}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-slate-200/70 overflow-hidden">
+                  <div
+                    className={`h-full ${subjectVisuals.barFillClass} rounded-full transition-all`}
+                    style={{ width: `${(stats.avgNotesReq / 5) * 100}%` }}
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -482,7 +649,7 @@ export function AcademiaSection({
             <button
               type="button"
               onClick={() => guardAction(() => setReviewModalOpen(true))}
-              className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+              className={`px-4 py-2.5 rounded-xl ${subjectVisuals.buttonClass} text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer`}
             >
               <MessageSquarePlus className="w-4 h-4" />
               <span>Publicar opinión</span>
@@ -491,7 +658,7 @@ export function AcademiaSection({
             <button
               type="button"
               onClick={() => guardAction(() => setNoteModalOpen(true))}
-              className="px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+              className={`px-4 py-2.5 rounded-xl ${subjectVisuals.buttonClass} text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer`}
             >
               <UploadCloud className="w-4 h-4" />
               <span>Subir apuntes</span>
@@ -502,47 +669,87 @@ export function AcademiaSection({
         {subjectTab === 'reviews' ? (
           <div className="space-y-4">
             {subjectReviews.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center">
-                <p className="font-bold text-slate-800">Aún no hay reseñas para esta asignatura</p>
-                <p className="text-sm text-slate-500 mt-1">
-                  Sé el primero en contar qué tal el profesor y cómo aprobar.
-                </p>
+              <div
+                className={`relative overflow-hidden theme-card ${subjectVisuals.cardClass} rounded-2xl border p-8 text-center`}
+              >
+                <StudyMotifsOverlay facultyKey={subjectThemeKey} studyKey={1} seed={1} />
+                <div className="relative z-10">
+                  <p className="font-bold text-slate-800">Aún no hay reseñas para esta asignatura</p>
+                  <p className="text-sm text-slate-500 mt-1">
+                    Sé el primero en contar qué tal el profesor y cómo aprobar.
+                  </p>
+                </div>
               </div>
             ) : (
-              subjectReviews.map((rev) => {
+              subjectReviews.map((rev, idx) => {
                 const rm = getDifficultyMeta(rev.difficulty);
                 const canDelete = Boolean(
                   user && !rev.isSeedPreview && (rev.userId === user.uid || isModerator)
                 );
+                const att = rev.attendanceImportance ?? 3;
+                const notesReq = rev.notesRequired ?? 3;
                 return (
                   <article
                     key={rev.id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3"
+                    className={`relative overflow-hidden theme-card ${subjectVisuals.cardClass} rounded-2xl border p-5 space-y-3`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <StudyMotifsOverlay facultyKey={subjectThemeKey} studyKey={1} seed={idx + 1} />
+                    <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="font-bold text-slate-900 text-base">{rev.professor}</h3>
-                        <p className="text-xs text-slate-500">
-                          Por {rev.author} · {rev.date}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                          <p className="text-xs text-slate-500">
+                            Por {rev.author} · {rev.date}
+                          </p>
+                          <FacultyBadge faculty={rev.authorFaculty} compact />
+                        </div>
                       </div>
                       <div className="text-xs font-semibold tabular-nums flex items-center gap-3">
-                        <span className={rm.color}>
-                          Dificultad {rev.difficulty}/5 ({rm.label})
-                        </span>
-                        <span className="text-slate-600">{rev.passRate}% aprobados</span>
+                        <span className={rm.color}>{rm.label}</span>
+                        <span className="text-emerald-600">{rev.passRate}% aprobados</span>
+                      </div>
+                    </div>
+
+                    {/* Per-review 3-bar Subject Thermometer */}
+                    <div className="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-xl bg-slate-50/85 border border-slate-200/70 text-xs">
+                      <div>
+                        <div className="flex justify-between mb-1">
+                          <span className="text-slate-600">Examen</span>
+                          <span className="font-bold text-rose-500 tabular-nums">{rev.difficulty}/5</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                          <div className="h-full bg-rose-500 rounded-full" style={{ width: `${(rev.difficulty / 5) * 100}%` }} />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between mb-1">
+                          <span className="text-slate-600">Ir a clase</span>
+                          <span className="font-bold text-amber-500 tabular-nums">{att}/5</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                          <div className="h-full bg-amber-500 rounded-full" style={{ width: `${(att / 5) * 100}%` }} />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between mb-1">
+                          <span className="text-slate-600">Nivel apuntes</span>
+                          <span className={`font-bold ${subjectVisuals.accentText} tabular-nums`}>{notesReq}/5</span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                          <div className={`h-full ${subjectVisuals.barFillClass} rounded-full`} style={{ width: `${(notesReq / 5) * 100}%` }} />
+                        </div>
                       </div>
                     </div>
 
                     {rev.tags && rev.tags.length > 0 && (
-                      <p className="text-xs font-medium text-[#2563EB]">
+                      <p className={`relative z-10 text-xs font-medium ${subjectVisuals.accentText}`}>
                         {rev.tags.join(' · ')}
                       </p>
                     )}
 
-                    <p className="text-sm text-slate-700 leading-relaxed">{rev.comment}</p>
+                    <p className="relative z-10 text-sm text-slate-700 leading-relaxed">{rev.comment}</p>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                    <div className="relative z-10 flex items-center justify-between pt-2 border-t border-slate-200/60">
                       {user && !rev.isSeedPreview ? (
                         <button
                           type="button"
@@ -582,7 +789,7 @@ export function AcademiaSection({
                   onClick={() => setNotesFilter(t)}
                   className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                     notesFilter === t
-                      ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                      ? subjectVisuals.filterActiveClass
                       : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
@@ -593,14 +800,19 @@ export function AcademiaSection({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {subjectNotes.length === 0 ? (
-                <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center">
-                  <p className="font-bold text-slate-800">No hay archivos en esta categoría</p>
-                  <p className="text-sm text-slate-500 mt-1">
-                    Comparte un enlace de Drive o archivo PDF para ayudar a tus compis.
-                  </p>
+                <div
+                  className={`col-span-full relative overflow-hidden theme-card ${subjectVisuals.cardClass} rounded-2xl border p-8 text-center`}
+                >
+                  <StudyMotifsOverlay facultyKey={subjectThemeKey} studyKey={1} seed={2} />
+                  <div className="relative z-10">
+                    <p className="font-bold text-slate-800">No hay archivos en esta categoría</p>
+                    <p className="text-sm text-slate-500 mt-1">
+                      Comparte un enlace de Drive o archivo PDF para ayudar a tus compis.
+                    </p>
+                  </div>
                 </div>
               ) : (
-                subjectNotes.map((note) => {
+                subjectNotes.map((note, idx) => {
                   const isLiked = Boolean(likedNotes[note.id]);
                   const canDelete = Boolean(
                     user && !note.isSeedPreview && (note.userId === user.uid || isModerator)
@@ -608,19 +820,42 @@ export function AcademiaSection({
                   return (
                     <article
                       key={note.id}
-                      className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4"
+                      className={`relative overflow-hidden theme-card ${subjectVisuals.cardClass} rounded-2xl border p-5 flex flex-col justify-between gap-4`}
                     >
-                      <div>
-                        <p className="text-xs font-semibold text-[#2563EB] mb-1">
-                          {note.type} · <span className="text-slate-400 font-normal">{note.date}</span>
-                        </p>
-                        <h3 className="font-bold text-slate-900 text-base leading-snug mb-1">
+                      <StudyMotifsOverlay facultyKey={subjectThemeKey} studyKey={1} seed={idx + 4} />
+
+                      <div className="relative z-10">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <p className={`text-xs font-semibold ${subjectVisuals.accentText}`}>
+                            {note.type} · <span className="text-slate-400 font-normal">{note.date}</span>
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onToggleFavorite(`notes:${note.id}`)}
+                            aria-label="Guardar apunte en favoritos"
+                            className={`p-1 rounded-lg cursor-pointer ${
+                              favorites.includes(`notes:${note.id}`)
+                                ? 'text-rose-500'
+                                : 'text-slate-400 hover:text-rose-500'
+                            }`}
+                          >
+                            <Heart
+                              className={`w-4 h-4 ${
+                                favorites.includes(`notes:${note.id}`) ? 'fill-current' : ''
+                              }`}
+                            />
+                          </button>
+                        </div>
+                        <h3 className="font-bold text-slate-900 text-base leading-snug mb-1.5">
                           {note.title}
                         </h3>
-                        <p className="text-xs text-slate-500">Subido por {note.author}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-xs text-slate-500">Subido por {note.author}</p>
+                          <FacultyBadge faculty={note.authorFaculty} compact />
+                        </div>
                       </div>
 
-                      <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                      <div className="relative z-10 flex items-center justify-between pt-3 border-t border-slate-200/60">
                         <div className="flex items-center gap-3">
                           <button
                             type="button"
@@ -628,7 +863,7 @@ export function AcademiaSection({
                             onClick={() => handleToggleLike(note)}
                             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer tabular-nums ${
                               isLiked
-                                ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                                ? subjectVisuals.chipActiveClass
                                 : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                             }`}
                           >
@@ -664,7 +899,7 @@ export function AcademiaSection({
                           <button
                             type="button"
                             onClick={() => setPreviewNote(note)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${subjectVisuals.buttonClass} text-white text-xs font-semibold transition-colors cursor-pointer`}
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Ver foto</span>
@@ -674,7 +909,7 @@ export function AcademiaSection({
                           <button
                             type="button"
                             onClick={() => setPreviewNote(note)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${subjectVisuals.buttonClass} text-white text-xs font-semibold transition-colors cursor-pointer`}
                           >
                             <FileText className="w-3.5 h-3.5" />
                             <span>Ver documento</span>
@@ -683,7 +918,7 @@ export function AcademiaSection({
                           <a
                             href={note.url}
                             download={`${note.title.replace(/[^a-zA-Z0-9_-]/g, '_')}`}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${subjectVisuals.buttonClass} text-white text-xs font-semibold transition-colors`}
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Descargar</span>
@@ -693,7 +928,7 @@ export function AcademiaSection({
                             href={note.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${subjectVisuals.buttonClass} text-white text-xs font-semibold transition-colors`}
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Abrir</span>
@@ -729,37 +964,64 @@ export function AcademiaSection({
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-xs font-bold text-slate-700">Termómetro de Asignatura (1 a 5)</p>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Dificultad (1-5)
-                    </label>
-                    <select
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-semibold text-slate-600">Dificultad del examen</span>
+                      <span className="font-bold text-rose-500 tabular-nums">{revDifficulty}/5</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={5}
                       value={revDifficulty}
                       onChange={(e) => setRevDifficulty(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    >
-                      <option value={1}>1 - Muy fácil</option>
-                      <option value={2}>2 - Fácil</option>
-                      <option value={3}>3 - Media</option>
-                      <option value={4}>4 - Difícil</option>
-                      <option value={5}>5 - Muy difícil</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      % Aprobados percibido
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      required
-                      value={revPassRate}
-                      onChange={(e) => setRevPassRate(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                      className="w-full accent-rose-500 cursor-pointer"
                     />
                   </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-semibold text-slate-600">Importancia de ir a clase</span>
+                      <span className="font-bold text-amber-500 tabular-nums">{revAttendance}/5</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={5}
+                      value={revAttendance}
+                      onChange={(e) => setRevAttendance(Number(e.target.value))}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="font-semibold text-slate-600">Nivel de apuntes necesarios</span>
+                      <span className="font-bold text-[#2563EB] tabular-nums">{revNotesRequired}/5</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={5}
+                      value={revNotesRequired}
+                      onChange={(e) => setRevNotesRequired(Number(e.target.value))}
+                      className="w-full accent-[#2563EB] cursor-pointer"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    % Aprobados percibido
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    required
+                    value={revPassRate}
+                    onChange={(e) => setRevPassRate(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1.5">
@@ -1022,9 +1284,11 @@ export function AcademiaSection({
 
       {/* 3 Campus Centers */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-5">
-        {ACADEMIC_CENTERS.map((center) => {
+        {ACADEMIC_CENTERS.map((center, idx) => {
           const active = selectedCenter === center.id;
           const Icon = centerIcons[center.id];
+          const centerThemeKey = resolveSubjectThemeKey(center.id);
+          const centerVisuals = getSubjectThemeVisuals(centerThemeKey);
           const count = subjects.filter(
             (s) => s.centerId === center.id && s.status === 'active'
           ).length;
@@ -1037,24 +1301,27 @@ export function AcademiaSection({
                 setSelectedCenter(active ? 'all' : center.id);
                 setSelectedDegree('Todos');
               }}
-              className={`text-left p-4 rounded-2xl border transition-colors flex items-start gap-3 cursor-pointer ${
+              className={`relative overflow-hidden text-left p-4 rounded-2xl border transition-colors flex items-start gap-3 cursor-pointer ${
                 active
-                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                  : 'bg-white text-slate-900 border-slate-200 hover:border-blue-300'
+                  ? centerVisuals.centerActiveClass
+                  : `theme-card ${centerVisuals.cardClass} text-slate-900`
               }`}
             >
+              {!active && (
+                <StudyMotifsOverlay facultyKey={centerThemeKey} studyKey={1} seed={idx + 1} />
+              )}
               <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                  active ? 'bg-white/15 text-white' : 'bg-blue-50 text-[#2563EB]'
+                className={`relative z-10 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  active ? 'bg-white/15 text-white' : centerVisuals.centerIconIdleClass
                 }`}
               >
                 <Icon className="w-5 h-5" />
               </div>
-              <div className="min-w-0">
+              <div className="relative z-10 min-w-0">
                 <h2 className="font-bold text-sm leading-snug">{center.name}</h2>
                 <p
                   className={`text-xs mt-1 tabular-nums ${
-                    active ? 'text-blue-100' : 'text-slate-500'
+                    active ? 'text-white/85' : 'text-slate-500'
                   }`}
                 >
                   {center.degrees.length} grado(s) · {count} asignaturas
@@ -1107,19 +1374,27 @@ export function AcademiaSection({
         {availableCenters.map((center) => {
           const centerSubjects = filteredSubjects.filter((s) => s.centerId === center.id);
           if (centerSubjects.length === 0) return null;
+          const CenterIcon = centerIcons[center.id];
+          const centerThemeKey = resolveSubjectThemeKey(center.id);
+          const centerVisuals = getSubjectThemeVisuals(centerThemeKey);
           return (
             <div key={center.id}>
               <div className="flex items-center justify-between mb-3">
-                <h2 className="font-display font-bold text-lg text-slate-900">{center.name}</h2>
+                <h2 className="font-display font-bold text-lg text-slate-900 inline-flex items-center gap-2">
+                  <CenterIcon className={`w-4 h-4 ${centerVisuals.accentText}`} />
+                  <span>{center.name}</span>
+                </h2>
                 <span className="text-xs font-semibold text-slate-500 tabular-nums">
                   {centerSubjects.length} asignaturas
                 </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {centerSubjects.map((subj) => {
+                {centerSubjects.map((subj, idx) => {
                   const stats = getSubjectStats(subj.id);
                   const dm = getDifficultyMeta(stats.avgDiff);
+                  const subjThemeKey = resolveSubjectThemeKey(subj.centerId, subj.degrees);
+                  const subjVisuals = getSubjectThemeVisuals(subjThemeKey);
                   return (
                     <button
                       key={subj.id}
@@ -1128,28 +1403,37 @@ export function AcademiaSection({
                         setActiveSubjectId(subj.id);
                         setSubjectTab('reviews');
                       }}
-                      className="text-left bg-white hover:border-blue-300 rounded-2xl border border-slate-200 p-4 transition-colors group flex flex-col justify-between gap-3 cursor-pointer"
+                      className={`relative overflow-hidden theme-card ${subjVisuals.cardClass} text-left rounded-2xl border p-4 transition-colors group flex flex-col justify-between gap-3 cursor-pointer`}
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-2 mb-1">
-                          <h3 className="font-bold text-slate-900 group-hover:text-[#2563EB] transition-colors text-sm sm:text-base leading-snug">
-                            {subj.name}
-                          </h3>
+                      <StudyMotifsOverlay facultyKey={subjThemeKey} studyKey={1} seed={idx + 1} />
+
+                      <div className="relative z-10 w-full">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${subjVisuals.badgeClass}`}
+                          >
+                            {getStudyFacultyLabel(subjThemeKey)}
+                          </span>
                           <span className={`text-xs font-semibold shrink-0 ${dm.color}`}>
                             {dm.label}
                           </span>
                         </div>
+                        <h3
+                          className={`font-bold text-slate-900 ${subjVisuals.hoverTitle} transition-colors text-sm sm:text-base leading-snug mb-1`}
+                        >
+                          {subj.name}
+                        </h3>
                         <p className="text-xs text-slate-500 line-clamp-1">
                           {(subj.degrees || []).join(' · ')}
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 text-xs text-slate-600 tabular-nums">
+                      <div className="relative z-10 w-full flex items-center justify-between pt-2.5 border-t border-slate-200/60 text-xs text-slate-600 tabular-nums">
                         <span className="inline-flex items-center gap-1.5">
                           <BookOpen className="w-3.5 h-3.5 text-slate-400" />
                           {stats.avgDiff ? `${stats.avgDiff}/5 (${stats.count})` : 'Sin reseñas'}
                         </span>
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#2563EB]">
+                        <span className={`inline-flex items-center gap-1.5 font-semibold ${subjVisuals.accentText}`}>
                           <FileText className="w-3.5 h-3.5" />
                           {stats.notesCount} apuntes
                         </span>

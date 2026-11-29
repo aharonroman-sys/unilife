@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AcademiaSection } from './components/AcademiaSection';
@@ -10,12 +10,15 @@ import { MobileNav } from './components/MobileNav';
 import { ModerationSection } from './components/ModerationSection';
 import { PerfilSection } from './components/PerfilSection';
 import { PisosSection } from './components/PisosSection';
+import { PortadaSection } from './components/PortadaSection';
 import { ProfileOnboardingModal } from './components/ProfileOnboardingModal';
 import { QuedadasSection } from './components/QuedadasSection';
 import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
+import { TrayectosSection } from './components/TrayectosSection';
 import {
   INITIAL_SUBJECTS,
+  SEED_CARPOOLS,
   SEED_HOUSING,
   SEED_MEETUPS,
   SEED_NOTES,
@@ -26,16 +29,32 @@ import {
 import { auth, testConnection } from './lib/firebase';
 import { GOOGLE_MAPS_API_KEY } from './lib/maps';
 import {
+  computeProgressiveTheme,
+  getStoredThemeMode,
+  setStoredThemeMode,
+  type ManualThemeMode,
+} from './lib/theme';
+import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
+import {
   ensureUserProfile,
   isBootstrappedModeratorEmail,
   isFirestoreEmpty,
+  markUserNotificationSeen,
   seedCampusDatabase,
   subscribeAllUsers,
+  subscribeLeaderboard,
   subscribePublicCollection,
   subscribeReports,
+  subscribeUserNotifications,
+  subscribeUserProfile,
+  syncUserCreditsAndLeaderboard,
+  toggleUserFavorite,
 } from './services/firestoreService';
 import type {
+  AppFocusMode,
+  CarpoolRide,
   HousingListing,
+  LeaderboardEntry,
   LocalSpot,
   Meetup,
   ModerationReport,
@@ -50,8 +69,19 @@ import type {
   UserProfile,
 } from './types/unilife';
 
+function getDefaultFocusModeByDay(): AppFocusMode {
+  const day = new Date().getDay(); // 0 = Sun, 1..4 = Mon..Thu, 5..6 = Fri..Sat
+  return day === 0 || day >= 5 ? 'party' : 'study';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('pisos');
+  const [activeTab, setActiveTab] = useState<NavTab>('inicio');
+  const [focusMode, setFocusMode] = useState<AppFocusMode>(getDefaultFocusModeByDay);
+  const [manualThemeMode, setManualThemeMode] = useState<ManualThemeMode>(getStoredThemeMode);
+  const [themeTokens, setThemeTokens] = useState(() =>
+    computeProgressiveTheme(new Date(), getStoredThemeMode())
+  );
+
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
@@ -67,6 +97,30 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  // Progressive Day / Night Theme clock + DOM CSS variable sync
+  useEffect(() => {
+    const syncTheme = () => {
+      const next = computeProgressiveTheme(new Date(), manualThemeMode);
+      setThemeTokens(next);
+      const root = document.documentElement;
+      root.setAttribute('data-theme', next.isDark ? 'dark' : 'light');
+      root.style.setProperty('--bg-page', next.bgPage);
+      root.style.setProperty('--bg-card', next.bgCard);
+      root.style.setProperty('--bg-subtle', next.bgSubtle);
+      root.style.setProperty('--bg-header', next.bgHeader);
+      root.style.setProperty('--border-subtle', next.borderSubtle);
+      root.style.setProperty('--text-primary', next.textPrimary);
+      root.style.setProperty('--text-secondary', next.textSecondary);
+      root.style.setProperty('--accent', next.accent);
+      root.style.setProperty('--accent-hover', next.accentHover);
+      root.style.setProperty('--card-shadow', next.cardShadow);
+    };
+
+    syncTheme();
+    const timer = window.setInterval(syncTheme, 30000);
+    return () => window.clearInterval(timer);
+  }, [manualThemeMode]);
 
   useEffect(() => {
     const handleQuotaExceeded = () => setMapsQuotaExceeded(true);
@@ -84,19 +138,38 @@ export default function App() {
   const [liveTutors, setLiveTutors] = useState<TutorOffer[]>([]);
   const [liveMeetups, setLiveMeetups] = useState<Meetup[]>([]);
   const [liveSpots, setLiveSpots] = useState<LocalSpot[]>([]);
+  const [liveCarpools, setLiveCarpools] = useState<CarpoolRide[]>([]);
+  const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [selfTotalDeducted, setSelfTotalDeducted] = useState(0);
+
+  const shownNotifIdsRef = useRef<Set<string>>(new Set());
+  const syncedSelfCreditsRef = useRef<string>('');
 
   const notify = useCallback(
-    (message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    (message: string, type: 'success' | 'error' | 'info' | 'penalty' = 'success') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev, { id, message, type }]);
+      const duration = type === 'penalty' ? 10000 : 3500;
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3500);
+      }, duration);
     },
     []
   );
+
+  const handleToggleManualTheme = () => {
+    const nextMode: ManualThemeMode = themeTokens.isDark ? 'light' : 'dark';
+    setStoredThemeMode(nextMode);
+    setManualThemeMode(nextMode);
+    notify(
+      nextMode === 'dark'
+        ? 'Modo oscuro fijado durante esta sesión'
+        : 'Modo claro fijado durante esta sesión',
+      'info'
+    );
+  };
 
   const refreshProfile = useCallback(async (firebaseUser: User) => {
     const res = await ensureUserProfile(
@@ -119,7 +192,6 @@ export default function App() {
       if (firebaseUser) {
         try {
           const res = await refreshProfile(firebaseUser);
-          // If the moderator signs in and Firestore has no subjects yet, initialize catalog automatically
           if (
             res.isModerator &&
             isBootstrappedModeratorEmail(firebaseUser.email, firebaseUser.emailVerified)
@@ -143,7 +215,7 @@ export default function App() {
     return () => unsub();
   }, [notify, refreshProfile]);
 
-  // Real-time Firestore subscriptions
+  // Real-time Firestore subscriptions (open read-only catalog for visitors + live updates)
   useEffect(() => {
     if (!authReady) return;
     const unsubs = [
@@ -154,6 +226,8 @@ export default function App() {
       subscribePublicCollection<TutorOffer>('tutors', isModerator, setLiveTutors),
       subscribePublicCollection<Meetup>('meetups', isModerator, setLiveMeetups),
       subscribePublicCollection<LocalSpot>('spots', isModerator, setLiveSpots),
+      subscribePublicCollection<CarpoolRide>('carpools', isModerator, setLiveCarpools),
+      subscribeLeaderboard(isModerator, setLiveLeaderboard),
     ];
 
     if (user && isModerator) {
@@ -164,12 +238,38 @@ export default function App() {
       setAllUsers([]);
     }
 
+    if (user) {
+      unsubs.push(
+        subscribeUserProfile(user.uid, (fresh) => {
+          if (fresh) setUserProfile(fresh);
+        })
+      );
+      unsubs.push(
+        subscribeUserNotifications(user.uid, (unseenList, totalDeducted) => {
+          setSelfTotalDeducted(totalDeducted);
+          for (const notif of unseenList) {
+            if (shownNotifIdsRef.current.has(notif.id)) continue;
+            shownNotifIdsRef.current.add(notif.id);
+            if (notif.type === 'credit_penalty') {
+              notify(
+                `Se te han restado ${notif.creditsDeducted} créditos UniLife por: ${notif.reason}`,
+                'penalty'
+              );
+            }
+            void markUserNotificationSeen(user.uid, notif.id).catch(() => undefined);
+          }
+        })
+      );
+    } else {
+      shownNotifIdsRef.current.clear();
+      setSelfTotalDeducted(0);
+    }
+
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, user, isModerator]);
+  }, [authReady, user, isModerator, notify]);
 
-  // Seamless preview catalog if Firestore hasn't been seeded by Moderator yet
   const hasSeedPreviewOnly = liveSubjects.length === 0;
   const housing = liveHousing.length > 0 ? liveHousing : SEED_HOUSING;
   const subjects = liveSubjects.length > 0 ? liveSubjects : INITIAL_SUBJECTS;
@@ -178,6 +278,68 @@ export default function App() {
   const tutors = liveTutors.length > 0 ? liveTutors : SEED_TUTORS;
   const meetups = liveMeetups.length > 0 ? liveMeetups : SEED_MEETUPS;
   const spots = liveSpots.length > 0 ? liveSpots : SEED_SPOTS;
+  const carpools = liveCarpools.length > 0 ? liveCarpools : SEED_CARPOOLS;
+
+  const favorites = userProfile?.favorites || [];
+
+  const handleToggleFavorite = async (itemKey: string) => {
+    if (!user || !userProfile) {
+      notify('Inicia sesión para guardar favoritos en tu perfil', 'info');
+      setAuthModalOpen(true);
+      return;
+    }
+    const current = userProfile.favorites || [];
+    const exists = current.includes(itemKey);
+    const optimistic = exists
+      ? current.filter((x) => x !== itemKey)
+      : [itemKey, ...current].slice(0, 50);
+    setUserProfile((prev) => (prev ? { ...prev, favorites: optimistic } : prev));
+    try {
+      const saved = await toggleUserFavorite(user.uid, itemKey, current);
+      setUserProfile((prev) => (prev ? { ...prev, favorites: saved } : prev));
+      notify(exists ? 'Quitado de favoritos' : 'Guardado en tus favoritos', 'info');
+    } catch {
+      setUserProfile((prev) => (prev ? { ...prev, favorites: current } : prev));
+      notify('No se pudo actualizar favoritos', 'error');
+    }
+  };
+
+  const activityByUid = useMemo(
+    () =>
+      computeUserActivityCreditsMap({
+        notes: liveNotes,
+        meetups: liveMeetups,
+        carpools: liveCarpools,
+        tutors: liveTutors,
+        reviews: liveReviews,
+        housing: liveHousing,
+        spots: liveSpots,
+      }),
+    [liveNotes, liveMeetups, liveCarpools, liveTutors, liveReviews, liveHousing, liveSpots]
+  );
+
+  const displayCredits = useMemo(() => {
+    if (!user) return 0;
+    return resolveRealUserCredits({
+      storedCredits: userProfile?.credits,
+      activityCredits: activityByUid.get(user.uid) || 0,
+      totalPenaltiesDeducted: selfTotalDeducted,
+    });
+  }, [user, userProfile?.credits, activityByUid, selfTotalDeducted]);
+
+  useEffect(() => {
+    if (!authReady || !user || !userProfile || hasSeedPreviewOnly) return;
+    const selfLeaderboard = liveLeaderboard.find((e) => e.uid === user.uid);
+    const needsSync =
+      userProfile.credits !== displayCredits ||
+      (!userProfile.isBanned && (!selfLeaderboard || selfLeaderboard.credits !== displayCredits));
+    if (!needsSync) return;
+
+    const syncKey = `${user.uid}:${displayCredits}:${userProfile.credits ?? 'none'}:${selfLeaderboard?.credits ?? 'none'}`;
+    if (syncedSelfCreditsRef.current === syncKey) return;
+    syncedSelfCreditsRef.current = syncKey;
+    void syncUserCreditsAndLeaderboard(userProfile, displayCredits);
+  }, [authReady, user, userProfile, hasSeedPreviewOnly, displayCredits, liveLeaderboard]);
 
   const pendingReportsCount = useMemo(
     () => reports.filter((r) => r.status === 'pending').length,
@@ -190,7 +352,7 @@ export default function App() {
   };
 
   const appShell = (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
+    <div className="min-h-screen flex flex-col theme-page">
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -211,8 +373,15 @@ export default function App() {
       <Header
         activeTab={activeTab}
         onNavigate={handleNavigate}
+        focusMode={focusMode}
+        onChangeFocusMode={setFocusMode}
+        themeMode={manualThemeMode}
+        isDark={themeTokens.isDark}
+        themeLabel={themeTokens.modeLabel}
+        onToggleTheme={handleToggleManualTheme}
         user={user}
         userProfile={userProfile}
+        displayCredits={displayCredits}
         isModerator={isModerator}
         pendingReportsCount={pendingReportsCount}
         onOpenAuth={() => setAuthModalOpen(true)}
@@ -228,7 +397,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleNavigate('moderacion')}
-              className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold shrink-0 self-start sm:self-auto"
+              className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer"
             >
               Ir a Moderación
             </button>
@@ -236,6 +405,29 @@ export default function App() {
         )}
 
         <div className="animate-fade-in">
+          {activeTab === 'inicio' && (
+            <PortadaSection
+              focusMode={focusMode}
+              onChangeFocusMode={setFocusMode}
+              user={user}
+              userProfile={userProfile}
+              displayCredits={displayCredits}
+              leaderboard={liveLeaderboard}
+              housing={housing}
+              subjects={subjects}
+              reviews={reviews}
+              notes={notes}
+              meetups={meetups}
+              spots={spots}
+              carpools={carpools}
+              tutors={tutors}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              onNavigate={handleNavigate}
+              onOpenAuth={() => setAuthModalOpen(true)}
+            />
+          )}
+
           {activeTab === 'pisos' && (
             <PisosSection
               listings={housing}
@@ -243,6 +435,8 @@ export default function App() {
               userProfile={userProfile}
               userPrivate={userPrivate}
               isModerator={isModerator}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
               onNotify={notify}
@@ -257,6 +451,23 @@ export default function App() {
               user={user}
               userProfile={userProfile}
               isModerator={isModerator}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              onRequireAuth={() => setAuthModalOpen(true)}
+              onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'trayectos' && (
+            <TrayectosSection
+              rides={carpools}
+              user={user}
+              userProfile={userProfile}
+              userPrivate={userPrivate}
+              isModerator={isModerator}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
               onNotify={notify}
@@ -283,6 +494,8 @@ export default function App() {
               user={user}
               userProfile={userProfile}
               isModerator={isModerator}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
               onNotify={notify}
@@ -306,6 +519,9 @@ export default function App() {
               user={user}
               userProfile={userProfile}
               userPrivate={userPrivate}
+              displayCredits={displayCredits}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
               isModerator={isModerator}
               housing={housing}
               notes={notes}
@@ -313,6 +529,7 @@ export default function App() {
               tutors={tutors}
               meetups={meetups}
               spots={spots}
+              carpools={carpools}
               onOpenAuth={() => setAuthModalOpen(true)}
               onNavigate={handleNavigate}
               onProfileSaved={() => {
@@ -328,6 +545,7 @@ export default function App() {
               isModerator={isModerator}
               reports={reports}
               users={allUsers}
+              leaderboard={liveLeaderboard}
               housing={housing}
               subjects={subjects}
               reviews={reviews}
@@ -335,6 +553,7 @@ export default function App() {
               tutors={tutors}
               meetups={meetups}
               spots={spots}
+              carpools={carpools}
               hasSeedPreviewOnly={hasSeedPreviewOnly}
               onNotify={notify}
             />

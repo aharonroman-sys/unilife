@@ -41,11 +41,11 @@ service cloud.firestore {
     }
 
     function isOwner(uid) {
-      return isVerifiedUser() && request.auth.uid == uid;
+      return isSignedIn() && request.auth.uid == uid;
     }
 
     function isNotBanned() {
-      return isVerifiedUser() && (
+      return isSignedIn() && (
         !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isBanned == false
       );
@@ -76,7 +76,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'age', 'faculty', 'barrio', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'credits', 'favorites', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.age is number && data.age >= 16 && data.age <= 99
@@ -85,6 +85,8 @@ service cloud.firestore {
         && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
         && (!('miiConfig' in data) || (data.miiConfig is string && data.miiConfig.size() <= 600))
         && (!('careerStartAcademicYear' in data) || (data.careerStartAcademicYear is number && data.careerStartAcademicYear >= 1980 && data.careerStartAcademicYear <= 2100))
+        && (!('credits' in data) || (data.credits is number && data.credits >= 0 && data.credits <= 100000))
+        && (!('favorites' in data) || (data.favorites is list && data.favorites.size() <= 50 && (data.favorites.size() == 0 || data.favorites[0] is string)))
         && isValidHabits(data.habits)
         && data.role in ['client', 'moderator']
         && data.isBanned is bool
@@ -102,9 +104,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['uid', 'name', 'faculty', 'credits', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'faculty', 'credits', 'careerStartAcademicYear', 'status', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
+        && data.credits is number && data.credits >= 0 && data.credits <= 100000
+        && (!('careerStartAcademicYear' in data) || (data.careerStartAcademicYear is number && data.careerStartAcademicYear >= 1980 && data.careerStartAcademicYear <= 2100))
+        && data.status in ['active', 'archived']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'type', 'creditsDeducted', 'reason', 'moderatorUid', 'seen', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'type', 'creditsDeducted', 'reason', 'moderatorUid', 'seen', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.type in ['credit_penalty']
+        && data.creditsDeducted is number && data.creditsDeducted >= 1 && data.creditsDeducted <= 10000
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 240
+        && isValidId(data.moderatorUid)
+        && data.seen is bool
+        && data.createdAt is timestamp;
+    }
+
     function isValidHousing(data) {
       return data.keys().hasAll(['id', 'type', 'userId', 'name', 'age', 'faculty', 'budget', 'barrio', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'budget', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.type in ['seeking', 'offering']
         && isValidId(data.userId)
@@ -112,8 +139,10 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.age is number && data.age >= 16 && data.age <= 99
         && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && data.budget is number && data.budget >= 50 && data.budget <= 2000
         && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
+        && (!('zoneTags' in data) || (data.zoneTags is list && data.zoneTags.size() <= 6 && (data.zoneTags.size() == 0 || data.zoneTags[0] is string)))
         && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 160))
         && ((!('lat' in data) && !('lng' in data)) || ('lat' in data && 'lng' in data && data.lat is number && data.lat >= -90 && data.lat <= 90 && data.lng is number && data.lng >= -180 && data.lng <= 180))
         && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
@@ -148,13 +177,16 @@ service cloud.firestore {
 
     function isValidReview(data) {
       return data.keys().hasAll(['id', 'subjectId', 'userId', 'author', 'professor', 'difficulty', 'passRate', 'tags', 'comment', 'date', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'subjectId', 'userId', 'author', 'professor', 'difficulty', 'passRate', 'tags', 'comment', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'userId', 'author', 'authorFaculty', 'professor', 'difficulty', 'attendanceImportance', 'notesRequired', 'passRate', 'tags', 'comment', 'date', 'status', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.subjectId)
         && isValidId(data.userId)
         && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && data.professor is string && data.professor.size() >= 2 && data.professor.size() <= 100
         && data.difficulty is number && data.difficulty >= 1 && data.difficulty <= 5
+        && (!('attendanceImportance' in data) || (data.attendanceImportance is number && data.attendanceImportance >= 1 && data.attendanceImportance <= 5))
+        && (!('notesRequired' in data) || (data.notesRequired is number && data.notesRequired >= 1 && data.notesRequired <= 5))
         && data.passRate is number && data.passRate >= 0 && data.passRate <= 100
         && data.tags is list && data.tags.size() <= 6
         && (data.tags.size() == 0 || data.tags[0] is string)
@@ -166,12 +198,13 @@ service cloud.firestore {
 
     function isValidNote(data) {
       return data.keys().hasAll(['id', 'subjectId', 'title', 'type', 'author', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'subjectId', 'title', 'type', 'author', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'title', 'type', 'author', 'authorFaculty', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.subjectId)
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
         && data.type in ['Apuntes', 'Resumen', 'Exámenes resueltos']
         && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && isValidId(data.userId)
         && data.url is string && data.url.size() >= 5 && data.url.size() <= 900000
         && data.likesCount is number && data.likesCount >= 0
@@ -195,7 +228,7 @@ service cloud.firestore {
 
     function isValidMeetup(data) {
       return data.keys().hasAll(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'authorFaculty', 'status', 'createdAt'])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
         && data.category in ['Deporte', 'Grupo de estudio', 'Tardeo / Cañas', 'Gaming / Juegos de mesa', 'Playa / Escapada']
@@ -206,13 +239,14 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
         && isValidId(data.userId)
         && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && data.status in ['active', 'flagged', 'cancelled']
         && data.createdAt is timestamp;
     }
 
     function isValidSpot(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'barrio', 'price', 'badge', 'description', 'userId', 'author', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'userId', 'author', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'userId', 'author', 'authorFaculty', 'status', 'createdAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.category in ['Bares y tapas baratas', 'Cafeterías para estudiar', 'Ocio nocturno', 'Copisterías', 'Deporte y gimnasios']
@@ -225,6 +259,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
         && isValidId(data.userId)
         && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && data.status in ['active', 'flagged', 'archived']
         && data.createdAt is timestamp;
     }
@@ -233,7 +268,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'details', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
-        && data.targetCollection in ['housing', 'reviews', 'notes', 'meetups', 'spots', 'tutors']
+        && data.targetCollection in ['housing', 'reviews', 'notes', 'meetups', 'spots', 'tutors', 'carpools']
         && isValidId(data.targetId)
         && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160
         && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 80
@@ -247,10 +282,11 @@ service cloud.firestore {
 
     function isValidTutor(data) {
       return data.keys().hasAll(['id', 'userId', 'tutorName', 'centerId', 'subjectId', 'subjectName', 'grade', 'pricePerHour', 'modality', 'description', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'tutorName', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'tutorName', 'authorFaculty', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && data.tutorName is string && data.tutorName.size() >= 2 && data.tutorName.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
         && data.centerId in ['enfermeria', 'derecho', 'etsia']
         && isValidId(data.subjectId)
@@ -266,6 +302,35 @@ service cloud.firestore {
     }
 
     function isValidTutorContact(data) {
+      return data.keys().hasAll(['userId', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'whatsapp', 'instagram', 'updatedAt'])
+        && isValidId(data.userId)
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
+        && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 60))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarpool(data) {
+      return data.keys().hasAll(['id', 'userId', 'driverName', 'origin', 'destination', 'departureTime', 'returnTime', 'daysSummary', 'seatsAvailable', 'fuelContribution', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'driverName', 'authorFaculty', 'origin', 'destination', 'departureTime', 'returnTime', 'daysSummary', 'seatsAvailable', 'fuelContribution', 'notes', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
+        && data.origin in ['La Línea', 'Los Barrios', 'San Roque', 'Tarifa']
+        && data.destination in ['Campus ETSIA / Derecho', 'Facultad de Enfermería (Getares)', 'Campus y Getares']
+        && data.departureTime is string && data.departureTime.size() >= 2 && data.departureTime.size() <= 40
+        && data.returnTime is string && data.returnTime.size() >= 2 && data.returnTime.size() <= 40
+        && data.daysSummary is string && data.daysSummary.size() >= 2 && data.daysSummary.size() <= 80
+        && data.seatsAvailable is number && data.seatsAvailable >= 0 && data.seatsAvailable <= 6
+        && data.fuelContribution is number && data.fuelContribution >= 0 && data.fuelContribution <= 30
+        && data.notes is string && data.notes.size() >= 5 && data.notes.size() <= 400
+        && data.status in ['active', 'flagged', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCarpoolContact(data) {
       return data.keys().hasAll(['userId', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'whatsapp', 'instagram', 'updatedAt'])
         && isValidId(data.userId)
@@ -297,7 +362,7 @@ service cloud.firestore {
     // =========================================================================
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isModerator());
-      allow list: if isBootstrappedModerator() || (isVerifiedUser() && resource.data.uid == request.auth.uid);
+      allow list: if isBootstrappedModerator() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming())
@@ -315,9 +380,9 @@ service cloud.firestore {
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().isBanned == existing().isBanned
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'habits', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'credits', 'favorites', 'habits', 'updatedAt']))
           || (isModerator()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'credits', 'updatedAt']))
         );
       allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
 
@@ -336,6 +401,32 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'whatsapp', 'instagram', 'updatedAt']);
         allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
       }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isModerator());
+        allow list: if isValidId(userId) && isSignedIn() && (resource.data.userId == request.auth.uid || isBootstrappedModerator());
+        allow create: if isValidId(userId) && isValidId(notificationId)
+          && isModerator()
+          && isValidCreditNotification(incoming())
+          && incoming().id == notificationId
+          && incoming().userId == userId
+          && incoming().moderatorUid == request.auth.uid
+          && incoming().seen == false
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidCreditNotification(incoming())
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().type == existing().type
+          && incoming().creditsDeducted == existing().creditsDeducted
+          && incoming().reason == existing().reason
+          && incoming().moderatorUid == existing().moderatorUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().seen == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['seen']);
+        allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isModerator());
+      }
     }
 
     // =========================================================================
@@ -343,7 +434,7 @@ service cloud.firestore {
     // =========================================================================
     match /housing/{housingId} {
       allow get: if isValidId(housingId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(housingId)
         && isNotBanned()
         && isValidHousing(incoming())
@@ -361,7 +452,7 @@ service cloud.firestore {
         && (
           (isOwner(existing().userId) && isNotBanned()
             && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'name', 'age', 'faculty', 'budget', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
@@ -418,7 +509,7 @@ service cloud.firestore {
     // =========================================================================
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(reviewId)
         && isNotBanned()
         && isValidReview(incoming())
@@ -436,7 +527,7 @@ service cloud.firestore {
         && (
           (isOwner(existing().userId) && isNotBanned()
             && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professor', 'difficulty', 'passRate', 'tags', 'comment', 'date']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professor', 'difficulty', 'attendanceImportance', 'notesRequired', 'passRate', 'tags', 'comment', 'date']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
         );
@@ -448,7 +539,7 @@ service cloud.firestore {
     // =========================================================================
     match /notes/{noteId} {
       allow get: if isValidId(noteId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(noteId)
         && isNotBanned()
         && isValidNote(incoming())
@@ -486,8 +577,8 @@ service cloud.firestore {
       allow delete: if isValidId(noteId) && (isOwner(existing().userId) || isModerator());
 
       match /likes/{userId} {
-        allow get: if isValidId(noteId) && isValidId(userId) && isVerifiedUser();
-        allow list: if isVerifiedUser() && resource.data.userId == request.auth.uid;
+        allow get: if isValidId(noteId) && isValidId(userId) && isSignedIn();
+        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
         allow create: if isValidId(noteId) && isValidId(userId)
           && isOwner(userId)
           && isNotBanned()
@@ -506,7 +597,7 @@ service cloud.firestore {
             || isModerator());
         allow list: if isValidId(noteId)
           && (get(/databases/$(database)/documents/notes/$(noteId)).data.status == 'active'
-            || (isVerifiedUser() && resource.data.userId == request.auth.uid)
+            || (isSignedIn() && resource.data.userId == request.auth.uid)
             || isBootstrappedModerator());
         allow create: if isValidId(noteId) && isValidId(chunkId)
           && isNotBanned()
@@ -525,7 +616,7 @@ service cloud.firestore {
     // =========================================================================
     match /meetups/{meetupId} {
       allow get: if isValidId(meetupId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(meetupId)
         && isNotBanned()
         && isValidMeetup(incoming())
@@ -563,8 +654,8 @@ service cloud.firestore {
       allow delete: if isValidId(meetupId) && (isOwner(existing().userId) || isModerator());
 
       match /attendees/{userId} {
-        allow get: if isValidId(meetupId) && isValidId(userId) && isVerifiedUser();
-        allow list: if resource.data.userId is string && isVerifiedUser();
+        allow get: if isValidId(meetupId) && isValidId(userId) && isSignedIn();
+        allow list: if resource.data.userId is string && isSignedIn();
         allow create: if isValidId(meetupId) && isValidId(userId)
           && isOwner(userId)
           && isNotBanned()
@@ -583,7 +674,7 @@ service cloud.firestore {
     // =========================================================================
     match /spots/{spotId} {
       allow get: if isValidId(spotId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(spotId)
         && isNotBanned()
         && isValidSpot(incoming())
@@ -611,7 +702,7 @@ service cloud.firestore {
     // =========================================================================
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && (isOwner(existing().userId) || isModerator());
-      allow list: if isBootstrappedModerator() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow list: if isBootstrappedModerator() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(reportId)
         && isNotBanned()
         && isValidReport(incoming())
@@ -637,7 +728,7 @@ service cloud.firestore {
     // =========================================================================
     match /tutors/{tutorId} {
       allow get: if isValidId(tutorId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isVerifiedUser() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
       allow create: if isValidId(tutorId)
         && isNotBanned()
         && isValidTutor(incoming())
@@ -655,7 +746,7 @@ service cloud.firestore {
         && (
           (isOwner(existing().userId) && isNotBanned()
             && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['tutorName', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['tutorName', 'authorFaculty', 'photo', 'centerId', 'subjectId', 'subjectName', 'grade', 'gradeProofPhoto', 'pricePerHour', 'modality', 'description', 'updatedAt']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
@@ -677,6 +768,80 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['whatsapp', 'instagram', 'updatedAt']);
         allow delete: if isValidId(tutorId) && (isOwner(existing().userId) || isModerator());
       }
+    }
+
+    // =========================================================================
+    // CARPOOLS (COCHE COMPARTIDO / TRAYECTOS) & CONTACT SUBCOLLECTION
+    // =========================================================================
+    match /carpools/{carpoolId} {
+      allow get: if isValidId(carpoolId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow create: if isValidId(carpoolId)
+        && isNotBanned()
+        && isValidCarpool(incoming())
+        && incoming().id == carpoolId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(carpoolId)
+        && isValidCarpool(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['driverName', 'authorFaculty', 'origin', 'destination', 'departureTime', 'returnTime', 'daysSummary', 'seatsAvailable', 'fuelContribution', 'notes', 'updatedAt']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(carpoolId) && (isOwner(existing().userId) || isModerator());
+
+      match /contact/details {
+        allow get: if isValidId(carpoolId) && isNotBanned();
+        allow create: if isValidId(carpoolId)
+          && isNotBanned()
+          && isValidCarpoolContact(incoming())
+          && incoming().userId == request.auth.uid
+          && incoming().updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/carpools/$(carpoolId)).data.userId == request.auth.uid;
+        allow update: if isValidId(carpoolId)
+          && (isOwner(existing().userId) || isModerator())
+          && isValidCarpoolContact(incoming())
+          && incoming().userId == existing().userId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['whatsapp', 'instagram', 'updatedAt']);
+        allow delete: if isValidId(carpoolId) && (isOwner(existing().userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // PUBLIC LEADERBOARD (UNILIFE CREDITS RANKING — NO PII)
+    // =========================================================================
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && (existing().status == 'active' || isOwner(userId) || isModerator());
+      allow list: if resource.data.status == 'active' || isBootstrappedModerator();
+      allow create: if isValidId(userId)
+        && (isOwner(userId) || isModerator())
+        && isNotBanned()
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == userId
+        && incoming().status == 'active'
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidLeaderboardEntry(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && isNotBanned()
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'faculty', 'credits', 'careerStartAcademicYear', 'updatedAt']))
+          || (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'credits', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
     }
   }
 }

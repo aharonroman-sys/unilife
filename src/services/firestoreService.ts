@@ -19,6 +19,7 @@ import { deleteUser, signOut, type User } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import {
   INITIAL_SUBJECTS,
+  SEED_CARPOOLS,
   SEED_HOUSING,
   SEED_MEETUPS,
   SEED_NOTES,
@@ -28,12 +29,16 @@ import {
 } from '../data/campusData';
 import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage } from '../lib/firebase';
 import { uploadPhotoSmart } from '../lib/imageUtils';
-import { careerStartYearFromCurrentYear } from '../lib/ranks';
+import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
 import type {
+  CarpoolContact,
+  CarpoolDestination,
+  CarpoolOrigin,
   CenterId,
   Habits,
   HousingContact,
   HousingListing,
+  LeaderboardEntry,
   LocalSpot,
   Meetup,
   MeetupAttendee,
@@ -47,12 +52,14 @@ import type {
   SubjectReview,
   TutorContact,
   TutorModality,
+  UserCreditNotification,
   UserPrivateInfo,
   UserProfile,
   UserRole,
 } from '../types/unilife';
 
 const PENDING_CAREER_YEAR_KEY = 'unilife_pending_career_year';
+const PENDING_FACULTY_KEY = 'unilife_pending_faculty';
 
 export function setPendingCareerYear(careerYear: number): void {
   try {
@@ -77,6 +84,28 @@ export function consumePendingCareerYear(): number | undefined {
   }
 }
 
+export function setPendingFaculty(faculty: string): void {
+  try {
+    if (typeof sessionStorage !== 'undefined' && faculty.trim()) {
+      sessionStorage.setItem(PENDING_FACULTY_KEY, faculty.trim().slice(0, 120));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingFaculty(): string | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_FACULTY_KEY);
+    if (!raw) return undefined;
+    sessionStorage.removeItem(PENDING_FACULTY_KEY);
+    return raw.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function clampAcademicYear(year: number): number {
   return Math.min(2100, Math.max(1980, Math.round(year)));
 }
@@ -89,14 +118,17 @@ export function createDefaultProfile(
   uid: string,
   displayName?: string | null,
   role: UserRole = 'client',
-  careerStartAcademicYear?: number
+  careerStartAcademicYear?: number,
+  faculty?: string
 ): UserProfile {
   const base: UserProfile = {
     uid,
     name: (displayName || 'Estudiante UCA').slice(0, 80),
     age: 20,
-    faculty: 'ETSIA - Ingeniería',
+    faculty: (faculty || 'ETSIA (Ingeniería)').slice(0, 120),
     barrio: 'Campus / Capitán Ontañón',
+    credits: 0,
+    favorites: [],
     habits: {
       ritmo: 'Estudio en biblioteca',
       ambiente: 'Nos gusta hacer planes juntos',
@@ -136,11 +168,18 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
     } else {
       const initialRole: UserRole = isBootstrapMod ? 'moderator' : 'client';
       const pendingCareerYear = consumePendingCareerYear();
+      const pendingFaculty = consumePendingFaculty();
       const startAcademicYear =
         typeof pendingCareerYear === 'number'
           ? careerStartYearFromCurrentYear(pendingCareerYear)
           : undefined;
-      const defaultProf = createDefaultProfile(uid, displayName, initialRole, startAcademicYear);
+      const defaultProf = createDefaultProfile(
+        uid,
+        displayName,
+        initialRole,
+        startAcademicYear,
+        pendingFaculty
+      );
       const batch = writeBatch(db);
       batch.set(userRef, {
         ...defaultProf,
@@ -172,7 +211,85 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
   }
 
   const effectiveModerator = isBootstrapMod || isAdminDoc || profile.role === 'moderator';
+  void syncLeaderboardEntryFromProfile(profile);
   return { profile, privateInfo, isModerator: effectiveModerator };
+}
+
+export async function syncLeaderboardEntryFromProfile(profile: Partial<UserProfile> & { uid: string }): Promise<void> {
+  if (!profile.uid) return;
+  try {
+    const safeName = (profile.name || 'Estudiante UCA').trim().slice(0, 80);
+    const safeFaculty = (profile.faculty || 'ETSIA (Ingeniería)').trim().slice(0, 120);
+    const safeCredits = Math.min(100000, Math.max(0, Math.round(Number(profile.credits) || 0)));
+    const validCareerYear =
+      typeof profile.careerStartAcademicYear === 'number' &&
+      profile.careerStartAcademicYear >= 1980 &&
+      profile.careerStartAcademicYear <= 2100
+        ? clampAcademicYear(profile.careerStartAcademicYear)
+        : undefined;
+
+    const lbRef = doc(db, 'leaderboard', profile.uid);
+    const existingSnap = await getDoc(lbRef);
+
+    if (existingSnap.exists()) {
+      const isSelf = auth.currentUser?.uid === profile.uid;
+      if (isSelf) {
+        const patch: Record<string, unknown> = {
+          name: safeName.length >= 2 ? safeName : 'Estudiante UCA',
+          faculty: safeFaculty.length >= 2 ? safeFaculty : 'ETSIA (Ingeniería)',
+          credits: safeCredits,
+          updatedAt: serverTimestamp(),
+        };
+        if (typeof validCareerYear === 'number') {
+          patch.careerStartAcademicYear = validCareerYear;
+        }
+        await updateDoc(lbRef, patch);
+      } else {
+        await updateDoc(lbRef, {
+          credits: safeCredits,
+          status: profile.isBanned ? 'archived' : 'active',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (profile.isBanned) return;
+    const entry: Record<string, unknown> = {
+      uid: profile.uid,
+      name: safeName.length >= 2 ? safeName : 'Estudiante UCA',
+      faculty: safeFaculty.length >= 2 ? safeFaculty : 'ETSIA (Ingeniería)',
+      credits: safeCredits,
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof validCareerYear === 'number') {
+      entry.careerStartAcademicYear = validCareerYear;
+    }
+    await setDoc(lbRef, entry);
+  } catch {
+    // Best-effort sync; never break primary user flows
+  }
+}
+
+export async function syncUserCreditsAndLeaderboard(
+  profile: Partial<UserProfile> & { uid: string },
+  credits: number
+): Promise<void> {
+  if (!profile.uid) return;
+  const safeCredits = Math.min(100000, Math.max(0, Math.round(Number(credits) || 0)));
+  try {
+    await updateDoc(doc(db, 'users', profile.uid), {
+      credits: safeCredits,
+      updatedAt: serverTimestamp(),
+    });
+    await syncLeaderboardEntryFromProfile({
+      ...profile,
+      credits: safeCredits,
+    });
+  } catch {
+    // Best-effort reconciliation; ignore if caller lacks permission
+  }
 }
 
 export async function completeProfileOnboarding(
@@ -190,6 +307,10 @@ export async function completeProfileOnboarding(
       careerStartAcademicYear: clampAcademicYear(payload.careerStartAcademicYear),
       updatedAt: serverTimestamp(),
     });
+    const fresh = await getDoc(doc(db, 'users', uid));
+    if (fresh.exists()) {
+      await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
@@ -245,6 +366,46 @@ export async function saveUserProfile(
   );
   try {
     await batch.commit();
+    const fresh = await getDoc(doc(db, 'users', uid));
+    if (fresh.exists()) {
+      await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function awardUserCredits(uid: string, delta: number): Promise<void> {
+  if (!uid || !delta) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      credits: increment(delta),
+      updatedAt: serverTimestamp(),
+    });
+    const fresh = await getDoc(doc(db, 'users', uid));
+    if (fresh.exists()) {
+      await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
+    }
+  } catch {
+    // Best-effort credit award; never fail primary publish flow
+  }
+}
+
+export async function toggleUserFavorite(
+  uid: string,
+  itemKey: string,
+  currentFavorites: string[]
+): Promise<string[]> {
+  const exists = currentFavorites.includes(itemKey);
+  const next = exists
+    ? currentFavorites.filter((x) => x !== itemKey)
+    : [itemKey, ...currentFavorites].slice(0, 50);
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      favorites: next,
+      updatedAt: serverTimestamp(),
+    });
+    return next;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
@@ -261,6 +422,19 @@ export async function unsubscribeGraduatedAccount(
   }
 
   try {
+    await deleteDoc(doc(db, 'leaderboard', uid));
+  } catch {
+    // Ignore if no leaderboard entry exists
+  }
+
+  try {
+    const notifSnap = await getDocs(query(collection(db, 'users', uid, 'notifications'), where('userId', '==', uid)));
+    await Promise.all(notifSnap.docs.map((d) => deleteDoc(d.ref)));
+  } catch {
+    // Ignore notification cleanup errors
+  }
+
+  try {
     await deleteDoc(doc(db, 'users', uid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
@@ -273,6 +447,80 @@ export async function unsubscribeGraduatedAccount(
     await signOut(auth);
     return { authDeleted: false };
   }
+}
+
+export function subscribeUserProfile(
+  uid: string,
+  onData: (profile: UserProfile | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snapshot) => {
+      onData(snapshot.exists() ? (snapshot.data() as UserProfile) : null);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    }
+  );
+}
+
+export function subscribeUserNotifications(
+  uid: string,
+  onUnseenNotifications: (list: UserCreditNotification[], totalDeducted: number) => void
+): Unsubscribe {
+  const q = query(collection(db, 'users', uid, 'notifications'), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const unseen: UserCreditNotification[] = [];
+      let totalDeducted = 0;
+      snapshot.forEach((d) => {
+        const data = d.data() as UserCreditNotification;
+        if (data.type === 'credit_penalty') {
+          totalDeducted += Math.max(0, Math.round(Number(data.creditsDeducted) || 0));
+        }
+        if (!data.seen) {
+          unseen.push({ ...data, id: data.id || d.id });
+        }
+      });
+      onUnseenNotifications(unseen, totalDeducted);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `users/${uid}/notifications`);
+    }
+  );
+}
+
+export async function markUserNotificationSeen(uid: string, notificationId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'users', uid, 'notifications', notificationId), {
+      seen: true,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/notifications/${notificationId}`);
+  }
+}
+
+export function subscribeUserPenaltyHistory(
+  targetUid: string,
+  onData: (penalties: UserCreditNotification[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'users', targetUid, 'notifications'),
+    (snapshot) => {
+      const items: UserCreditNotification[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as UserCreditNotification;
+        if (data.type === 'credit_penalty') {
+          items.push({ ...data, id: data.id || d.id });
+        }
+      });
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, `users/${targetUid}/notifications`);
+    }
+  );
 }
 
 export function subscribePublicCollection<T>(
@@ -323,6 +571,25 @@ export function subscribeAllUsers(onData: (users: UserProfile[]) => void): Unsub
   );
 }
 
+export function subscribeLeaderboard(
+  isModerator: boolean,
+  onData: (entries: LeaderboardEntry[]) => void
+): Unsubscribe {
+  const colRef = collection(db, 'leaderboard');
+  const q = isModerator ? colRef : query(colRef, where('status', '==', 'active'));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: LeaderboardEntry[] = [];
+      snapshot.forEach((d) => list.push(d.data() as LeaderboardEntry));
+      onData(list);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'leaderboard');
+    }
+  );
+}
+
 export async function getHousingContact(housingId: string): Promise<HousingContact | null> {
   try {
     const snap = await getDoc(doc(db, 'housing', housingId, 'contact', 'details'));
@@ -339,8 +606,10 @@ export async function createHousingListing(payload: {
   name: string;
   age: number;
   faculty: string;
+  authorFaculty?: string;
   budget: number;
   barrio: string;
+  zoneTags?: string[];
   locationName?: string;
   lat?: number;
   lng?: number;
@@ -372,6 +641,12 @@ export async function createHousingListing(payload: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (payload.authorFaculty?.trim()) {
+    listingDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  if (payload.zoneTags && payload.zoneTags.length > 0) {
+    listingDoc.zoneTags = payload.zoneTags.slice(0, 6);
+  }
   if (payload.title?.trim()) listingDoc.title = payload.title.trim().slice(0, 120);
   if (payload.locationName?.trim()) {
     listingDoc.locationName = payload.locationName.trim().slice(0, 160);
@@ -404,6 +679,7 @@ export async function createHousingListing(payload: {
 
   try {
     await batch.commit();
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `housing/${id}`);
   }
@@ -473,28 +749,38 @@ export async function createReview(payload: {
   subjectId: string;
   userId: string;
   author: string;
+  authorFaculty?: string;
   professor: string;
   difficulty: number;
+  attendanceImportance: number;
+  notesRequired: number;
   passRate: number;
   tags: string[];
   comment: string;
 }): Promise<void> {
   const id = `rev-${Date.now()}`;
+  const docData: Record<string, unknown> = {
+    id,
+    subjectId: payload.subjectId,
+    userId: payload.userId,
+    author: payload.author.trim().slice(0, 80),
+    professor: payload.professor.trim().slice(0, 100),
+    difficulty: Math.min(5, Math.max(1, Number(payload.difficulty))),
+    attendanceImportance: Math.min(5, Math.max(1, Number(payload.attendanceImportance || 3))),
+    notesRequired: Math.min(5, Math.max(1, Number(payload.notesRequired || 3))),
+    passRate: Math.min(100, Math.max(0, Number(payload.passRate))),
+    tags: (payload.tags || []).slice(0, 6),
+    comment: payload.comment.trim().slice(0, 1000),
+    date: new Date().toLocaleDateString('es-ES'),
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+  if (payload.authorFaculty?.trim()) {
+    docData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
   try {
-    await setDoc(doc(db, 'reviews', id), {
-      id,
-      subjectId: payload.subjectId,
-      userId: payload.userId,
-      author: payload.author.trim().slice(0, 80),
-      professor: payload.professor.trim().slice(0, 100),
-      difficulty: Math.min(5, Math.max(1, Number(payload.difficulty))),
-      passRate: Math.min(100, Math.max(0, Number(payload.passRate))),
-      tags: (payload.tags || []).slice(0, 6),
-      comment: payload.comment.trim().slice(0, 1000),
-      date: new Date().toLocaleDateString('es-ES'),
-      status: 'active',
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'reviews', id), docData);
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.review);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `reviews/${id}`);
   }
@@ -565,14 +851,18 @@ export async function createNoteWithFile(payload: {
   title: string;
   type: NoteType;
   author: string;
+  authorFaculty?: string;
   userId: string;
   file: File;
   onProgress?: (pct: number) => void;
 }): Promise<void> {
-  const { subjectId, title, type, author, userId, file, onProgress } = payload;
+  const { subjectId, title, type, author, authorFaculty, userId, file, onProgress } = payload;
   const noteId = `note-${Date.now()}`;
   const safeName = (file.name || 'documento.pdf').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 160);
   const mimeType = (file.type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream')).slice(0, 120);
+  const facultyExtra = authorFaculty?.trim()
+    ? { authorFaculty: authorFaculty.trim().slice(0, 120) }
+    : {};
 
   onProgress?.(10);
 
@@ -586,6 +876,7 @@ export async function createNoteWithFile(payload: {
       title: title.trim().slice(0, 160),
       type,
       author: author.trim().slice(0, 80),
+      ...facultyExtra,
       userId,
       url: storageUrl.slice(0, 900000),
       likesCount: 0,
@@ -593,6 +884,7 @@ export async function createNoteWithFile(payload: {
       status: 'active',
       createdAt: serverTimestamp(),
     });
+    await awardUserCredits(userId, CREDIT_REWARDS.note);
     onProgress?.(100);
     return;
   } catch {
@@ -617,6 +909,7 @@ export async function createNoteWithFile(payload: {
         title: title.trim().slice(0, 160),
         type,
         author: author.trim().slice(0, 80),
+        ...facultyExtra,
         userId,
         url: dataUrl,
         likesCount: 0,
@@ -624,6 +917,7 @@ export async function createNoteWithFile(payload: {
         status: 'active',
         createdAt: serverTimestamp(),
       });
+      await awardUserCredits(userId, CREDIT_REWARDS.note);
       onProgress?.(100);
       return;
     } catch (error) {
@@ -655,6 +949,7 @@ export async function createNoteWithFile(payload: {
       title: title.trim().slice(0, 160),
       type,
       author: author.trim().slice(0, 80),
+      ...facultyExtra,
       userId,
       url: chunkedUrl.slice(0, 900000),
       likesCount: 0,
@@ -683,6 +978,7 @@ export async function createNoteWithFile(payload: {
       const pct = Math.min(98, 30 + Math.round(((i + sliceGroup.length) / chunks.length) * 68));
       onProgress?.(pct);
     }
+    await awardUserCredits(userId, CREDIT_REWARDS.note);
     onProgress?.(100);
   } catch (error) {
     try {
@@ -741,24 +1037,30 @@ export async function createNote(payload: {
   title: string;
   type: NoteType;
   author: string;
+  authorFaculty?: string;
   userId: string;
   url: string;
 }): Promise<void> {
   const id = `note-${Date.now()}`;
+  const noteDoc: Record<string, unknown> = {
+    id,
+    subjectId: payload.subjectId,
+    title: payload.title.trim().slice(0, 160),
+    type: payload.type,
+    author: payload.author.trim().slice(0, 80),
+    userId: payload.userId,
+    url: payload.url.trim().slice(0, 900000),
+    likesCount: 0,
+    date: new Date().toLocaleDateString('es-ES'),
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+  if (payload.authorFaculty?.trim()) {
+    noteDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
   try {
-    await setDoc(doc(db, 'notes', id), {
-      id,
-      subjectId: payload.subjectId,
-      title: payload.title.trim().slice(0, 160),
-      type: payload.type,
-      author: payload.author.trim().slice(0, 80),
-      userId: payload.userId,
-      url: payload.url.trim().slice(0, 900000),
-      likesCount: 0,
-      date: new Date().toLocaleDateString('es-ES'),
-      status: 'active',
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'notes', id), noteDoc);
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.note);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `notes/${id}`);
   }
@@ -801,10 +1103,11 @@ export async function createMeetup(payload: {
   description: string;
   userId: string;
   creatorName: string;
+  authorFaculty?: string;
 }): Promise<void> {
   const id = `meet-${Date.now()}`;
   const batch = writeBatch(db);
-  batch.set(doc(db, 'meetups', id), {
+  const meetupDoc: Record<string, unknown> = {
     id,
     title: payload.title.trim().slice(0, 120),
     category: payload.category,
@@ -817,7 +1120,11 @@ export async function createMeetup(payload: {
     creatorName: payload.creatorName.trim().slice(0, 80),
     status: 'active',
     createdAt: serverTimestamp(),
-  });
+  };
+  if (payload.authorFaculty?.trim()) {
+    meetupDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  batch.set(doc(db, 'meetups', id), meetupDoc);
   batch.set(doc(db, 'meetups', id, 'attendees', payload.userId), {
     userId: payload.userId,
     name: payload.creatorName.trim().slice(0, 80),
@@ -825,6 +1132,7 @@ export async function createMeetup(payload: {
   });
   try {
     await batch.commit();
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.meetup);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `meetups/${id}`);
   }
@@ -847,23 +1155,41 @@ export async function toggleMeetupJoin(
   name: string,
   currentlyJoined: boolean
 ): Promise<boolean> {
-  const batch = writeBatch(db);
   const attendeeRef = doc(db, 'meetups', meetupId, 'attendees', uid);
   const meetupRef = doc(db, 'meetups', meetupId);
-  if (currentlyJoined) {
+
+  let existsOnServer = currentlyJoined;
+  try {
+    const snap = await getDoc(attendeeRef);
+    existsOnServer = snap.exists();
+  } catch {
+    // Keep client value if pre-check fails
+  }
+
+  // Avoid failing firestore allow update: if false on attendees/{uid} if local state was stale
+  if (!currentlyJoined && existsOnServer) {
+    return true;
+  }
+  if (currentlyJoined && !existsOnServer) {
+    return false;
+  }
+
+  const batch = writeBatch(db);
+  if (existsOnServer) {
     batch.delete(attendeeRef);
     batch.update(meetupRef, { attendeesCount: increment(-1) });
   } else {
+    const safeName = (name || 'Estudiante UCA').trim().slice(0, 80);
     batch.set(attendeeRef, {
       userId: uid,
-      name: name.trim().slice(0, 80),
+      name: safeName.length >= 2 ? safeName : 'Estudiante UCA',
       joinedAt: serverTimestamp(),
     });
     batch.update(meetupRef, { attendeesCount: increment(1) });
   }
   try {
     await batch.commit();
-    return !currentlyJoined;
+    return !existsOnServer;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `meetups/${meetupId}`);
   }
@@ -882,6 +1208,7 @@ export async function createSpot(payload: {
   description: string;
   userId: string;
   author: string;
+  authorFaculty?: string;
 }): Promise<void> {
   const id = `spot-${Date.now()}`;
   const spotData: Record<string, unknown> = {
@@ -897,6 +1224,9 @@ export async function createSpot(payload: {
     status: 'active',
     createdAt: serverTimestamp(),
   };
+  if (payload.authorFaculty?.trim()) {
+    spotData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
   if (payload.locationName?.trim()) {
     spotData.locationName = payload.locationName.trim().slice(0, 160);
   }
@@ -919,6 +1249,7 @@ export async function createSpot(payload: {
   }
   try {
     await setDoc(doc(db, 'spots', id), spotData);
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `spots/${id}`);
   }
@@ -972,6 +1303,7 @@ export async function getTutorContact(tutorId: string): Promise<TutorContact | n
 export async function createTutorOffer(payload: {
   userId: string;
   tutorName: string;
+  authorFaculty?: string;
   photo?: string;
   centerId: CenterId;
   subjectId: string;
@@ -1005,6 +1337,9 @@ export async function createTutorOffer(payload: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (payload.authorFaculty?.trim()) {
+    docData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
 
   if (payload.photo?.trim()) {
     const resolvedPhoto = await uploadPhotoSmart('tutors', payload.userId, payload.photo);
@@ -1026,8 +1361,71 @@ export async function createTutorOffer(payload: {
 
   try {
     await batch.commit();
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.tutor);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `tutors/${id}`);
+  }
+}
+
+export async function getCarpoolContact(carpoolId: string): Promise<CarpoolContact | null> {
+  try {
+    const snap = await getDoc(doc(db, 'carpools', carpoolId, 'contact', 'details'));
+    return snap.exists() ? (snap.data() as CarpoolContact) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `carpools/${carpoolId}/contact/details`);
+  }
+}
+
+export async function createCarpoolRide(payload: {
+  userId: string;
+  driverName: string;
+  authorFaculty?: string;
+  origin: CarpoolOrigin;
+  destination: CarpoolDestination;
+  departureTime: string;
+  returnTime: string;
+  daysSummary: string;
+  seatsAvailable: number;
+  fuelContribution: number;
+  notes: string;
+  whatsapp: string;
+  instagram: string;
+}): Promise<void> {
+  const id = `car-${Date.now()}`;
+  const rideDoc: Record<string, unknown> = {
+    id,
+    userId: payload.userId,
+    driverName: payload.driverName.trim().slice(0, 80),
+    origin: payload.origin,
+    destination: payload.destination,
+    departureTime: payload.departureTime.trim().slice(0, 40),
+    returnTime: payload.returnTime.trim().slice(0, 40),
+    daysSummary: payload.daysSummary.trim().slice(0, 80),
+    seatsAvailable: Math.min(6, Math.max(0, Math.round(Number(payload.seatsAvailable) || 1))),
+    fuelContribution: Math.min(30, Math.max(0, Number(payload.fuelContribution) || 0)),
+    notes: payload.notes.trim().slice(0, 400),
+    status: 'active',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.authorFaculty?.trim()) {
+    rideDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'carpools', id), rideDoc);
+  batch.set(doc(db, 'carpools', id, 'contact', 'details'), {
+    userId: payload.userId,
+    whatsapp: payload.whatsapp.trim().slice(0, 24),
+    instagram: payload.instagram.trim().replace(/^@/, '').slice(0, 60),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await awardUserCredits(payload.userId, CREDIT_REWARDS.carpool);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `carpools/${id}`);
   }
 }
 
@@ -1124,8 +1522,78 @@ export async function setUserBanStatus(targetUid: string, isBanned: boolean): Pr
       isBanned,
       updatedAt: serverTimestamp(),
     });
+    try {
+      await updateDoc(doc(db, 'leaderboard', targetUid), {
+        status: isBanned ? 'archived' : 'active',
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Ignore if user has no leaderboard doc yet
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUid}`);
+  }
+}
+
+export async function deductUserCreditsWithPenalty(payload: {
+  targetUid: string;
+  creditsToDeduct: number;
+  reason: string;
+  moderatorUid: string;
+  currentCreditsHint?: number;
+}): Promise<{ nextCredits: number; deducted: number }> {
+  const safeAmount = Math.min(10000, Math.max(1, Math.round(Number(payload.creditsToDeduct) || 0)));
+  const cleanReason = payload.reason.trim().slice(0, 240);
+  if (cleanReason.length < 3) {
+    throw new Error('Indica el motivo del mal comportamiento (mínimo 3 caracteres)');
+  }
+
+  const userRef = doc(db, 'users', payload.targetUid);
+  let targetProfile: UserProfile;
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      throw new Error('El perfil del estudiante no existe en Firestore');
+    }
+    targetProfile = snap.data() as UserProfile;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('no existe')) throw error;
+    handleFirestoreError(error, OperationType.GET, `users/${payload.targetUid}`);
+  }
+
+  const stored = typeof targetProfile.credits === 'number' ? Math.max(0, Math.round(targetProfile.credits)) : 0;
+  const currentCredits =
+    stored > 0 || typeof payload.currentCreditsHint !== 'number'
+      ? stored
+      : Math.max(0, Math.round(Number(payload.currentCreditsHint) || 0));
+  const nextCredits = Math.max(0, currentCredits - safeAmount);
+  const notifId = `pen-${Date.now()}`;
+
+  const batch = writeBatch(db);
+  batch.update(userRef, {
+    credits: nextCredits,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'users', payload.targetUid, 'notifications', notifId), {
+    id: notifId,
+    userId: payload.targetUid,
+    type: 'credit_penalty',
+    creditsDeducted: safeAmount,
+    reason: cleanReason,
+    moderatorUid: payload.moderatorUid,
+    seen: false,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await syncLeaderboardEntryFromProfile({
+      ...targetProfile,
+      credits: nextCredits,
+    });
+    return { nextCredits, deducted: safeAmount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${payload.targetUid}`);
   }
 }
 
@@ -1395,6 +1863,49 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seed/tutors');
+  }
+
+  // 8. Carpools & Contact Details
+  try {
+    const existingCarpools = await getExistingIds('carpools');
+    const missingCarpools = SEED_CARPOOLS.filter((c) => !existingCarpools.has(c.id));
+    if (missingCarpools.length > 0) {
+      const carpoolBatch = writeBatch(db);
+      for (const c of missingCarpools) {
+        carpoolBatch.set(doc(db, 'carpools', c.id), {
+          id: c.id,
+          userId: moderatorUid,
+          driverName: c.driverName,
+          authorFaculty: c.authorFaculty || 'ETSIA (Ingeniería)',
+          origin: c.origin,
+          destination: c.destination,
+          departureTime: c.departureTime,
+          returnTime: c.returnTime,
+          daysSummary: c.daysSummary,
+          seatsAvailable: c.seatsAvailable,
+          fuelContribution: c.fuelContribution,
+          notes: c.notes,
+          status: 'active',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        count++;
+      }
+      await carpoolBatch.commit();
+
+      const carpoolContactBatch = writeBatch(db);
+      for (const c of missingCarpools) {
+        carpoolContactBatch.set(doc(db, 'carpools', c.id, 'contact', 'details'), {
+          userId: moderatorUid,
+          whatsapp: c.whatsapp || '',
+          instagram: c.instagram || '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await carpoolContactBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'seed/carpools');
   }
 
   return count;

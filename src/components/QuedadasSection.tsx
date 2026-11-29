@@ -3,13 +3,17 @@ import type { User } from 'firebase/auth';
 import {
   Clock,
   Flag,
+  Heart,
   MapPin,
+  PartyPopper,
   Plus,
   Trash2,
   UserMinus,
   UserPlus,
 } from 'lucide-react';
+import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
+import { PartyConfettiOverlay } from './PartyConfettiOverlay';
 import {
   createMeetup,
   deleteContentItem,
@@ -29,6 +33,8 @@ interface QuedadasSectionProps {
   user: User | null;
   userProfile: UserProfile | null;
   isModerator: boolean;
+  favorites: string[];
+  onToggleFavorite: (itemKey: string) => void;
   onRequireAuth: () => void;
   onReport: (col: ReportTargetCollection, id: string, title: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -48,6 +54,8 @@ export function QuedadasSection({
   user,
   userProfile,
   isModerator,
+  favorites,
+  onToggleFavorite,
   onRequireAuth,
   onReport,
   onNotify,
@@ -122,8 +130,14 @@ export function QuedadasSection({
       const refreshed = await getMeetupAttendees(m.id);
       setAttendeesMap((prev) => ({ ...prev, [m.id]: refreshed }));
       onNotify(nowJoined ? 'Te has apuntado al plan' : 'Has salido del plan', nowJoined ? 'success' : 'info');
-    } catch {
-      onNotify('No se pudo actualizar tu plaza', 'error');
+    } catch (err: unknown) {
+      let msg = 'No se pudo actualizar tu plaza';
+      if (err instanceof Error && err.message) {
+        if (err.message.includes('permission') || err.message.includes('PERMISSION_DENIED')) {
+          msg = 'Sin permisos en Firestore para apuntarte. Comprueba tu sesión.';
+        }
+      }
+      onNotify(msg, 'error');
     } finally {
       setJoiningId(null);
     }
@@ -143,13 +157,14 @@ export function QuedadasSection({
         description,
         userId: user.uid,
         creatorName: userProfile?.name || user.displayName || 'Estudiante UCA',
+        authorFaculty: userProfile?.faculty,
       });
       setModalOpen(false);
       setTitle('');
       setDatetime('');
       setLocation('');
       setDescription('');
-      onNotify('Plan publicado en el tablón');
+      onNotify('Plan publicado en el tablón (+20 Créditos UniLife)');
     } catch {
       onNotify('Error al crear el plan', 'error');
     } finally {
@@ -159,15 +174,19 @@ export function QuedadasSection({
 
   return (
     <section aria-label="Quedadas y planes universitarios">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-        <div>
-          <p className="text-xs font-semibold text-[#2563EB] mb-1">
-            Tablón Social Universitario · Algeciras
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+      {/* Permanent Party Hero Banner */}
+      <div className="relative overflow-hidden theme-card party-hero-box animate-party-hero rounded-2xl border p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <PartyConfettiOverlay variant="hero" burstKey={1} />
+
+        <div className="relative z-10 space-y-1.5">
+          <div className="inline-flex items-center gap-2 font-party text-xs font-semibold text-pink-600 dark:text-amber-300">
+            <PartyPopper className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Tablón Social Universitario · Algeciras</span>
+          </div>
+          <h1 className="font-party text-2xl sm:text-3xl font-bold text-slate-900 tracking-wide">
             Quedadas y Planes
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+          <p className="text-sm text-slate-600 max-w-2xl">
             Pádel, grupos de estudio en la biblioteca, tardeos o escapadas por la bahía.
           </p>
         </div>
@@ -186,7 +205,7 @@ export function QuedadasSection({
             }
             setModalOpen(true);
           }}
-          className="shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          className="relative z-10 shrink-0 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party text-sm font-bold tracking-wide inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-md cursor-pointer transition-all"
         >
           <Plus className="w-4 h-4" />
           <span>Crear plan</span>
@@ -200,10 +219,10 @@ export function QuedadasSection({
             key={cat}
             type="button"
             onClick={() => setFilter(cat)}
-            className={`shrink-0 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
+            className={`shrink-0 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all whitespace-nowrap cursor-pointer ${
               filter === cat
-                ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 text-white border-transparent font-party shadow-sm'
+                : 'bg-white text-slate-600 border-amber-200/80 hover:bg-amber-50/60'
             }`}
           >
             {cat}
@@ -212,7 +231,7 @@ export function QuedadasSection({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filtered.map((m) => {
+        {filtered.map((m, idx) => {
           const attendees = attendeesMap[m.id] || [];
           const isJoined = Boolean(user && attendees.some((a) => a.userId === user.uid));
           const isFull = m.attendeesCount >= m.maxSpots;
@@ -226,44 +245,79 @@ export function QuedadasSection({
           return (
             <article
               key={m.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4"
+              style={{ animationDelay: `${idx * 55}ms` }}
+              className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-5 flex flex-col justify-between gap-4"
             >
-              <div className="space-y-3">
+              <PartyConfettiOverlay variant="card" burstKey={1} seed={idx + 1} />
+
+              <div className="relative z-10 space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                  <span className="text-[#2563EB]">{m.category}</span>
-                  <span
-                    className={`tabular-nums ${
-                      isFull ? 'text-rose-600' : 'text-emerald-600'
-                    }`}
-                  >
-                    {m.attendeesCount}/{m.maxSpots} plazas
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-party text-pink-600 dark:text-amber-300 truncate">
+                      {m.category}
+                    </span>
+                    <span className="font-party px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] shrink-0">
+                      {m.datetime.toLowerCase().includes('jueves')
+                        ? 'Sale este jueves'
+                        : isFull
+                        ? 'Completo'
+                        : 'Plazas abiertas'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span
+                      className={`tabular-nums ${
+                        isFull ? 'text-rose-600' : 'text-emerald-600'
+                      }`}
+                    >
+                      {m.attendeesCount}/{m.maxSpots} plazas
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavorite(`meetups:${m.id}`)}
+                      aria-label="Guardar quedada en favoritos"
+                      className={`p-1 rounded-lg cursor-pointer ${
+                        favorites.includes(`meetups:${m.id}`)
+                          ? 'text-rose-500'
+                          : 'text-slate-400 hover:text-rose-500'
+                      }`}
+                    >
+                      <Heart
+                        className={`w-4 h-4 ${
+                          favorites.includes(`meetups:${m.id}`) ? 'fill-current' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
                 <div>
-                  <h2 className="font-display font-bold text-lg text-slate-900 leading-snug">
+                  <h2 className="font-party font-bold text-lg text-slate-900 leading-snug">
                     {m.title}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">Organiza {m.creatorName}</p>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <p className="text-xs text-slate-600">Organiza {m.creatorName}</p>
+                    <FacultyBadge faculty={m.authorFaculty} compact />
+                  </div>
                 </div>
 
                 <p className="text-sm text-slate-600 leading-relaxed">{m.description}</p>
 
-                <div className="pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
+                <div className="pt-3 border-t border-amber-200/70 space-y-1.5 text-xs text-slate-600">
                   <div className="flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                    <Clock className="w-3.5 h-3.5 text-pink-500 shrink-0" />
                     <span className="font-semibold text-slate-800">{m.datetime}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                    <MapPin className="w-3.5 h-3.5 text-pink-500 shrink-0" />
                     <span>{m.location}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 space-y-3">
-                <p className="text-xs text-slate-500 truncate">
-                  <span className="font-semibold text-slate-700">Asistentes:</span>{' '}
+              <div className="relative z-10 pt-3 border-t border-amber-200/70 space-y-3">
+                <p className="text-xs text-slate-600 truncate">
+                  <span className="font-semibold text-slate-800">Asistentes:</span>{' '}
                   {attendeeNames.join(', ')}
                 </p>
 
@@ -271,12 +325,12 @@ export function QuedadasSection({
                   type="button"
                   disabled={joiningId === m.id || (!isJoined && isFull)}
                   onClick={() => handleJoinLeave(m)}
-                  className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`w-full py-2.5 px-4 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
                     isJoined
-                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-party'
                       : isFull
                       ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                      : 'bg-[#2563EB] hover:bg-blue-700 text-white'
+                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party tracking-wide shadow-sm'
                   }`}
                 >
                   {isJoined ? <UserMinus className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
@@ -291,7 +345,7 @@ export function QuedadasSection({
                   </span>
                 </button>
 
-                <div className="flex items-center justify-between">
+                <div className="relative z-10 flex items-center justify-between">
                   {user && !m.isSeedPreview ? (
                     <button
                       type="button"
@@ -421,7 +475,7 @@ export function QuedadasSection({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold"
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 disabled:opacity-60 text-white font-party tracking-wide text-sm font-bold shadow-sm cursor-pointer"
               >
                 {busy ? 'Publicando...' : 'Publicar plan'}
               </button>

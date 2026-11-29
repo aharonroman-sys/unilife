@@ -1,23 +1,192 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme {
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Fredoka", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fredoka", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  --bg-page: #FFFFFF;
+  --bg-card: #FFFFFF;
+  --bg-subtle: #F8FAFC;
+  --bg-header: rgba(255, 255, 255, 0.94);
+  --border-subtle: #E2E8F0;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --accent: #2563EB;
+  --accent-hover: #1D4ED8;
+  --card-shadow: 0 6px 20px -8px rgba(15, 23, 42, 0.08);
+}
+
 @layer base {
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #F8FAFC;
-    color: #0F172A;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;
+    transition: background-color 1s ease, color 1s ease, border-color 1s ease;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
     text-wrap: balance;
   }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    background-color: var(--bg-subtle);
+    color: var(--text-primary);
+    border-color: var(--border-subtle);
+    transition: background-color 1s ease, color 1s ease, border-color 1s ease;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-secondary);
+    opacity: 0.7;
+  }
+}
+
+.theme-page {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  transition: background-color 1s ease, color 1s ease;
+}
+
+.theme-header {
+  background-color: var(--bg-header);
+  border-color: var(--border-subtle);
+  transition: background-color 1s ease, border-color 1s ease, color 1s ease;
+}
+
+.theme-card {
+  background-color: var(--bg-card);
+  border-color: var(--border-subtle);
+  box-shadow: var(--card-shadow);
+  transition: background-color 1s ease, border-color 1s ease, color 1s ease, box-shadow 0.4s ease;
+}
+
+/* Smooth progressive surface & typography synchronization across all cards and modals */
+.bg-white {
+  background-color: var(--bg-card);
+  box-shadow: var(--card-shadow);
+  transition: background-color 1s ease, border-color 1s ease, color 1s ease, box-shadow 0.4s ease;
+}
+
+.bg-slate-50,
+.bg-slate-50\/80,
+.bg-slate-50\/70 {
+  background-color: var(--bg-subtle);
+  transition: background-color 1s ease, border-color 1s ease, color 1s ease;
+}
+
+.border-slate-200,
+.border-slate-200\/80,
+.border-slate-200\/70,
+.border-slate-100 {
+  border-color: var(--border-subtle);
+  transition: border-color 1s ease;
+}
+
+.text-slate-900,
+.text-slate-800 {
+  color: var(--text-primary);
+  transition: color 1s ease;
+}
+
+.text-slate-700,
+.text-slate-600,
+.text-slate-500 {
+  color: var(--text-secondary);
+  transition: color 1s ease;
+}
+
+[data-theme="dark"] .bg-slate-100,
+[data-theme="dark"] .bg-slate-200\/70,
+[data-theme="dark"] .hover\:bg-slate-100:hover,
+[data-theme="dark"] .hover\:bg-slate-50:hover,
+[data-theme="dark"] .hover\:bg-slate-50\/70:hover {
+  background-color: #1E293B;
+}
+
+[data-theme="dark"] .bg-slate-900 {
+  background-color: #1E293B;
+  color: #F8FAFC;
+}
+
+[data-theme="dark"] .bg-blue-50,
+[data-theme="dark"] .bg-blue-50\/60 {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+
+[data-theme="dark"] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+[data-theme="dark"] .bg-amber-50,
+[data-theme="dark"] .bg-amber-50\/60,
+[data-theme="dark"] .bg-amber-50\/70 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+
+[data-theme="dark"] .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+
+[data-theme="dark"] .bg-sky-50\/50 {
+  background-color: rgba(14, 165, 233, 0.14);
+}
+
+[data-theme="dark"] .bg-indigo-50\/50 {
+  background-color: rgba(99, 102, 241, 0.14);
+}
+
+[data-theme="dark"] .bg-violet-50\/50 {
+  background-color: rgba(139, 92, 246, 0.14);
+}
+
+[data-theme="dark"] .border-blue-200,
+[data-theme="dark"] .border-blue-200\/80 {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+[data-theme="dark"] .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+[data-theme="dark"] .border-amber-200,
+[data-theme="dark"] .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+[data-theme="dark"] .border-emerald-200 {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme="dark"] .text-rose-700 {
+  color: #FDA4AF;
+}
+
+[data-theme="dark"] .text-amber-800,
+[data-theme="dark"] .text-amber-900 {
+  color: #FCD34D;
+}
+
+[data-theme="dark"] .text-emerald-700,
+[data-theme="dark"] .text-emerald-600 {
+  color: #34D399;
+}
+
+[data-theme="dark"] .text-blue-900 {
+  color: #BFDBFE;
+}
+
+[data-theme="dark"] .text-slate-400 {
+  color: #94A3B8;
 }
 
 .tabular-nums {
@@ -50,8 +219,345 @@
   animation: fadeIn 0.16s ease-out;
 }
 
+/* Party mode hero-only typography & animations */
+.font-party {
+  font-family: "Fredoka", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+@keyframes partyHeroEnter {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.985) translateY(4px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.008) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-party-hero {
+  animation: partyHeroEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Confetti fall & burst inside the Party Hero Box */
+@keyframes confettiBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.4) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(var(--tx-mid, 0px), var(--ty-mid, -28px), 0) scale(1.05) rotate(120deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx-end, 16px), var(--ty-end, 130px), 0) scale(0.85) rotate(420deg);
+  }
+}
+
+@keyframes confettiAmbient {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(0deg);
+  }
+  15% {
+    opacity: 0.92;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x, 12px), 185px, 0) rotate(320deg);
+  }
+}
+
+.animate-confetti-burst {
+  animation: confettiBurst var(--dur, 1.9s) cubic-bezier(0.2, 0.8, 0.3, 1) var(--delay, 0s) forwards;
+}
+
+.animate-confetti-ambient {
+  animation: confettiAmbient var(--dur, 4.4s) linear var(--delay, 0s) infinite;
+}
+
+/* Phase 1: Eraser sweeping across "Modo Study" and erasing it from right to left (or left to right) */
+@keyframes studyTextErase {
+  0% {
+    clip-path: inset(0 0% 0 0);
+    opacity: 1;
+  }
+  85% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0.9;
+  }
+  100% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 0;
+  }
+}
+
+@keyframes eraserToolMove {
+  0% {
+    left: calc(100% - 8px);
+    opacity: 0;
+    transform: translateY(-4px) rotate(-14deg) scale(0.85);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0px) rotate(-12deg) scale(1);
+  }
+  32% {
+    transform: translateY(-3px) rotate(-18deg) scale(1);
+  }
+  50% {
+    transform: translateY(1px) rotate(-9deg) scale(1);
+  }
+  68% {
+    transform: translateY(-3px) rotate(-18deg) scale(1);
+  }
+  86% {
+    left: -6px;
+    opacity: 1;
+    transform: translateY(0px) rotate(-12deg) scale(1);
+  }
+  100% {
+    left: -14px;
+    opacity: 0;
+    transform: translateY(-6px) rotate(-20deg) scale(0.8);
+  }
+}
+
+/* Phase 2: Pen sweeping left to right while rewriting "Modo Party" */
+@keyframes partyTextWrite {
+  0% {
+    clip-path: inset(0 100% 0 0);
+    opacity: 1;
+  }
+  100% {
+    clip-path: inset(0 0% 0 0);
+    opacity: 1;
+  }
+}
+
+@keyframes penToolMove {
+  0% {
+    left: -4px;
+    opacity: 0;
+    transform: translateY(-6px) rotate(12deg) scale(0.85);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0px) rotate(8deg) scale(1);
+  }
+  30% {
+    transform: translateY(-2px) rotate(13deg) scale(1);
+  }
+  50% {
+    transform: translateY(1px) rotate(5deg) scale(1);
+  }
+  72% {
+    transform: translateY(-2px) rotate(12deg) scale(1);
+  }
+  90% {
+    left: calc(100% - 4px);
+    opacity: 1;
+    transform: translateY(0px) rotate(8deg) scale(1);
+  }
+  100% {
+    left: calc(100% + 6px);
+    opacity: 0;
+    transform: translateY(-6px) rotate(16deg) scale(0.85);
+  }
+}
+
+.animate-study-erase {
+  animation: studyTextErase 0.72s ease-in-out forwards;
+}
+
+.animate-eraser-tool {
+  animation: eraserToolMove 0.76s ease-in-out forwards;
+}
+
+.animate-party-write {
+  animation: partyTextWrite 0.82s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pen-tool {
+  animation: penToolMove 0.86s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Party Hero & Card gradient border shimmer */
+.party-hero-box {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(236, 72, 153, 0.12) 50%, rgba(139, 92, 246, 0.14) 100%), var(--bg-card);
+  border-color: rgba(245, 158, 11, 0.55);
+  box-shadow: 0 14px 36px -12px rgba(236, 72, 153, 0.28), 0 6px 18px -8px rgba(245, 158, 11, 0.25);
+}
+
+.party-card-box {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(236, 72, 153, 0.08) 52%, rgba(139, 92, 246, 0.1) 100%), var(--bg-card);
+  border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: 0 10px 28px -12px rgba(236, 72, 153, 0.22), 0 4px 14px -8px rgba(245, 158, 11, 0.18);
+}
+
+[data-theme="dark"] .party-hero-box {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(236, 72, 153, 0.16) 50%, rgba(139, 92, 246, 0.2) 100%), var(--bg-card);
+  border-color: rgba(251, 191, 36, 0.5);
+  box-shadow: 0 14px 40px -10px rgba(236, 72, 153, 0.32), 0 8px 24px -8px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="dark"] .party-card-box {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.13) 0%, rgba(236, 72, 153, 0.12) 52%, rgba(139, 92, 246, 0.15) 100%), var(--bg-card);
+  border-color: rgba(251, 191, 36, 0.42);
+  box-shadow: 0 12px 30px -10px rgba(236, 72, 153, 0.26), 0 8px 22px -8px rgba(0, 0, 0, 0.5);
+}
+
+/* Study Mode faculty-themed surfaces (ETSIA Ingeniería, Enfermería Getares, Derecho / ADE) */
+.study-hero-etsia {
+  background:
+    linear-gradient(rgba(37, 99, 235, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(37, 99, 235, 0.05) 1px, transparent 1px),
+    linear-gradient(135deg, rgba(37, 99, 235, 0.09) 0%, rgba(99, 102, 241, 0.07) 100%),
+    var(--bg-card);
+  background-size: 22px 22px, 22px 22px, 100% 100%, 100% 100%;
+  border-color: rgba(37, 99, 235, 0.42);
+  box-shadow: 0 14px 34px -14px rgba(37, 99, 235, 0.25);
+}
+
+.study-card-etsia {
+  background:
+    linear-gradient(rgba(37, 99, 235, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(37, 99, 235, 0.035) 1px, transparent 1px),
+    linear-gradient(135deg, rgba(37, 99, 235, 0.06) 0%, rgba(59, 130, 246, 0.03) 100%),
+    var(--bg-card);
+  background-size: 20px 20px, 20px 20px, 100% 100%, 100% 100%;
+  border-color: rgba(37, 99, 235, 0.3);
+  box-shadow: 0 10px 26px -14px rgba(37, 99, 235, 0.2);
+}
+
+.study-hero-enfermeria {
+  background:
+    radial-gradient(circle at 92% 18%, rgba(16, 185, 129, 0.14), transparent 45%),
+    linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(20, 184, 166, 0.07) 100%),
+    var(--bg-card);
+  border-color: rgba(16, 185, 129, 0.44);
+  box-shadow: 0 14px 34px -14px rgba(16, 185, 129, 0.24);
+}
+
+.study-card-enfermeria {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.075) 0%, rgba(20, 184, 166, 0.045) 100%), var(--bg-card);
+  border-color: rgba(16, 185, 129, 0.32);
+  box-shadow: 0 10px 26px -14px rgba(16, 185, 129, 0.18);
+}
+
+.study-hero-derecho {
+  background:
+    repeating-linear-gradient(0deg, transparent, transparent 25px, rgba(217, 119, 6, 0.055) 25px, rgba(217, 119, 6, 0.055) 26px),
+    linear-gradient(135deg, rgba(217, 119, 6, 0.1) 0%, rgba(245, 158, 11, 0.06) 100%),
+    var(--bg-card);
+  border-color: rgba(217, 119, 6, 0.44);
+  box-shadow: 0 14px 34px -14px rgba(217, 119, 6, 0.24);
+}
+
+.study-card-derecho {
+  background:
+    repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(217, 119, 6, 0.04) 24px, rgba(217, 119, 6, 0.04) 25px),
+    linear-gradient(135deg, rgba(217, 119, 6, 0.07) 0%, rgba(245, 158, 11, 0.04) 100%),
+    var(--bg-card);
+  border-color: rgba(217, 119, 6, 0.32);
+  box-shadow: 0 10px 26px -14px rgba(217, 119, 6, 0.18);
+}
+
+[data-theme="dark"] .study-hero-etsia {
+  border-color: rgba(96, 165, 250, 0.42);
+  box-shadow: 0 14px 36px -12px rgba(37, 99, 235, 0.28), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .study-card-etsia {
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+[data-theme="dark"] .study-hero-enfermeria {
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 14px 36px -12px rgba(16, 185, 129, 0.26), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .study-card-enfermeria {
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+[data-theme="dark"] .study-hero-derecho {
+  border-color: rgba(251, 191, 36, 0.42);
+  box-shadow: 0 14px 36px -12px rgba(217, 119, 6, 0.26), 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .study-card-derecho {
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+@keyframes studyMotifBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.55) rotate(-10deg);
+  }
+  22% {
+    opacity: 0.48;
+    transform: translate3d(var(--tx-mid, 0px), var(--ty-mid, -16px), 0) scale(1.06) rotate(6deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx-end, 10px), var(--ty-end, 78px), 0) scale(0.88) rotate(-8deg);
+  }
+}
+
+@keyframes studyMotifAmbient {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) rotate(-6deg);
+  }
+  18% {
+    opacity: 0.36;
+  }
+  82% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x, 10px), 155px, 0) rotate(12deg);
+  }
+}
+
+.animate-study-burst {
+  animation: studyMotifBurst var(--dur, 2.2s) cubic-bezier(0.2, 0.8, 0.3, 1) var(--delay, 0s) forwards;
+}
+
+.animate-study-ambient {
+  animation: studyMotifAmbient var(--dur, 5.4s) linear var(--delay, 0s) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-in {
+  .animate-fade-in,
+  .animate-party-hero,
+  .animate-confetti-burst,
+  .animate-confetti-ambient,
+  .animate-study-burst,
+  .animate-study-ambient,
+  .animate-study-erase,
+  .animate-eraser-tool,
+  .animate-party-write,
+  .animate-pen-tool {
     animation: none;
+  }
+  html,
+  body,
+  .theme-page,
+  .theme-header,
+  .theme-card,
+  .bg-white,
+  .bg-slate-50 {
+    transition: none;
   }
 }

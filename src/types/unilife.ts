@@ -1,6 +1,17 @@
 export type UserRole = 'client' | 'moderator';
 
-export type NavTab = 'pisos' | 'academia' | 'clases' | 'quedadas' | 'guia' | 'perfil' | 'moderacion';
+export type NavTab =
+  | 'inicio'
+  | 'pisos'
+  | 'academia'
+  | 'trayectos'
+  | 'clases'
+  | 'quedadas'
+  | 'guia'
+  | 'perfil'
+  | 'moderacion';
+
+export type AppFocusMode = 'study' | 'party';
 
 export interface Habits {
   ritmo: string;
@@ -18,11 +29,34 @@ export interface UserProfile {
   photo?: string;
   miiConfig?: string;
   careerStartAcademicYear?: number;
+  credits?: number;
+  favorites?: string[];
   habits: Habits;
   role: UserRole;
   isBanned: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface LeaderboardEntry {
+  uid: string;
+  name: string;
+  faculty: string;
+  credits: number;
+  careerStartAcademicYear?: number;
+  status: 'active' | 'archived';
+  updatedAt?: unknown;
+}
+
+export interface UserCreditNotification {
+  id: string;
+  userId: string;
+  type: 'credit_penalty';
+  creditsDeducted: number;
+  reason: string;
+  moderatorUid: string;
+  seen: boolean;
+  createdAt?: unknown;
 }
 
 export interface UserPrivateInfo {
@@ -40,6 +74,12 @@ export interface HousingContact {
   updatedAt?: unknown;
 }
 
+export type HousingZoneTag =
+  | 'Cerca de ETSIA / Centro'
+  | 'Zona Getares / Playa'
+  | 'Cerca de Estación / Bus'
+  | 'Fácil aparcamiento';
+
 export interface HousingListing {
   id: string;
   type: 'seeking' | 'offering';
@@ -48,8 +88,10 @@ export interface HousingListing {
   name: string;
   age: number;
   faculty: string;
+  authorFaculty?: string;
   budget: number;
   barrio: string;
+  zoneTags?: string[];
   locationName?: string;
   lat?: number;
   lng?: number;
@@ -90,8 +132,11 @@ export interface SubjectReview {
   subjectId: string;
   userId: string;
   author: string;
+  authorFaculty?: string;
   professor: string;
-  difficulty: number;
+  difficulty: number; // Dificultad del examen (1-5)
+  attendanceImportance?: number; // Importancia de ir a clase (1-5)
+  notesRequired?: number; // Nivel de apuntes necesarios (1-5)
   passRate: number;
   tags: string[];
   comment: string;
@@ -109,6 +154,7 @@ export interface StudyNote {
   title: string;
   type: NoteType;
   author: string;
+  authorFaculty?: string;
   userId: string;
   url: string;
   likesCount: number;
@@ -116,6 +162,11 @@ export interface StudyNote {
   status: 'active' | 'flagged' | 'archived';
   createdAt?: unknown;
   isSeedPreview?: boolean;
+}
+
+export interface NoteLike {
+  userId: string;
+  createdAt?: unknown;
 }
 
 export type MeetupCategory =
@@ -136,6 +187,7 @@ export interface Meetup {
   description: string;
   userId: string;
   creatorName: string;
+  authorFaculty?: string;
   status: 'active' | 'flagged' | 'cancelled';
   createdAt?: unknown;
   previewAttendees?: string[];
@@ -169,6 +221,7 @@ export interface LocalSpot {
   description: string;
   userId: string;
   author: string;
+  authorFaculty?: string;
   status: 'active' | 'flagged' | 'archived';
   createdAt?: unknown;
   isSeedPreview?: boolean;
@@ -180,6 +233,7 @@ export interface TutorOffer {
   id: string;
   userId: string;
   tutorName: string;
+  authorFaculty?: string;
   photo?: string;
   centerId: CenterId;
   subjectId: string;
@@ -204,7 +258,49 @@ export interface TutorContact {
   updatedAt?: unknown;
 }
 
-export type ReportTargetCollection = 'housing' | 'reviews' | 'notes' | 'meetups' | 'spots' | 'tutors';
+export type CarpoolOrigin = 'La Línea' | 'Los Barrios' | 'San Roque' | 'Tarifa';
+
+export type CarpoolDestination =
+  | 'Campus ETSIA / Derecho'
+  | 'Facultad de Enfermería (Getares)'
+  | 'Campus y Getares';
+
+export interface CarpoolRide {
+  id: string;
+  userId: string;
+  driverName: string;
+  authorFaculty?: string;
+  origin: CarpoolOrigin;
+  destination: CarpoolDestination;
+  departureTime: string;
+  returnTime: string;
+  daysSummary: string;
+  seatsAvailable: number;
+  fuelContribution: number;
+  notes: string;
+  status: 'active' | 'flagged' | 'archived';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  whatsapp?: string;
+  instagram?: string;
+  isSeedPreview?: boolean;
+}
+
+export interface CarpoolContact {
+  userId: string;
+  whatsapp?: string;
+  instagram?: string;
+  updatedAt?: unknown;
+}
+
+export type ReportTargetCollection =
+  | 'housing'
+  | 'reviews'
+  | 'notes'
+  | 'meetups'
+  | 'spots'
+  | 'tutors'
+  | 'carpools';
 
 export interface ModerationReport {
   id: string;
@@ -223,5 +319,5 @@ export interface ModerationReport {
 export interface ToastMessage {
   id: string;
   message: string;
-  type: 'success' | 'error' | 'info';
+  type: 'success' | 'error' | 'info' | 'penalty';
 }

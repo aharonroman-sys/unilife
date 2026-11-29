@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { CalendarClock, CheckCircle2, GraduationCap } from 'lucide-react';
+import { FACULTY_OPTIONS, resolveFacultyMeta } from '../lib/faculty';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -31,14 +32,14 @@ export function ProfileOnboardingModal({
   onNotify,
 }: ProfileOnboardingModalProps) {
   const [name, setName] = useState('');
-  const [faculty, setFaculty] = useState('ETSIA - Ingeniería');
+  const [faculty, setFaculty] = useState<string>(FACULTY_OPTIONS[0]);
   const [selectedYear, setSelectedYear] = useState(1);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (userProfile) {
       setName(userProfile.name || user?.displayName || '');
-      setFaculty(userProfile.faculty || 'ETSIA - Ingeniería');
+      setFaculty(resolveFacultyMeta(userProfile.faculty).label);
     } else if (user) {
       setName(user.displayName || '');
     }
@@ -108,17 +109,19 @@ export function ProfileOnboardingModal({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Facultad / Grado
+              Facultad en Algeciras
             </label>
-            <input
-              required
-              minLength={2}
-              maxLength={120}
+            <select
               value={faculty}
               onChange={(e) => setFaculty(e.target.value)}
-              placeholder="Ej. ETSIA - Ingeniería"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
-            />
+            >
+              {FACULTY_OPTIONS.map((fac) => (
+                <option key={fac} value={fac}>
+                  {fac}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

@@ -1,20 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { signOut, type User } from 'firebase/auth';
+import { sendEmailVerification, signOut, type User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Award,
   CalendarClock,
   GraduationCap,
+  Heart,
   LogOut,
+  Mail,
   ShieldCheck,
   Sliders,
   Trash2,
   UserCheck,
 } from 'lucide-react';
 import { BARRIOS, HABITS_OPTIONS } from '../data/campusData';
+import { FACULTY_OPTIONS, resolveFacultyMeta } from '../lib/faculty';
 import { auth } from '../lib/firebase';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
+  getActivityRankInfo,
   getCareerRankInfo,
   getCareerYearFromStart,
   getCurrentAcademicYear,
@@ -25,10 +30,12 @@ import {
   saveUserProfile,
   unsubscribeGraduatedAccount,
 } from '../services/firestoreService';
+import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
 import { RankBadge, RankIcon } from './RankBadge';
 import type {
+  CarpoolRide,
   HousingListing,
   LocalSpot,
   Meetup,
@@ -44,6 +51,9 @@ interface PerfilSectionProps {
   user: User | null;
   userProfile: UserProfile | null;
   userPrivate: UserPrivateInfo | null;
+  displayCredits: number;
+  favorites: string[];
+  onToggleFavorite: (itemKey: string) => void;
   isModerator: boolean;
   housing: HousingListing[];
   notes: StudyNote[];
@@ -51,6 +61,7 @@ interface PerfilSectionProps {
   tutors: TutorOffer[];
   meetups: Meetup[];
   spots: LocalSpot[];
+  carpools: CarpoolRide[];
   onOpenAuth: () => void;
   onNavigate: (tab: NavTab) => void;
   onProfileSaved: () => void;
@@ -61,6 +72,9 @@ export function PerfilSection({
   user,
   userProfile,
   userPrivate,
+  displayCredits,
+  favorites,
+  onToggleFavorite,
   isModerator,
   housing,
   notes,
@@ -68,6 +82,7 @@ export function PerfilSection({
   tutors,
   meetups,
   spots,
+  carpools,
   onOpenAuth,
   onNavigate,
   onProfileSaved,
@@ -75,7 +90,7 @@ export function PerfilSection({
 }: PerfilSectionProps) {
   const [name, setName] = useState('');
   const [age, setAge] = useState(20);
-  const [faculty, setFaculty] = useState('ETSIA - Ingeniería');
+  const [faculty, setFaculty] = useState<string>(FACULTY_OPTIONS[0]);
   const [careerYear, setCareerYear] = useState(1);
   const [barrio, setBarrio] = useState<string>(BARRIOS[0]);
   const [photo, setPhoto] = useState('');
@@ -87,6 +102,7 @@ export function PerfilSection({
   const [orden, setOrden] = useState(HABITS_OPTIONS.orden[1]);
   const [otros, setOtros] = useState<string[]>(['No fumador']);
   const [saving, setSaving] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
   const [unsubscribeModalOpen, setUnsubscribeModalOpen] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
 
@@ -94,7 +110,7 @@ export function PerfilSection({
     if (userProfile) {
       setName(userProfile.name || '');
       setAge(userProfile.age || 20);
-      setFaculty(userProfile.faculty || 'ETSIA - Ingeniería');
+      setFaculty(resolveFacultyMeta(userProfile.faculty).label);
       setCareerYear(getCareerYearFromStart(userProfile.careerStartAcademicYear));
       setBarrio(userProfile.barrio || BARRIOS[0]);
       setPhoto(userProfile.photo || '');
@@ -165,6 +181,27 @@ export function PerfilSection({
   const myTutors = tutors.filter((t) => !t.isSeedPreview && t.userId === user.uid);
   const myMeetups = meetups.filter((m) => !m.isSeedPreview && m.userId === user.uid);
   const mySpots = spots.filter((s) => !s.isSeedPreview && s.userId === user.uid);
+  const myCarpools = carpools.filter((c) => !c.isSeedPreview && c.userId === user.uid);
+
+  const favoriteItems = favorites
+    .map((key) => {
+      const [col, id] = key.split(':');
+      if (col === 'housing') {
+        const item = housing.find((x) => x.id === id);
+        if (item) return { key, label: item.title || `${item.name} · ${item.barrio}`, tab: 'pisos' as NavTab };
+      } else if (col === 'notes') {
+        const item = notes.find((x) => x.id === id);
+        if (item) return { key, label: item.title, tab: 'academia' as NavTab };
+      } else if (col === 'meetups') {
+        const item = meetups.find((x) => x.id === id);
+        if (item) return { key, label: item.title, tab: 'quedadas' as NavTab };
+      } else if (col === 'carpools') {
+        const item = carpools.find((x) => x.id === id);
+        if (item) return { key, label: `${item.origin} → ${item.destination}`, tab: 'trayectos' as NavTab };
+      }
+      return null;
+    })
+    .filter((x): x is { key: string; label: string; tab: NavTab } => Boolean(x));
 
   const handleLogout = async () => {
     await signOut(auth);
@@ -177,7 +214,7 @@ export function PerfilSection({
       await unsubscribeGraduatedAccount(user);
       setUnsubscribeModalOpen(false);
       onNotify('¡Enhorabuena por graduarte! Tu cuenta y contador de rango se han dado de baja.', 'info');
-      onNavigate('pisos');
+      onNavigate('inicio');
     } catch {
       onNotify('No se pudo completar la baja en este momento. Vuelve a iniciar sesión e inténtalo.', 'error');
     } finally {
@@ -190,6 +227,7 @@ export function PerfilSection({
     ? getCareerYearFromStart(userProfile.careerStartAcademicYear)
     : careerYear;
   const rankInfo = getCareerRankInfo(effectiveCareerYear);
+  const activityRank = getActivityRankInfo(displayCredits);
 
   return (
     <section aria-label="Mi Perfil Universitario">
@@ -201,6 +239,7 @@ export function PerfilSection({
               {userProfile?.isBanned ? ' · Cuenta suspendida' : ''}
             </p>
             <RankBadge careerYearOverride={effectiveCareerYear} size="sm" />
+            <FacultyBadge faculty={userProfile?.faculty || faculty} compact />
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
             Mi Perfil Universitario
@@ -227,6 +266,65 @@ export function PerfilSection({
             <LogOut className="w-4 h-4" />
             <span>Cerrar sesión</span>
           </button>
+        </div>
+      </div>
+
+      {!user.emailVerified && user.email && (
+        <div className="mb-5 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-amber-800">
+            <Mail className="w-4 h-4 shrink-0" />
+            <span>
+              Tu correo aún no aparece verificado. Verifica el enlace enviado a <strong>{user.email}</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={resendingEmail}
+            onClick={async () => {
+              setResendingEmail(true);
+              try {
+                await sendEmailVerification(user);
+                onNotify('Correo de verificación reenviado', 'info');
+              } catch {
+                onNotify('No se pudo reenviar en este momento', 'error');
+              } finally {
+                setResendingEmail(false);
+              }
+            }}
+            className="px-3 py-1.5 rounded-lg bg-amber-500 text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer disabled:opacity-60"
+          >
+            {resendingEmail ? 'Enviando...' : 'Reenviar verificación'}
+          </button>
+        </div>
+      )}
+
+      {/* Créditos UniLife + Rango de Actividad Card */}
+      <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-blue-500/12 border border-blue-500/25 text-[#2563EB] flex items-center justify-center shrink-0">
+              <Award className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Reputación · Créditos UniLife</p>
+              <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                <h2 className="font-display font-extrabold text-lg text-slate-900">
+                  {activityRank.title}
+                </h2>
+                <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-blue-500/12 text-[#2563EB] tabular-nums">
+                  {activityRank.credits} Créditos UniLife
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {activityRank.nextTitle && activityRank.nextThreshold
+                  ? `Te faltan ${activityRank.nextThreshold - activityRank.credits} créditos para alcanzar "${activityRank.nextTitle}".`
+                  : 'Has alcanzado el rango máximo de participación en el campus.'}
+              </p>
+            </div>
+          </div>
+          <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 shrink-0">
+            +25 apuntes · +20 quedadas/trayectos · +15 reseñas/pisos
+          </div>
         </div>
       </div>
 
@@ -345,16 +443,19 @@ export function PerfilSection({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Facultad / Grado
+                Facultad en Algeciras
               </label>
-              <input
-                required
-                minLength={2}
-                maxLength={120}
+              <select
                 value={faculty}
                 onChange={(e) => setFaculty(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
-              />
+              >
+                {FACULTY_OPTIONS.map((fac) => (
+                  <option key={fac} value={fac}>
+                    {fac}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -511,6 +612,39 @@ export function PerfilSection({
             Mi actividad en UniLife
           </h2>
 
+          {/* Saved Favorites */}
+          <div className="pb-3 border-b border-slate-100">
+            <p className="text-xs font-semibold text-slate-500 mb-2 inline-flex items-center gap-1.5 tabular-nums">
+              <Heart className="w-3.5 h-3.5 text-rose-500" />
+              <span>Mis favoritos ({favoriteItems.length})</span>
+            </p>
+            {favoriteItems.length === 0 ? (
+              <p className="text-xs text-slate-400">Pulsa el corazón en cualquier tarjeta para guardarla.</p>
+            ) : (
+              <div className="space-y-2">
+                {favoriteItems.map((fav) => (
+                  <div key={fav.key} className="flex items-center justify-between gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(fav.tab)}
+                      className="truncate text-slate-700 hover:text-[#2563EB] font-medium text-left cursor-pointer"
+                    >
+                      {fav.label}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavorite(fav.key)}
+                      className="text-rose-500 hover:text-rose-600 shrink-0 cursor-pointer"
+                      aria-label="Quitar favorito"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {[
             {
               label: 'Mis anuncios de piso',
@@ -518,6 +652,14 @@ export function PerfilSection({
               items: myHousing.map((h) => ({
                 id: h.id,
                 title: h.title || `${h.barrio} · ${h.budget}€`,
+              })),
+            },
+            {
+              label: 'Mis trayectos',
+              col: 'carpools',
+              items: myCarpools.map((c) => ({
+                id: c.id,
+                title: `${c.origin} → ${c.destination}`,
               })),
             },
             {

@@ -24,6 +24,7 @@ import type {
   UserPrivateInfo,
   UserProfile,
 } from '../types/unilife';
+import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
 
@@ -190,6 +191,7 @@ export function ClasesSection({
       await createTutorOffer({
         userId: user.uid,
         tutorName,
+        authorFaculty: userProfile?.faculty,
         photo,
         centerId,
         subjectId: chosenSubj.id,
@@ -340,9 +342,10 @@ export function ClasesSection({
                         <h2 className="font-display font-bold text-base text-slate-900 truncate">
                           {item.tutorName}
                         </h2>
-                        <p className="text-xs text-slate-500 truncate">
-                          {center?.shortName} · {item.modality}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <FacultyBadge faculty={item.authorFaculty} compact />
+                          <span className="text-xs text-slate-500 truncate">{item.modality}</span>
+                        </div>
                       </div>
                     </div>
 

@@ -8,7 +8,8 @@ import {
 } from 'firebase/auth';
 import { AlertCircle, Mail } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
-import { setPendingCareerYear } from '../services/firestoreService';
+import { FACULTY_OPTIONS } from '../lib/faculty';
+import { setPendingCareerYear, setPendingFaculty } from '../services/firestoreService';
 import { Modal } from './Modal';
 
 interface AuthModalProps {
@@ -21,6 +22,7 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [name, setName] = useState('');
+  const [faculty, setFaculty] = useState<string>(FACULTY_OPTIONS[0]);
   const [careerYear, setCareerYear] = useState(1);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,6 +53,7 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
     try {
       if (mode === 'register') {
         setPendingCareerYear(careerYear);
+        setPendingFaculty(faculty);
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         if (name.trim()) {
           await updateProfile(cred.user, { displayName: name.trim() });
@@ -153,6 +156,22 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
                           placeholder="Ej. Sofía García"
                           className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                         />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                          Facultad en Algeciras
+                        </label>
+                        <select
+                          value={faculty}
+                          onChange={(e) => setFaculty(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+                        >
+                          {FACULTY_OPTIONS.map((fac) => (
+                            <option key={fac} value={fac}>
+                              {fac}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">

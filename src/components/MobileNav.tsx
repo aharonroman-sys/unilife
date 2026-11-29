@@ -1,4 +1,14 @@
-import { BookOpen, GraduationCap, Home, MapPin, ShieldCheck, User, Users } from 'lucide-react';
+import {
+  BookOpen,
+  Car,
+  GraduationCap,
+  Home,
+  LayoutGrid,
+  MapPin,
+  ShieldCheck,
+  User,
+  Users,
+} from 'lucide-react';
 import type { NavTab } from '../types/unilife';
 
 interface MobileNavProps {
@@ -9,22 +19,26 @@ interface MobileNavProps {
 
 export function MobileNav({ activeTab, onNavigate, isModerator }: MobileNavProps) {
   const items: { id: NavTab; label: string; icon: typeof Home }[] = [
+    { id: 'inicio', label: 'Inicio', icon: LayoutGrid },
     { id: 'pisos', label: 'Pisos', icon: Home },
     { id: 'academia', label: 'Academia', icon: BookOpen },
-    { id: 'clases', label: 'Clases', icon: GraduationCap },
+    { id: 'trayectos', label: 'Trayectos', icon: Car },
     { id: 'quedadas', label: 'Quedadas', icon: Users },
     { id: 'guia', label: 'Guía', icon: MapPin },
-    isModerator
-      ? { id: 'moderacion', label: 'Moderar', icon: ShieldCheck }
-      : { id: 'perfil', label: 'Perfil', icon: User },
+    { id: 'clases', label: 'Clases', icon: GraduationCap },
+    { id: 'perfil', label: 'Perfil', icon: User },
   ];
+
+  if (isModerator) {
+    items.push({ id: 'moderacion', label: 'Moderar', icon: ShieldCheck });
+  }
 
   return (
     <nav
       aria-label="Navegación móvil"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 safe-bottom"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 theme-header backdrop-blur-md border-t safe-bottom"
     >
-      <div className="grid grid-cols-6 h-14">
+      <div className="flex items-center overflow-x-auto no-scrollbar h-14 px-1">
         {items.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -33,11 +47,12 @@ export function MobileNav({ activeTab, onNavigate, isModerator }: MobileNavProps
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+              className={`min-w-[62px] flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
               }`}
+              style={active ? { color: 'var(--accent)' } : undefined}
             >
-              <Icon className="w-5 h-5" />
+              <Icon className="w-4 h-4" />
               <span>{item.label}</span>
             </button>
           );
