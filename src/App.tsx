@@ -36,8 +36,10 @@ import {
   type ManualThemeMode,
 } from './lib/theme';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
+import { getMeetupSpotsMeta } from './lib/meetupUtils';
 import {
   ensureUserProfile,
+  getMeetupAttendees,
   isBootstrappedModeratorEmail,
   isFirestoreEmpty,
   markUserNotificationSeen,
@@ -47,11 +49,13 @@ import {
   subscribeCampusNotices,
   subscribeCollaborations,
   subscribeLeaderboard,
+  subscribeMeetupAttendees,
   subscribePublicCollection,
   subscribeReports,
   subscribeUserNotifications,
   subscribeUserProfile,
   syncUserCreditsAndLeaderboard,
+  toggleMeetupJoin,
   toggleUserFavorite,
 } from './services/firestoreService';
 import type {
@@ -65,6 +69,7 @@ import type {
   LeaderboardEntry,
   LocalSpot,
   Meetup,
+  MeetupAttendee,
   ModerationReport,
   NavTab,
   NoClassNotice,
@@ -158,6 +163,8 @@ export default function App() {
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [selfTotalDeducted, setSelfTotalDeducted] = useState(0);
   const [selfPenaltiesCount, setSelfPenaltiesCount] = useState(0);
+  const [meetupAttendeesMap, setMeetupAttendeesMap] = useState<Record<string, MeetupAttendee[]>>({});
+  const [joiningMeetupId, setJoiningMeetupId] = useState<string | null>(null);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
@@ -306,6 +313,143 @@ export default function App() {
     liveAcademicAlerts.length > 0 ? liveAcademicAlerts : SEED_ACADEMIC_ALERTS;
 
   const favorites = userProfile?.favorites || [];
+
+  const activeLiveMeetupIdsKey = useMemo(
+    () =>
+      liveMeetups
+        .filter((m) => !m.isSeedPreview && m.status === 'active')
+        .map((m) => m.id)
+        .sort()
+        .join(','),
+    [liveMeetups]
+  );
+
+  useEffect(() => {
+    if (!authReady || !user || !activeLiveMeetupIdsKey) {
+      setMeetupAttendeesMap({});
+      return;
+    }
+    const ids = activeLiveMeetupIdsKey.split(',').filter(Boolean);
+    const unsubs = ids.map((meetupId) =>
+      subscribeMeetupAttendees(meetupId, (list) => {
+        setMeetupAttendeesMap((prev) => ({
+          ...prev,
+          [meetupId]: list,
+        }));
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, user, activeLiveMeetupIdsKey]);
+
+  const handleToggleMeetupJoin = useCallback(
+    async (m: Meetup) => {
+      if (!user) {
+        notify('Inicia sesión para apuntarte a un plan', 'info');
+        setAuthModalOpen(true);
+        return;
+      }
+      if (userProfile?.isBanned) {
+        notify('Tu cuenta está suspendida', 'error');
+        return;
+      }
+      if (m.isSeedPreview) {
+        notify(
+          'Vista previa: sincroniza el catálogo desde Moderación para apuntarte en vivo',
+          'info'
+        );
+        return;
+      }
+      if (joiningMeetupId === m.id) return;
+
+      const meta = getMeetupSpotsMeta(m, meetupAttendeesMap, user.uid);
+      if (!meta.isJoined && meta.isFull) {
+        notify('El plan ya está completo', 'error');
+        return;
+      }
+
+      const myName = (userProfile?.name || user.displayName || 'Estudiante UCA')
+        .trim()
+        .slice(0, 80);
+      const hadExistingKey = Object.prototype.hasOwnProperty.call(
+        meetupAttendeesMap,
+        m.id
+      );
+      const prevAttendees = meetupAttendeesMap[m.id] || [];
+      const prevCount = m.attendeesCount;
+
+      const nextOptimisticAttendees: MeetupAttendee[] = meta.isJoined
+        ? prevAttendees.filter((a) => a.userId !== user.uid)
+        : [
+            ...prevAttendees.filter((a) => a.userId !== user.uid),
+            { userId: user.uid, name: myName || 'Estudiante UCA' },
+          ];
+
+      const optimisticCount = hadExistingKey
+        ? nextOptimisticAttendees.length
+        : meta.isJoined
+        ? Math.max(0, prevCount - 1)
+        : Math.min(m.maxSpots, prevCount + 1);
+
+      setJoiningMeetupId(m.id);
+      if (hadExistingKey) {
+        setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: nextOptimisticAttendees }));
+      }
+      setLiveMeetups((prev) =>
+        prev.map((item) =>
+          item.id === m.id ? { ...item, attendeesCount: optimisticCount } : item
+        )
+      );
+
+      try {
+        const result = await toggleMeetupJoin(m.id, user.uid, myName);
+        const refreshed = await getMeetupAttendees(m.id);
+        setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: refreshed }));
+        setLiveMeetups((prev) =>
+          prev.map((item) =>
+            item.id === m.id
+              ? {
+                  ...item,
+                  attendeesCount:
+                    refreshed.length > 0 || result.attendeesCount === 0
+                      ? refreshed.length
+                      : result.attendeesCount,
+                }
+              : item
+          )
+        );
+        notify(
+          result.joined ? 'Te has apuntado al plan' : 'Has salido del plan',
+          result.joined ? 'success' : 'info'
+        );
+      } catch (err: unknown) {
+        if (hadExistingKey) {
+          setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: prevAttendees }));
+        }
+        setLiveMeetups((prev) =>
+          prev.map((item) =>
+            item.id === m.id ? { ...item, attendeesCount: prevCount } : item
+          )
+        );
+        let msg = 'No se pudo actualizar tu plaza';
+        if (err instanceof Error && err.message) {
+          if (err.message === 'MEETUP_FULL') {
+            msg = 'El plan ya está completo';
+          } else if (
+            err.message.includes('permission') ||
+            err.message.includes('PERMISSION_DENIED')
+          ) {
+            msg = 'Sin permisos en Firestore para apuntarte. Comprueba tu sesión.';
+          }
+        }
+        notify(msg, 'error');
+      } finally {
+        setJoiningMeetupId(null);
+      }
+    },
+    [user, userProfile, joiningMeetupId, meetupAttendeesMap, notify]
+  );
 
   const handleToggleFavorite = async (itemKey: string) => {
     if (!user || !userProfile) {
@@ -463,6 +607,7 @@ export default function App() {
               reviews={reviews}
               notes={notes}
               meetups={meetups}
+              meetupAttendeesMap={meetupAttendeesMap}
               spots={spots}
               carpools={carpools}
               tutors={tutors}
@@ -544,6 +689,9 @@ export default function App() {
           {activeTab === 'quedadas' && (
             <QuedadasSection
               meetups={meetups}
+              meetupAttendeesMap={meetupAttendeesMap}
+              joiningId={joiningMeetupId}
+              onToggleMeetupJoin={handleToggleMeetupJoin}
               user={user}
               userProfile={userProfile}
               isModerator={isModerator}
@@ -587,6 +735,7 @@ export default function App() {
               reviews={reviews}
               tutors={tutors}
               meetups={meetups}
+              meetupAttendeesMap={meetupAttendeesMap}
               spots={spots}
               carpools={carpools}
               onOpenAuth={() => setAuthModalOpen(true)}

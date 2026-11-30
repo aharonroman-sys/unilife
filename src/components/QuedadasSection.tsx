@@ -14,11 +14,10 @@ import {
 import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PartyConfettiOverlay } from './PartyConfettiOverlay';
+import { getMeetupSpotsMeta } from '../lib/meetupUtils';
 import {
   createMeetup,
   deleteContentItem,
-  getMeetupAttendees,
-  toggleMeetupJoin,
 } from '../services/firestoreService';
 import type {
   DeepLinkFocusTarget,
@@ -31,6 +30,9 @@ import type {
 
 interface QuedadasSectionProps {
   meetups: Meetup[];
+  meetupAttendeesMap: Record<string, MeetupAttendee[]>;
+  joiningId: string | null;
+  onToggleMeetupJoin: (meetup: Meetup) => Promise<void>;
   user: User | null;
   userProfile: UserProfile | null;
   isModerator: boolean;
@@ -54,6 +56,9 @@ const CATEGORIES: ('Todas' | MeetupCategory)[] = [
 
 export function QuedadasSection({
   meetups,
+  meetupAttendeesMap,
+  joiningId,
+  onToggleMeetupJoin,
   user,
   userProfile,
   isModerator,
@@ -66,8 +71,6 @@ export function QuedadasSection({
   onNotify,
 }: QuedadasSectionProps) {
   const [filter, setFilter] = useState<'Todas' | MeetupCategory>('Todas');
-  const [attendeesMap, setAttendeesMap] = useState<Record<string, MeetupAttendee[]>>({});
-  const [joiningId, setJoiningId] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [detailMeetup, setDetailMeetup] = useState<Meetup | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -89,25 +92,6 @@ export function QuedadasSection({
     [meetups, filter]
   );
 
-  // Load attendees subcollections when user is authenticated
-  useEffect(() => {
-    if (!user) {
-      setAttendeesMap({});
-      return;
-    }
-    const liveMeetups = meetups.filter((m) => !m.isSeedPreview);
-    Promise.all(
-      liveMeetups.map(async (m) => {
-        const list = await getMeetupAttendees(m.id);
-        return [m.id, list] as const;
-      })
-    ).then((pairs) => {
-      const next: Record<string, MeetupAttendee[]> = {};
-      for (const [id, list] of pairs) next[id] = list;
-      setAttendeesMap(next);
-    });
-  }, [user, meetups]);
-
   useEffect(() => {
     if (!focusTarget || focusTarget.tab !== 'quedadas') return;
     const target = meetups.find((m) => m.id === focusTarget.id);
@@ -127,45 +111,7 @@ export function QuedadasSection({
   }, [focusTarget, meetups, onConsumeFocusTarget]);
 
   const handleJoinLeave = async (m: Meetup) => {
-    if (!user) {
-      onNotify('Inicia sesión para apuntarte a un plan', 'info');
-      onRequireAuth();
-      return;
-    }
-    if (userProfile?.isBanned) {
-      onNotify('Tu cuenta está suspendida', 'error');
-      return;
-    }
-    if (m.isSeedPreview) {
-      onNotify('Vista previa: sincroniza el catálogo desde Moderación para apuntarte en vivo', 'info');
-      return;
-    }
-
-    const attendees = attendeesMap[m.id] || [];
-    const isJoined = attendees.some((a) => a.userId === user.uid);
-    if (!isJoined && m.attendeesCount >= m.maxSpots) {
-      onNotify('El plan ya está completo', 'error');
-      return;
-    }
-
-    setJoiningId(m.id);
-    try {
-      const myName = userProfile?.name || user.displayName || 'Estudiante UCA';
-      const nowJoined = await toggleMeetupJoin(m.id, user.uid, myName, isJoined);
-      const refreshed = await getMeetupAttendees(m.id);
-      setAttendeesMap((prev) => ({ ...prev, [m.id]: refreshed }));
-      onNotify(nowJoined ? 'Te has apuntado al plan' : 'Has salido del plan', nowJoined ? 'success' : 'info');
-    } catch (err: unknown) {
-      let msg = 'No se pudo actualizar tu plaza';
-      if (err instanceof Error && err.message) {
-        if (err.message.includes('permission') || err.message.includes('PERMISSION_DENIED')) {
-          msg = 'Sin permisos en Firestore para apuntarte. Comprueba tu sesión.';
-        }
-      }
-      onNotify(msg, 'error');
-    } finally {
-      setJoiningId(null);
-    }
+    await onToggleMeetupJoin(m);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -257,15 +203,17 @@ export function QuedadasSection({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {filtered.map((m, idx) => {
-          const attendees = attendeesMap[m.id] || [];
-          const isJoined = Boolean(user && attendees.some((a) => a.userId === user.uid));
-          const isFull = m.attendeesCount >= m.maxSpots;
+          const {
+            takenSpots,
+            maxSpots: planMaxSpots,
+            remainingSpots,
+            isFull,
+            isJoined,
+            attendeeNames,
+          } = getMeetupSpotsMeta(m, meetupAttendeesMap, user?.uid);
           const canDelete = Boolean(
             user && !m.isSeedPreview && (m.userId === user.uid || isModerator)
           );
-          const attendeeNames = attendees.length
-            ? attendees.map((a) => a.name)
-            : m.previewAttendees || [m.creatorName];
 
           return (
             <article
@@ -284,21 +232,27 @@ export function QuedadasSection({
                     <span className="font-party text-pink-600 dark:text-amber-300 truncate">
                       {m.category}
                     </span>
-                    <span className="font-party px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] shrink-0">
-                      {m.datetime.toLowerCase().includes('jueves')
-                        ? 'Sale este jueves'
-                        : isFull
+                    <span
+                      className={`font-party px-2 py-0.5 rounded-md text-[10px] shrink-0 ${
+                        isFull
+                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                          : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {isFull
                         ? 'Completo'
+                        : m.datetime.toLowerCase().includes('jueves')
+                        ? 'Sale este jueves'
                         : 'Plazas abiertas'}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={`tabular-nums ${
-                        isFull ? 'text-rose-600' : 'text-emerald-600'
+                        isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
                       }`}
                     >
-                      {m.attendeesCount}/{m.maxSpots} plazas
+                      {takenSpots}/{planMaxSpots} plazas
                     </span>
                     <button
                       type="button"
@@ -344,21 +298,34 @@ export function QuedadasSection({
               </div>
 
               <div className="relative z-10 pt-3 border-t border-amber-200/70 space-y-3">
-                <p className="text-xs text-slate-600 truncate">
-                  <span className="font-semibold text-slate-800">Asistentes:</span>{' '}
-                  {attendeeNames.join(', ')}
-                </p>
+                <div className="space-y-1">
+                  <p className="text-xs text-slate-600 truncate">
+                    <span className="font-semibold text-slate-800">Asistentes:</span>{' '}
+                    {attendeeNames.length > 0 ? attendeeNames.join(', ') : 'Sin asistentes aún'}
+                  </p>
+                  <p
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
+                    }`}
+                  >
+                    {isFull
+                      ? 'Aforo completo (0 plazas disponibles)'
+                      : `${remainingSpots} ${
+                          remainingSpots === 1 ? 'plaza disponible' : 'plazas disponibles'
+                        }`}
+                  </p>
+                </div>
 
                 <button
                   type="button"
                   disabled={joiningId === m.id || (!isJoined && isFull)}
                   onClick={() => handleJoinLeave(m)}
-                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
                     isJoined
-                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-party'
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-party cursor-pointer'
                       : isFull
-                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party tracking-wide shadow-sm'
+                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party tracking-wide shadow-sm cursor-pointer'
                   }`}
                 >
                   {isJoined ? <UserMinus className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
@@ -366,10 +333,10 @@ export function QuedadasSection({
                     {joiningId === m.id
                       ? 'Actualizando...'
                       : isJoined
-                      ? 'Salir del plan'
+                      ? 'Apuntado · Salir del plan'
                       : isFull
-                      ? 'Plan completo'
-                      : 'Me apunto'}
+                      ? 'Completo'
+                      : 'Apuntarme'}
                   </span>
                 </button>
 
@@ -519,21 +486,37 @@ export function QuedadasSection({
       >
         {detailMeetup && (() => {
           const liveMeetup = meetups.find((x) => x.id === detailMeetup.id) || detailMeetup;
-          const attendees = attendeesMap[liveMeetup.id] || [];
-          const isJoined = Boolean(user && attendees.some((a) => a.userId === user.uid));
-          const isFull = liveMeetup.attendeesCount >= liveMeetup.maxSpots;
-          const attendeeNames = attendees.length
-            ? attendees.map((a) => a.name)
-            : liveMeetup.previewAttendees || [liveMeetup.creatorName];
+          const {
+            takenSpots,
+            maxSpots: planMaxSpots,
+            remainingSpots,
+            isFull,
+            isJoined,
+            attendeeNames,
+          } = getMeetupSpotsMeta(liveMeetup, meetupAttendeesMap, user?.uid);
 
           return (
             <div className="p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-                <span className="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 font-party">
-                  {liveMeetup.category}
-                </span>
-                <span className={`tabular-nums ${isFull ? 'text-rose-600' : 'text-emerald-600'}`}>
-                  {liveMeetup.attendeesCount}/{liveMeetup.maxSpots} plazas ocupadas
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 font-party">
+                    {liveMeetup.category}
+                  </span>
+                  {isFull && (
+                    <span className="px-2 py-1 rounded-md bg-rose-500/15 text-rose-600 dark:text-rose-300 font-party">
+                      Completo
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={`tabular-nums ${
+                    isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
+                  }`}
+                >
+                  {takenSpots}/{planMaxSpots} plazas ·{' '}
+                  {isFull
+                    ? '0 libres'
+                    : `${remainingSpots} ${remainingSpots === 1 ? 'libre' : 'libres'}`}
                 </span>
               </div>
 
@@ -554,7 +537,8 @@ export function QuedadasSection({
                   <span>{liveMeetup.location}</span>
                 </div>
                 <p className="pt-1 border-t border-slate-200/70">
-                  <strong className="text-slate-900">Asistentes:</strong> {attendeeNames.join(', ')}
+                  <strong className="text-slate-900">Asistentes ({takenSpots}):</strong>{' '}
+                  {attendeeNames.length > 0 ? attendeeNames.join(', ') : 'Sin asistentes aún'}
                 </p>
               </div>
 
@@ -595,12 +579,12 @@ export function QuedadasSection({
                   type="button"
                   disabled={joiningId === liveMeetup.id || (!isJoined && isFull)}
                   onClick={() => void handleJoinLeave(liveMeetup)}
-                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 ${
                     isJoined
-                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer'
                       : isFull
-                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white shadow-sm'
+                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white shadow-sm cursor-pointer'
                   }`}
                 >
                   {isJoined ? <UserMinus className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
@@ -608,10 +592,10 @@ export function QuedadasSection({
                     {joiningId === liveMeetup.id
                       ? 'Actualizando...'
                       : isJoined
-                      ? 'Salir del plan'
+                      ? 'Apuntado · Salir del plan'
                       : isFull
-                      ? 'Plan completo'
-                      : 'Me apunto'}
+                      ? 'Completo'
+                      : 'Apuntarme'}
                   </span>
                 </button>
               </div>

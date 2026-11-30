@@ -39,6 +39,7 @@ import {
   resolveItemDegrees,
 } from '../lib/faculty';
 import { CREDIT_REWARDS, getActivityRankInfo, SEEDED_ITEM_IDS } from '../lib/ranks';
+import { getMeetupSpotsMeta } from '../lib/meetupUtils';
 import {
   createAnonymousSuggestion,
   createCollaborationProposal,
@@ -54,6 +55,7 @@ import type {
   LeaderboardEntry,
   LocalSpot,
   Meetup,
+  MeetupAttendee,
   NavTab,
   NoClassNotice,
   StudyNote,
@@ -85,6 +87,7 @@ interface PortadaSectionProps {
   reviews: SubjectReview[];
   notes: StudyNote[];
   meetups: Meetup[];
+  meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   spots: LocalSpot[];
   carpools: CarpoolRide[];
   tutors: TutorOffer[];
@@ -272,6 +275,7 @@ export function PortadaSection({
   reviews,
   notes,
   meetups,
+  meetupAttendeesMap = {},
   spots,
   carpools,
   tutors,
@@ -1386,6 +1390,11 @@ export function PortadaSection({
                     kind: 'meetup' as const,
                     id: m.id,
                   };
+                  const { takenSpots, maxSpots, remainingSpots, isFull } = getMeetupSpotsMeta(
+                    m,
+                    meetupAttendeesMap,
+                    user?.uid
+                  );
                   return (
                     <article
                       key={`${m.id}-${studyKey}`}
@@ -1401,7 +1410,17 @@ export function PortadaSection({
                           Grupo de biblioteca · {m.datetime}
                         </span>
                         <h3 className="font-bold text-sm text-slate-900 truncate">{m.title}</h3>
-                        <p className="text-xs text-slate-500 truncate">{m.location}</p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {m.location} ·{' '}
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
+                            }`}
+                          >
+                            {takenSpots}/{maxSpots} plazas ·{' '}
+                            {isFull ? 'Completo' : `${remainingSpots} libres`}
+                          </span>
+                        </p>
                       </div>
                       <button
                         type="button"
@@ -1573,6 +1592,11 @@ export function PortadaSection({
                     kind: 'meetup' as const,
                     id: m.id,
                   };
+                  const { takenSpots, maxSpots, remainingSpots, isFull } = getMeetupSpotsMeta(
+                    m,
+                    meetupAttendeesMap,
+                    user?.uid
+                  );
                   return (
                     <article
                       key={`${m.id}-${burstKey}`}
@@ -1588,8 +1612,13 @@ export function PortadaSection({
                         <span className="font-party font-semibold text-pink-600 dark:text-amber-300">
                           {m.category}
                         </span>
-                        <span className="font-semibold text-emerald-600 tabular-nums">
-                          {m.attendeesCount}/{m.maxSpots} plazas
+                        <span
+                          className={`font-semibold tabular-nums ${
+                            isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
+                          }`}
+                        >
+                          {takenSpots}/{maxSpots} plazas ·{' '}
+                          {isFull ? 'Completo' : `${remainingSpots} libres`}
                         </span>
                       </div>
                       <h3 className="relative z-10 font-party font-bold text-base text-slate-900">

@@ -23,16 +23,19 @@ import {
   saveUserCalendarEvent,
   subscribeUserCalendarEvents,
 } from '../services/firestoreService';
+import { getMeetupSpotsMeta } from '../lib/meetupUtils';
 import type {
   CalendarEventType,
   DeepLinkFocusTarget,
   Meetup,
+  MeetupAttendee,
   PersonalCalendarEvent,
 } from '../types/unilife';
 
 interface PersonalCalendarCardProps {
   userId: string;
   joinedMeetups: Meetup[];
+  meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   onOpenTarget?: (target: Omit<DeepLinkFocusTarget, 'nonce'>) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -165,6 +168,7 @@ function formatReadableDateES(isoDate: string): string {
 export function PersonalCalendarCard({
   userId,
   joinedMeetups,
+  meetupAttendeesMap = {},
   onOpenTarget,
   onNotify,
 }: PersonalCalendarCardProps) {
@@ -599,37 +603,44 @@ export function PersonalCalendarCard({
                     </div>
                   ))}
 
-                  {selectedBucket.meetups.map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                          <PartyPopper className="w-3 h-3" />
-                          Plan UniLife · {m.category}
-                        </span>
-                        <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                          {m.title}
-                        </p>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {m.datetime} · {m.location}
-                        </p>
+                  {selectedBucket.meetups.map((m) => {
+                    const spots = getMeetupSpotsMeta(m, meetupAttendeesMap, userId);
+                    return (
+                      <div
+                        key={m.id}
+                        className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                            <PartyPopper className="w-3 h-3" />
+                            Plan UniLife · {m.category} ·{' '}
+                            <span className="tabular-nums">
+                              {spots.takenSpots}/{spots.maxSpots} plazas
+                            </span>
+                            {spots.isFull ? ' (Completo)' : ` · ${spots.remainingSpots} libres`}
+                          </span>
+                          <p className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                            {m.title}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {m.datetime} · {m.location}
+                          </p>
+                        </div>
+                        {onOpenTarget && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenTarget({ tab: 'quedadas', kind: 'meetup', id: m.id })
+                            }
+                            className="p-2 rounded-lg bg-white border border-slate-200 text-[#2563EB] hover:bg-slate-50 shrink-0 cursor-pointer"
+                            title="Abrir plan en Quedadas"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      {onOpenTarget && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenTarget({ tab: 'quedadas', kind: 'meetup', id: m.id })
-                          }
-                          className="p-2 rounded-lg bg-white border border-slate-200 text-[#2563EB] hover:bg-slate-50 shrink-0 cursor-pointer"
-                          title="Abrir plan en Quedadas"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -803,6 +814,7 @@ export function PersonalCalendarCard({
             <div className="space-y-2">
               {joinedMeetups.map((m) => {
                 const isExpanded = Boolean(expandedMeetupIds[m.id]);
+                const spots = getMeetupSpotsMeta(m, meetupAttendeesMap, userId);
                 return (
                   <div
                     key={m.id}
@@ -819,6 +831,10 @@ export function PersonalCalendarCard({
                           <span>·</span>
                           <MapPin className="w-3 h-3 shrink-0" />
                           <span className="truncate">{m.location}</span>
+                          <span>·</span>
+                          <span className="tabular-nums font-semibold">
+                            {spots.takenSpots}/{spots.maxSpots} plazas
+                          </span>
                         </p>
                       </div>
                       {onOpenTarget && (
@@ -874,9 +890,15 @@ export function PersonalCalendarCard({
                             <div className="flex items-start gap-2">
                               <Users className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
                               <span className="tabular-nums">
-                                {m.attendeesCount} / {m.maxSpots} participantes
-                                {m.previewAttendees && m.previewAttendees.length > 0
-                                  ? ` · ${m.previewAttendees.join(', ')}`
+                                {spots.takenSpots} / {spots.maxSpots} participantes (
+                                {spots.isFull
+                                  ? 'Completo'
+                                  : `${spots.remainingSpots} ${
+                                      spots.remainingSpots === 1 ? 'plaza libre' : 'plazas libres'
+                                    }`}
+                                )
+                                {spots.attendeeNames.length > 0
+                                  ? ` · ${spots.attendeeNames.join(', ')}`
                                   : ''}
                               </span>
                             </div>

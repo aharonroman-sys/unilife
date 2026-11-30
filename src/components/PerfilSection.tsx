@@ -32,6 +32,7 @@ import {
   resolveFacultyMeta,
 } from '../lib/faculty';
 import { auth } from '../lib/firebase';
+import { getMeetupSpotsMeta } from '../lib/meetupUtils';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -59,6 +60,7 @@ import type {
   HousingListing,
   LocalSpot,
   Meetup,
+  MeetupAttendee,
   NavTab,
   StudyNote,
   Subject,
@@ -86,6 +88,7 @@ interface PerfilSectionProps {
   reviews: SubjectReview[];
   tutors: TutorOffer[];
   meetups: Meetup[];
+  meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   spots: LocalSpot[];
   carpools: CarpoolRide[];
   onOpenAuth: () => void;
@@ -111,6 +114,7 @@ export function PerfilSection({
   reviews,
   tutors,
   meetups,
+  meetupAttendeesMap = {},
   spots,
   carpools,
   onOpenAuth,
@@ -187,14 +191,19 @@ export function PerfilSection({
 
   const joinedMeetups = useMemo(() => {
     if (!user) return [];
-    const idSet = new Set(joinedMeetupIds);
-    return meetups.filter(
-      (m) =>
-        !m.isSeedPreview &&
-        m.status === 'active' &&
-        (m.userId === user.uid || idSet.has(m.id))
-    );
-  }, [user, meetups, joinedMeetupIds]);
+    const fallbackIdSet = new Set(joinedMeetupIds);
+    return meetups.filter((m) => {
+      if (m.isSeedPreview || m.status !== 'active') return false;
+      const hasLiveAttendees = Object.prototype.hasOwnProperty.call(
+        meetupAttendeesMap,
+        m.id
+      );
+      if (hasLiveAttendees) {
+        return meetupAttendeesMap[m.id].some((a) => a.userId === user.uid);
+      }
+      return m.userId === user.uid || fallbackIdSet.has(m.id);
+    });
+  }, [user, meetups, meetupAttendeesMap, joinedMeetupIds]);
 
   if (!user) {
     return (
@@ -916,6 +925,11 @@ export function PerfilSection({
                 <div className="space-y-2">
                   {joinedMeetups.map((m) => {
                     const isCreator = m.userId === user.uid;
+                    const { takenSpots, maxSpots } = getMeetupSpotsMeta(
+                      m,
+                      meetupAttendeesMap,
+                      user.uid
+                    );
                     return (
                       <div
                         key={m.id}
@@ -933,9 +947,9 @@ export function PerfilSection({
                           <p className="font-bold text-slate-900 group-hover:text-[#2563EB] truncate">
                             {m.title}
                           </p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {isCreator ? 'Organizada por ti' : 'Apuntado'} · {m.datetime} ·{' '}
-                            {m.location}
+                          <p className="text-[11px] text-slate-500 truncate tabular-nums">
+                            {isCreator ? 'Organizada por ti' : 'Apuntado'} · {takenSpots}/{maxSpots}{' '}
+                            plazas · {m.datetime} · {m.location}
                           </p>
                         </button>
                         {isCreator ? (
@@ -1306,6 +1320,7 @@ export function PerfilSection({
           <PersonalCalendarCard
             userId={user.uid}
             joinedMeetups={joinedMeetups}
+            meetupAttendeesMap={meetupAttendeesMap}
             onOpenTarget={onOpenTarget}
             onNotify={onNotify}
           />

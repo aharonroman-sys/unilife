@@ -8,6 +8,7 @@ import {
   increment,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -1235,48 +1236,73 @@ export async function getMeetupAttendees(meetupId: string): Promise<MeetupAttend
   }
 }
 
+export function subscribeMeetupAttendees(
+  meetupId: string,
+  onData: (attendees: MeetupAttendee[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'meetups', meetupId, 'attendees'),
+    (snapshot) => {
+      const list: MeetupAttendee[] = [];
+      snapshot.forEach((d) => list.push(d.data() as MeetupAttendee));
+      onData(list);
+    },
+    () => {
+      // Ignore transient listener errors when meetup changes status or is removed
+    }
+  );
+}
+
 export async function toggleMeetupJoin(
   meetupId: string,
   uid: string,
-  name: string,
-  currentlyJoined: boolean
-): Promise<boolean> {
+  name: string
+): Promise<{ joined: boolean; attendeesCount: number }> {
   const attendeeRef = doc(db, 'meetups', meetupId, 'attendees', uid);
   const meetupRef = doc(db, 'meetups', meetupId);
+  const safeName = (name || 'Estudiante UCA').trim().slice(0, 80);
+  const finalName = safeName.length >= 2 ? safeName : 'Estudiante UCA';
 
-  let existsOnServer = currentlyJoined;
   try {
-    const snap = await getDoc(attendeeRef);
-    existsOnServer = snap.exists();
-  } catch {
-    // Keep client value if pre-check fails
-  }
+    return await runTransaction(db, async (tx) => {
+      const meetupSnap = await tx.get(meetupRef);
+      if (!meetupSnap.exists()) {
+        throw new Error('MEETUP_NOT_FOUND');
+      }
+      const attendeeSnap = await tx.get(attendeeRef);
+      const meetupData = meetupSnap.data() as Meetup;
+      const currentCount = Math.max(0, Number(meetupData.attendeesCount ?? 0));
+      const maxSpots = Math.max(2, Number(meetupData.maxSpots ?? 2));
 
-  // Avoid failing firestore allow update: if false on attendees/{uid} if local state was stale
-  if (!currentlyJoined && existsOnServer) {
-    return true;
-  }
-  if (currentlyJoined && !existsOnServer) {
-    return false;
-  }
+      if (attendeeSnap.exists()) {
+        tx.delete(attendeeRef);
+        if (currentCount > 0) {
+          const nextCount = currentCount - 1;
+          tx.update(meetupRef, { attendeesCount: nextCount });
+          return { joined: false, attendeesCount: nextCount };
+        }
+        return { joined: false, attendeesCount: 0 };
+      }
 
-  const batch = writeBatch(db);
-  if (existsOnServer) {
-    batch.delete(attendeeRef);
-    batch.update(meetupRef, { attendeesCount: increment(-1) });
-  } else {
-    const safeName = (name || 'Estudiante UCA').trim().slice(0, 80);
-    batch.set(attendeeRef, {
-      userId: uid,
-      name: safeName.length >= 2 ? safeName : 'Estudiante UCA',
-      joinedAt: serverTimestamp(),
+      if (currentCount >= maxSpots) {
+        throw new Error('MEETUP_FULL');
+      }
+      const nextCount = currentCount + 1;
+      tx.set(attendeeRef, {
+        userId: uid,
+        name: finalName,
+        joinedAt: serverTimestamp(),
+      });
+      tx.update(meetupRef, { attendeesCount: nextCount });
+      return { joined: true, attendeesCount: nextCount };
     });
-    batch.update(meetupRef, { attendeesCount: increment(1) });
-  }
-  try {
-    await batch.commit();
-    return !existsOnServer;
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'MEETUP_FULL' || error.message === 'MEETUP_NOT_FOUND')
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `meetups/${meetupId}`);
   }
 }
