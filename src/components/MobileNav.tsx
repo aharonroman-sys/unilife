@@ -38,7 +38,7 @@ export function MobileNav({ activeTab, onNavigate, isModerator }: MobileNavProps
       aria-label="Navegación móvil"
       className="md:hidden fixed bottom-0 inset-x-0 z-40 theme-header backdrop-blur-md border-t safe-bottom"
     >
-      <div className="flex items-center overflow-x-auto no-scrollbar h-14 px-1">
+      <div className="flex items-center overflow-x-auto no-scrollbar h-[58px] px-1.5">
         {items.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -47,7 +47,7 @@ export function MobileNav({ activeTab, onNavigate, isModerator }: MobileNavProps
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`min-w-[62px] flex-1 min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-w-[64px] flex-1 min-h-[46px] px-1.5 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 active ? 'text-[#2563EB]' : 'text-slate-500 hover:text-slate-800'
               }`}
               style={active ? { color: 'var(--accent)' } : undefined}

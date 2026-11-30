@@ -19,6 +19,7 @@ import { deleteUser, signOut, type User } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import {
   INITIAL_SUBJECTS,
+  SEED_ACADEMIC_ALERTS,
   SEED_CARPOOLS,
   SEED_HOUSING,
   SEED_MEETUPS,
@@ -31,10 +32,17 @@ import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
 import type {
+  AcademicAlert,
+  AcademicAlertType,
+  AcademicCourseRecord,
+  AcademicSubjectGrades,
+  AnonymousSuggestion,
+  CalendarEventType,
   CarpoolContact,
   CarpoolDestination,
   CarpoolOrigin,
   CenterId,
+  CollaborationProposal,
   Habits,
   HousingContact,
   HousingListing,
@@ -44,7 +52,9 @@ import type {
   MeetupAttendee,
   MeetupCategory,
   ModerationReport,
+  NoClassNotice,
   NoteType,
+  PersonalCalendarEvent,
   ReportTargetCollection,
   SpotCategory,
   StudyNote,
@@ -60,6 +70,7 @@ import type {
 
 const PENDING_CAREER_YEAR_KEY = 'unilife_pending_career_year';
 const PENDING_FACULTY_KEY = 'unilife_pending_faculty';
+const PENDING_DEGREE_KEY = 'unilife_pending_degree';
 
 export function setPendingCareerYear(careerYear: number): void {
   try {
@@ -106,6 +117,32 @@ export function consumePendingFaculty(): string | undefined {
   }
 }
 
+export function setPendingDegree(degree: string): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      if (degree.trim()) {
+        sessionStorage.setItem(PENDING_DEGREE_KEY, degree.trim().slice(0, 120));
+      } else {
+        sessionStorage.removeItem(PENDING_DEGREE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingDegree(): string | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_DEGREE_KEY);
+    if (!raw) return undefined;
+    sessionStorage.removeItem(PENDING_DEGREE_KEY);
+    return raw.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function clampAcademicYear(year: number): number {
   return Math.min(2100, Math.max(1980, Math.round(year)));
 }
@@ -119,7 +156,8 @@ export function createDefaultProfile(
   displayName?: string | null,
   role: UserRole = 'client',
   careerStartAcademicYear?: number,
-  faculty?: string
+  faculty?: string,
+  degree?: string
 ): UserProfile {
   const base: UserProfile = {
     uid,
@@ -138,6 +176,9 @@ export function createDefaultProfile(
     role,
     isBanned: false,
   };
+  if (degree && degree.trim()) {
+    base.degree = degree.trim().slice(0, 120);
+  }
   if (typeof careerStartAcademicYear === 'number') {
     base.careerStartAcademicYear = clampAcademicYear(careerStartAcademicYear);
   }
@@ -169,6 +210,7 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
       const initialRole: UserRole = isBootstrapMod ? 'moderator' : 'client';
       const pendingCareerYear = consumePendingCareerYear();
       const pendingFaculty = consumePendingFaculty();
+      const pendingDegree = consumePendingDegree();
       const startAcademicYear =
         typeof pendingCareerYear === 'number'
           ? careerStartYearFromCurrentYear(pendingCareerYear)
@@ -178,7 +220,8 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
         displayName,
         initialRole,
         startAcademicYear,
-        pendingFaculty
+        pendingFaculty,
+        pendingDegree
       );
       const batch = writeBatch(db);
       batch.set(userRef, {
@@ -297,16 +340,21 @@ export async function completeProfileOnboarding(
   payload: {
     name: string;
     faculty: string;
+    degree?: string;
     careerStartAcademicYear: number;
   }
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'users', uid), {
+    const patch: Record<string, unknown> = {
       name: payload.name.trim().slice(0, 80),
       faculty: payload.faculty.trim().slice(0, 120),
       careerStartAcademicYear: clampAcademicYear(payload.careerStartAcademicYear),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof payload.degree === 'string') {
+      patch.degree = payload.degree.trim().slice(0, 120);
+    }
+    await updateDoc(doc(db, 'users', uid), patch);
     const fresh = await getDoc(doc(db, 'users', uid));
     if (fresh.exists()) {
       await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
@@ -323,6 +371,7 @@ export async function saveUserProfile(
     name: string;
     age: number;
     faculty: string;
+    degree?: string;
     barrio: string;
     photo?: string;
     miiConfig?: string;
@@ -338,6 +387,7 @@ export async function saveUserProfile(
     name: data.name.trim().slice(0, 80),
     age: Math.min(99, Math.max(16, Number(data.age) || 20)),
     faculty: data.faculty.trim().slice(0, 120),
+    degree: (data.degree || '').trim().slice(0, 120),
     barrio: data.barrio.trim().slice(0, 80),
     photo: uploadedPhoto,
     miiConfig: (data.miiConfig || '').slice(0, 600),
@@ -435,6 +485,26 @@ export async function unsubscribeGraduatedAccount(
   }
 
   try {
+    const acadSnap = await getDocs(query(collection(db, 'users', uid, 'academicRecords'), where('userId', '==', uid)));
+    await Promise.all(acadSnap.docs.map((d) => deleteDoc(d.ref)));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`unilife_academic_records_${uid}`);
+    }
+  } catch {
+    // Ignore academic records cleanup errors
+  }
+
+  try {
+    const calSnap = await getDocs(query(collection(db, 'users', uid, 'calendarEvents'), where('userId', '==', uid)));
+    await Promise.all(calSnap.docs.map((d) => deleteDoc(d.ref)));
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`unilife_calendar_events_${uid}`);
+    }
+  } catch {
+    // Ignore calendar events cleanup errors
+  }
+
+  try {
     await deleteDoc(doc(db, 'users', uid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
@@ -466,7 +536,11 @@ export function subscribeUserProfile(
 
 export function subscribeUserNotifications(
   uid: string,
-  onUnseenNotifications: (list: UserCreditNotification[], totalDeducted: number) => void
+  onUnseenNotifications: (
+    list: UserCreditNotification[],
+    totalDeducted: number,
+    penaltyCount: number
+  ) => void
 ): Unsubscribe {
   const q = query(collection(db, 'users', uid, 'notifications'), where('userId', '==', uid));
   return onSnapshot(
@@ -474,16 +548,18 @@ export function subscribeUserNotifications(
     (snapshot) => {
       const unseen: UserCreditNotification[] = [];
       let totalDeducted = 0;
+      let penaltyCount = 0;
       snapshot.forEach((d) => {
         const data = d.data() as UserCreditNotification;
         if (data.type === 'credit_penalty') {
+          penaltyCount += 1;
           totalDeducted += Math.max(0, Math.round(Number(data.creditsDeducted) || 0));
         }
         if (!data.seen) {
           unseen.push({ ...data, id: data.id || d.id });
         }
       });
-      onUnseenNotifications(unseen, totalDeducted);
+      onUnseenNotifications(unseen, totalDeducted, penaltyCount);
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, `users/${uid}/notifications`);
@@ -747,6 +823,7 @@ export async function createSubject(payload: {
 
 export async function createReview(payload: {
   subjectId: string;
+  degrees?: string[];
   userId: string;
   author: string;
   authorFaculty?: string;
@@ -775,6 +852,9 @@ export async function createReview(payload: {
     status: 'active',
     createdAt: serverTimestamp(),
   };
+  if (payload.degrees && payload.degrees.length > 0) {
+    docData.degrees = payload.degrees.slice(0, 10);
+  }
   if (payload.authorFaculty?.trim()) {
     docData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
   }
@@ -848,6 +928,7 @@ export const MAX_CHUNKED_NOTE_BYTES = 8 * 1024 * 1024; // 8 MB
 
 export async function createNoteWithFile(payload: {
   subjectId: string;
+  degrees?: string[];
   title: string;
   type: NoteType;
   author: string;
@@ -856,13 +937,14 @@ export async function createNoteWithFile(payload: {
   file: File;
   onProgress?: (pct: number) => void;
 }): Promise<void> {
-  const { subjectId, title, type, author, authorFaculty, userId, file, onProgress } = payload;
+  const { subjectId, degrees, title, type, author, authorFaculty, userId, file, onProgress } = payload;
   const noteId = `note-${Date.now()}`;
   const safeName = (file.name || 'documento.pdf').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 160);
   const mimeType = (file.type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream')).slice(0, 120);
-  const facultyExtra = authorFaculty?.trim()
-    ? { authorFaculty: authorFaculty.trim().slice(0, 120) }
-    : {};
+  const facultyExtra = {
+    ...(authorFaculty?.trim() ? { authorFaculty: authorFaculty.trim().slice(0, 120) } : {}),
+    ...(degrees && degrees.length > 0 ? { degrees: degrees.slice(0, 10) } : {}),
+  };
 
   onProgress?.(10);
 
@@ -1034,6 +1116,7 @@ export async function fetchChunkedNoteBlob(noteUrl: string): Promise<{
 
 export async function createNote(payload: {
   subjectId: string;
+  degrees?: string[];
   title: string;
   type: NoteType;
   author: string;
@@ -1055,6 +1138,9 @@ export async function createNote(payload: {
     status: 'active',
     createdAt: serverTimestamp(),
   };
+  if (payload.degrees && payload.degrees.length > 0) {
+    noteDoc.degrees = payload.degrees.slice(0, 10);
+  }
   if (payload.authorFaculty?.trim()) {
     noteDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
   }
@@ -1308,6 +1394,7 @@ export async function createTutorOffer(payload: {
   centerId: CenterId;
   subjectId: string;
   subjectName: string;
+  degrees?: string[];
   grade: number;
   gradeProofPhoto?: string;
   pricePerHour: number;
@@ -1337,6 +1424,9 @@ export async function createTutorOffer(payload: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (payload.degrees && payload.degrees.length > 0) {
+    docData.degrees = payload.degrees.slice(0, 10);
+  }
   if (payload.authorFaculty?.trim()) {
     docData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
   }
@@ -1572,6 +1662,7 @@ export async function deductUserCreditsWithPenalty(payload: {
   const batch = writeBatch(db);
   batch.update(userRef, {
     credits: nextCredits,
+    creditsManuallyAdjusted: true,
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'users', payload.targetUid, 'notifications', notifId), {
@@ -1592,6 +1683,42 @@ export async function deductUserCreditsWithPenalty(payload: {
       credits: nextCredits,
     });
     return { nextCredits, deducted: safeAmount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${payload.targetUid}`);
+  }
+}
+
+export async function setUserCreditsDirect(payload: {
+  targetUid: string;
+  nextCredits: number;
+  fallbackProfile?: { name?: string; faculty?: string; careerStartAcademicYear?: number };
+}): Promise<number> {
+  const safeCredits = Math.min(100000, Math.max(0, Math.round(Number(payload.nextCredits) || 0)));
+  const userRef = doc(db, 'users', payload.targetUid);
+  let targetProfile: Partial<UserProfile> & { uid: string } = {
+    uid: payload.targetUid,
+    name: payload.fallbackProfile?.name || 'Estudiante UCA',
+    faculty: payload.fallbackProfile?.faculty || 'ETSIA (Ingeniería)',
+    careerStartAcademicYear: payload.fallbackProfile?.careerStartAcademicYear,
+    credits: safeCredits,
+  };
+
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      targetProfile = snap.data() as UserProfile;
+      await updateDoc(userRef, {
+        credits: safeCredits,
+        creditsManuallyAdjusted: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await syncLeaderboardEntryFromProfile({
+      ...targetProfile,
+      uid: payload.targetUid,
+      credits: safeCredits,
+    });
+    return safeCredits;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${payload.targetUid}`);
   }
@@ -1714,6 +1841,7 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
         revBatch.set(doc(db, 'reviews', r.id), {
           id: r.id,
           subjectId: r.subjectId,
+          ...(r.degrees && r.degrees.length > 0 ? { degrees: r.degrees.slice(0, 10) } : {}),
           userId: moderatorUid,
           author: r.author,
           professor: r.professor,
@@ -1743,6 +1871,7 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
         noteBatch.set(doc(db, 'notes', n.id), {
           id: n.id,
           subjectId: n.subjectId,
+          ...(n.degrees && n.degrees.length > 0 ? { degrees: n.degrees.slice(0, 10) } : {}),
           title: n.title,
           type: n.type,
           author: n.author,
@@ -1908,6 +2037,36 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
     handleFirestoreError(error, OperationType.WRITE, 'seed/carpools');
   }
 
+  // 9. Academic Alerts & Exam Dates
+  try {
+    const existingAlerts = await getExistingIds('academicAlerts');
+    const missingAlerts = SEED_ACADEMIC_ALERTS.filter((a) => !existingAlerts.has(a.id));
+    if (missingAlerts.length > 0) {
+      const alertBatch = writeBatch(db);
+      for (const a of missingAlerts) {
+        alertBatch.set(doc(db, 'academicAlerts', a.id), {
+          id: a.id,
+          title: a.title,
+          type: a.type,
+          date: a.date,
+          degrees: a.degrees.slice(0, 10),
+          centerId: a.centerId,
+          ...(a.subjectId ? { subjectId: a.subjectId } : {}),
+          ...(a.subjectName ? { subjectName: a.subjectName } : {}),
+          description: a.description,
+          authorName: a.authorName,
+          userId: moderatorUid,
+          status: 'active',
+          createdAt: serverTimestamp(),
+        });
+        count++;
+      }
+      await alertBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'seed/academicAlerts');
+  }
+
   return count;
 }
 
@@ -1919,3 +2078,798 @@ export async function isFirestoreEmpty(): Promise<boolean> {
     return false;
   }
 }
+
+// =========================================================================
+// PRIVATE ACADEMIC GRADE RECORDS (STRICTLY OWNER-ONLY)
+// =========================================================================
+function academicStorageKey(uid: string): string {
+  return `unilife_academic_records_${uid}`;
+}
+
+export function loadLocalAcademicRecords(uid: string): AcademicCourseRecord[] {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return [];
+    const raw = localStorage.getItem(academicStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((r) => r && typeof r.id === 'string' && r.userId === uid)
+      .sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalAcademicRecords(uid: string, records: AcademicCourseRecord[]): void {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return;
+    localStorage.setItem(academicStorageKey(uid), JSON.stringify(records));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function sanitizeAcademicSubjects(subjects: AcademicSubjectGrades[]): AcademicSubjectGrades[] {
+  return (subjects || []).slice(0, 30).map((subj) => ({
+    id: String(subj.id || `subj-${Date.now()}`).slice(0, 64),
+    name: String(subj.name || 'Asignatura').trim().slice(0, 100) || 'Asignatura',
+    items: (subj.items || []).slice(0, 40).map((it) => ({
+      id: String(it.id || `ev-${Date.now()}`).slice(0, 64),
+      name: String(it.name || 'Evaluación').trim().slice(0, 80) || 'Evaluación',
+      type: it.type === 'Práctica' ? 'Práctica' : 'Examen',
+      grade: Math.min(10, Math.max(0, Math.round((Number(it.grade) || 0) * 100) / 100)),
+      weight: Math.min(100, Math.max(0, Math.round((Number(it.weight) || 0) * 100) / 100)),
+    })),
+  }));
+}
+
+export function subscribeUserAcademicRecords(
+  uid: string,
+  onData: (records: AcademicCourseRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'users', uid, 'academicRecords'), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: AcademicCourseRecord[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as AcademicCourseRecord;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      list.sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+      saveLocalAcademicRecords(uid, list);
+      onData(list);
+    },
+    () => {
+      // Fallback gracefully to localStorage if offline or unreachable
+      onData(loadLocalAcademicRecords(uid));
+    }
+  );
+}
+
+export async function saveUserAcademicRecord(
+  uid: string,
+  record: {
+    id: string;
+    courseName: string;
+    orderIndex: number;
+    subjects: AcademicSubjectGrades[];
+  }
+): Promise<AcademicCourseRecord> {
+  const safeId = record.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || `course-${Date.now()}`;
+  const cleanCourseName = record.courseName.trim().slice(0, 80) || 'Curso académico';
+  const cleanOrderIndex = Math.min(50, Math.max(0, Math.round(Number(record.orderIndex) || 0)));
+  const cleanSubjects = sanitizeAcademicSubjects(record.subjects);
+
+  const localList = loadLocalAcademicRecords(uid);
+  const localRecord: AcademicCourseRecord = {
+    id: safeId,
+    userId: uid,
+    courseName: cleanCourseName,
+    orderIndex: cleanOrderIndex,
+    subjects: cleanSubjects,
+  };
+  const updatedLocal = [...localList.filter((r) => r.id !== safeId), localRecord].sort(
+    (a, b) => a.orderIndex - b.orderIndex
+  );
+  saveLocalAcademicRecords(uid, updatedLocal);
+
+  const docRef = doc(db, 'users', uid, 'academicRecords', safeId);
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        courseName: cleanCourseName,
+        orderIndex: cleanOrderIndex,
+        subjects: cleanSubjects,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: safeId,
+        userId: uid,
+        courseName: cleanCourseName,
+        orderIndex: cleanOrderIndex,
+        subjects: cleanSubjects,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Kept in localStorage backup if network/offline
+  }
+
+  return localRecord;
+}
+
+export async function deleteUserAcademicRecord(uid: string, recordId: string): Promise<void> {
+  const localList = loadLocalAcademicRecords(uid).filter((r) => r.id !== recordId);
+  saveLocalAcademicRecords(uid, localList);
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'academicRecords', recordId));
+  } catch {
+    // Ignore if doc only existed locally
+  }
+}
+
+// =========================================================================
+// ANONYMOUS SUGGESTIONS (NO SENDER UID OR NAME EVER SAVED)
+// =========================================================================
+const ANON_SUGGESTIONS_STORAGE_KEY = 'unilife_anonymous_suggestions';
+
+export function loadLocalAnonymousSuggestions(): AnonymousSuggestion[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(ANON_SUGGESTIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((s) => s && typeof s.id === 'string' && typeof s.message === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalAnonymousSuggestions(items: AnonymousSuggestion[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(ANON_SUGGESTIONS_STORAGE_KEY, JSON.stringify(items.slice(0, 100)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function createAnonymousSuggestion(
+  message: string,
+  isAuthenticated: boolean
+): Promise<void> {
+  const cleanMessage = message.trim().slice(0, 800);
+  if (cleanMessage.length < 5) {
+    throw new Error('Escribe al menos 5 caracteres para enviar tu sugerencia');
+  }
+
+  const id = `sug-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  if (isAuthenticated && auth.currentUser) {
+    try {
+      await setDoc(doc(db, 'suggestions', id), {
+        id,
+        message: cleanMessage,
+        status: 'new',
+        createdAt: serverTimestamp(),
+      });
+      return;
+    } catch {
+      // Fallback to localStorage below if offline/unverified
+    }
+  }
+
+  const existing = loadLocalAnonymousSuggestions();
+  saveLocalAnonymousSuggestions([
+    {
+      id,
+      message: cleanMessage,
+      status: 'new',
+      createdAt: Date.now(),
+      isLocalOnly: true,
+    },
+    ...existing,
+  ]);
+}
+
+function suggestionMillis(item: AnonymousSuggestion): number {
+  const ts = item.createdAt as { toMillis?: () => number; seconds?: number } | number | undefined;
+  if (typeof ts === 'number') return ts;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /^sug-(\d+)/.exec(item.id);
+  return match ? Number(match[1]) : 0;
+}
+
+export function subscribeAnonymousSuggestions(
+  onData: (items: AnonymousSuggestion[]) => void
+): Unsubscribe {
+  const mergeWithLocal = (remote: AnonymousSuggestion[]) => {
+    const local = loadLocalAnonymousSuggestions();
+    const byId = new Map<string, AnonymousSuggestion>();
+    for (const r of remote) byId.set(r.id, r);
+    for (const l of local) {
+      if (!byId.has(l.id)) byId.set(l.id, l);
+    }
+    return Array.from(byId.values()).sort((a, b) => suggestionMillis(b) - suggestionMillis(a));
+  };
+
+  return onSnapshot(
+    collection(db, 'suggestions'),
+    (snapshot) => {
+      const list: AnonymousSuggestion[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as AnonymousSuggestion;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      onData(mergeWithLocal(list));
+    },
+    () => {
+      onData(mergeWithLocal([]));
+    }
+  );
+}
+
+export async function updateAnonymousSuggestionStatus(
+  suggestionId: string,
+  status: 'new' | 'reviewed',
+  isLocalOnly?: boolean
+): Promise<void> {
+  const local = loadLocalAnonymousSuggestions();
+  const updatedLocal = local.map((s) => (s.id === suggestionId ? { ...s, status } : s));
+  saveLocalAnonymousSuggestions(updatedLocal);
+  if (isLocalOnly) return;
+  try {
+    await updateDoc(doc(db, 'suggestions', suggestionId), { status });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `suggestions/${suggestionId}`);
+  }
+}
+
+export async function deleteAnonymousSuggestion(
+  suggestionId: string,
+  isLocalOnly?: boolean
+): Promise<void> {
+  const local = loadLocalAnonymousSuggestions().filter((s) => s.id !== suggestionId);
+  saveLocalAnonymousSuggestions(local);
+  if (isLocalOnly) return;
+  try {
+    await deleteDoc(doc(db, 'suggestions', suggestionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `suggestions/${suggestionId}`);
+  }
+}
+
+// =========================================================================
+// JOINED MEETUPS HELPER (FOR ACTIVITY & PERSONAL CALENDAR)
+// =========================================================================
+export async function getUserJoinedMeetupIds(uid: string, meetups: Meetup[]): Promise<string[]> {
+  if (!uid) return [];
+  const activeLive = meetups.filter((m) => !m.isSeedPreview && m.status === 'active');
+  const checks = await Promise.all(
+    activeLive.map(async (m) => {
+      if (m.userId === uid) return m.id;
+      try {
+        const snap = await getDoc(doc(db, 'meetups', m.id, 'attendees', uid));
+        return snap.exists() ? m.id : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+  return checks.filter((id): id is string => id !== null);
+}
+
+// =========================================================================
+// PRIVATE PERSONAL CALENDAR EVENTS (STRICTLY OWNER-ONLY)
+// =========================================================================
+function calendarStorageKey(uid: string): string {
+  return `unilife_calendar_events_${uid}`;
+}
+
+export function getLocalTodayISODate(dateObj: Date = new Date()): string {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function loadLocalCalendarEvents(uid: string): PersonalCalendarEvent[] {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return [];
+    const raw = localStorage.getItem(calendarStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((ev) => ev && typeof ev.id === 'string' && ev.userId === uid && typeof ev.date === 'string')
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCalendarEvents(uid: string, events: PersonalCalendarEvent[]): void {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return;
+    localStorage.setItem(calendarStorageKey(uid), JSON.stringify(events));
+  } catch {
+    // Ignore quota issues
+  }
+}
+
+export function subscribeUserCalendarEvents(
+  uid: string,
+  onData: (events: PersonalCalendarEvent[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'users', uid, 'calendarEvents'), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PersonalCalendarEvent[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as PersonalCalendarEvent;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      list.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+      saveLocalCalendarEvents(uid, list);
+      onData(list);
+    },
+    () => {
+      onData(loadLocalCalendarEvents(uid));
+    }
+  );
+}
+
+export async function saveUserCalendarEvent(
+  uid: string,
+  payload: {
+    id?: string;
+    title: string;
+    type: CalendarEventType;
+    date: string;
+    time?: string;
+    notes?: string;
+    completed?: boolean;
+  }
+): Promise<PersonalCalendarEvent> {
+  const safeId = (payload.id || `cal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 128);
+  const cleanTitle = payload.title.trim().slice(0, 120) || 'Evento académico';
+  const cleanType: CalendarEventType =
+    payload.type === 'Examen' || payload.type === 'Entrega de práctica'
+      ? payload.type
+      : 'Recordatorio';
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
+    ? payload.date
+    : getLocalTodayISODate();
+  const cleanTime = (payload.time || '').trim().slice(0, 10);
+  const cleanNotes = (payload.notes || '').trim().slice(0, 300);
+  const completed = Boolean(payload.completed);
+
+  const localEvent: PersonalCalendarEvent = {
+    id: safeId,
+    userId: uid,
+    title: cleanTitle,
+    type: cleanType,
+    date: cleanDate,
+    ...(cleanTime ? { time: cleanTime } : {}),
+    ...(cleanNotes ? { notes: cleanNotes } : {}),
+    completed,
+  };
+
+  const localList = loadLocalCalendarEvents(uid);
+  const nextLocal = [...localList.filter((e) => e.id !== safeId), localEvent].sort(
+    (a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '')
+  );
+  saveLocalCalendarEvents(uid, nextLocal);
+
+  const docRef = doc(db, 'users', uid, 'calendarEvents', safeId);
+  try {
+    const existingSnap = await getDoc(docRef);
+    const firestoreFields: Record<string, unknown> = {
+      title: cleanTitle,
+      type: cleanType,
+      date: cleanDate,
+      time: cleanTime,
+      notes: cleanNotes,
+      completed,
+      updatedAt: serverTimestamp(),
+    };
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, firestoreFields);
+    } else {
+      await setDoc(docRef, {
+        id: safeId,
+        userId: uid,
+        ...firestoreFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Fallback saved cleanly in localStorage
+  }
+
+  return localEvent;
+}
+
+export async function deleteUserCalendarEvent(uid: string, eventId: string): Promise<void> {
+  const nextLocal = loadLocalCalendarEvents(uid).filter((e) => e.id !== eventId);
+  saveLocalCalendarEvents(uid, nextLocal);
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'calendarEvents', eventId));
+  } catch {
+    // Ignore if only local
+  }
+}
+
+// =========================================================================
+// CAMPUS NO-CLASS NOTICES (MODERATOR MANAGED, GLOBAL VISIBILITY)
+// =========================================================================
+const CAMPUS_NOTICES_STORAGE_KEY = 'unilife_campus_no_class_notices';
+
+export function loadLocalCampusNotices(): NoClassNotice[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CAMPUS_NOTICES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((n) => n && typeof n.id === 'string' && typeof n.date === 'string' && typeof n.reason === 'string')
+      .sort((a, b) => b.date.localeCompare(a.date));
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCampusNotices(items: NoClassNotice[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CAMPUS_NOTICES_STORAGE_KEY, JSON.stringify(items.slice(0, 50)));
+  } catch {
+    // Ignore storage issues
+  }
+}
+
+function mergeCampusNotices(remote: NoClassNotice[]): NoClassNotice[] {
+  const local = loadLocalCampusNotices().filter((l) => l.isLocalOnly);
+  const byId = new Map<string, NoClassNotice>();
+  for (const r of remote) byId.set(r.id, r);
+  for (const l of local) {
+    if (!byId.has(l.id)) byId.set(l.id, l);
+  }
+  return Array.from(byId.values()).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function subscribeCampusNotices(
+  isModerator: boolean,
+  onData: (notices: NoClassNotice[]) => void
+): Unsubscribe {
+  const colRef = collection(db, 'campusNotices');
+  const q = isModerator ? colRef : query(colRef, where('isActive', '==', true));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: NoClassNotice[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as NoClassNotice;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      onData(mergeCampusNotices(list));
+    },
+    () => {
+      const local = loadLocalCampusNotices();
+      onData(isModerator ? local : local.filter((n) => n.isActive));
+    }
+  );
+}
+
+export async function upsertNoClassNotice(payload: {
+  id?: string;
+  date: string;
+  reason: string;
+  isActive?: boolean;
+  moderatorUid: string;
+}): Promise<NoClassNotice> {
+  const cleanReason = payload.reason.trim().slice(0, 240);
+  if (cleanReason.length < 3) {
+    throw new Error('Indica el motivo del día sin clases (mínimo 3 caracteres)');
+  }
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
+    ? payload.date
+    : getLocalTodayISODate();
+  const safeId = (payload.id || `nocl-${Date.now()}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 128);
+  const isActive = payload.isActive ?? true;
+
+  const docRef = doc(db, 'campusNotices', safeId);
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        date: cleanDate,
+        reason: cleanReason,
+        isActive,
+        moderatorUid: payload.moderatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: safeId,
+        date: cleanDate,
+        reason: cleanReason,
+        isActive,
+        moderatorUid: payload.moderatorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    const cleanLocal = loadLocalCampusNotices().filter((n) => n.id !== safeId);
+    saveLocalCampusNotices(cleanLocal);
+    return {
+      id: safeId,
+      date: cleanDate,
+      reason: cleanReason,
+      isActive,
+      moderatorUid: payload.moderatorUid,
+    };
+  } catch {
+    const localNotice: NoClassNotice = {
+      id: safeId,
+      date: cleanDate,
+      reason: cleanReason,
+      isActive,
+      moderatorUid: payload.moderatorUid,
+      isLocalOnly: true,
+    };
+    const nextLocal = [localNotice, ...loadLocalCampusNotices().filter((n) => n.id !== safeId)];
+    saveLocalCampusNotices(nextLocal);
+    return localNotice;
+  }
+}
+
+export async function toggleNoClassNoticeActive(
+  noticeId: string,
+  nextActive: boolean,
+  moderatorUid: string,
+  isLocalOnly?: boolean
+): Promise<void> {
+  const local = loadLocalCampusNotices();
+  if (local.some((n) => n.id === noticeId)) {
+    saveLocalCampusNotices(
+      local.map((n) => (n.id === noticeId ? { ...n, isActive: nextActive } : n))
+    );
+  }
+  if (isLocalOnly) return;
+  try {
+    await updateDoc(doc(db, 'campusNotices', noticeId), {
+      isActive: nextActive,
+      moderatorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `campusNotices/${noticeId}`);
+  }
+}
+
+export async function deleteNoClassNotice(noticeId: string, isLocalOnly?: boolean): Promise<void> {
+  saveLocalCampusNotices(loadLocalCampusNotices().filter((n) => n.id !== noticeId));
+  if (isLocalOnly) return;
+  try {
+    await deleteDoc(doc(db, 'campusNotices', noticeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `campusNotices/${noticeId}`);
+  }
+}
+
+// =========================================================================
+// ACADEMIC ALERTS & EXAM DATES (TAGGED BY UNIVERSITY DEGREE)
+// =========================================================================
+export async function createAcademicAlert(payload: {
+  title: string;
+  type: AcademicAlertType;
+  date: string;
+  degrees: string[];
+  centerId: CenterId;
+  subjectId?: string;
+  subjectName?: string;
+  description: string;
+  authorName: string;
+  userId: string;
+}): Promise<AcademicAlert> {
+  const id = `alert-${Date.now()}`;
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
+    ? payload.date
+    : getLocalTodayISODate();
+  const cleanDegrees = payload.degrees.filter(Boolean).slice(0, 10);
+  if (cleanDegrees.length === 0) {
+    throw new Error('Selecciona al menos una carrera o grado para este aviso');
+  }
+  const docData: Record<string, unknown> = {
+    id,
+    title: payload.title.trim().slice(0, 160),
+    type: payload.type,
+    date: cleanDate,
+    degrees: cleanDegrees,
+    centerId: payload.centerId,
+    description: payload.description.trim().slice(0, 600),
+    authorName: payload.authorName.trim().slice(0, 80) || 'Estudiante UCA',
+    userId: payload.userId,
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+  if (payload.subjectId?.trim()) docData.subjectId = payload.subjectId.trim().slice(0, 128);
+  if (payload.subjectName?.trim()) docData.subjectName = payload.subjectName.trim().slice(0, 120);
+
+  try {
+    await setDoc(doc(db, 'academicAlerts', id), docData);
+    return {
+      id,
+      title: String(docData.title),
+      type: payload.type,
+      date: cleanDate,
+      degrees: cleanDegrees,
+      centerId: payload.centerId,
+      subjectId: payload.subjectId,
+      subjectName: payload.subjectName,
+      description: String(docData.description),
+      authorName: String(docData.authorName),
+      userId: payload.userId,
+      status: 'active',
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `academicAlerts/${id}`);
+  }
+}
+
+// =========================================================================
+// COLLABORATION PROPOSALS (VISIBLE TO MODERATORS)
+// =========================================================================
+const COLLABORATIONS_STORAGE_KEY = 'unilife_collaborations';
+
+export function loadLocalCollaborations(): CollaborationProposal[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(COLLABORATIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((c) => c && typeof c.id === 'string' && typeof c.message === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCollaborations(items: CollaborationProposal[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(COLLABORATIONS_STORAGE_KEY, JSON.stringify(items.slice(0, 100)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function createCollaborationProposal(payload: {
+  message: string;
+  contact?: string;
+  isAuthenticated: boolean;
+}): Promise<void> {
+  const cleanMessage = payload.message.trim().slice(0, 1000);
+  if (cleanMessage.length < 5) {
+    throw new Error('Cuéntanos un poco más sobre tu propuesta (mínimo 5 caracteres)');
+  }
+  const cleanContact = (payload.contact || '').trim().slice(0, 120);
+  const id = `col-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  if (payload.isAuthenticated && auth.currentUser) {
+    try {
+      const docData: Record<string, unknown> = {
+        id,
+        message: cleanMessage,
+        status: 'new',
+        userId: auth.currentUser.uid,
+        createdAt: serverTimestamp(),
+      };
+      if (cleanContact) {
+        docData.contact = cleanContact;
+      }
+      await setDoc(doc(db, 'collaborations', id), docData);
+      return;
+    } catch {
+      // Fallback to localStorage below if offline/unverified
+    }
+  }
+
+  const existing = loadLocalCollaborations();
+  saveLocalCollaborations([
+    {
+      id,
+      message: cleanMessage,
+      ...(cleanContact ? { contact: cleanContact } : {}),
+      ...(auth.currentUser ? { userId: auth.currentUser.uid } : {}),
+      status: 'new',
+      createdAt: Date.now(),
+      isLocalOnly: true,
+    },
+    ...existing,
+  ]);
+}
+
+function collaborationMillis(item: CollaborationProposal): number {
+  const ts = item.createdAt as { toMillis?: () => number; seconds?: number } | number | undefined;
+  if (typeof ts === 'number') return ts;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /^col-(\d+)/.exec(item.id);
+  return match ? Number(match[1]) : 0;
+}
+
+export function subscribeCollaborations(
+  onData: (items: CollaborationProposal[]) => void
+): Unsubscribe {
+  const mergeWithLocal = (remote: CollaborationProposal[]) => {
+    const local = loadLocalCollaborations();
+    const byId = new Map<string, CollaborationProposal>();
+    for (const r of remote) byId.set(r.id, r);
+    for (const l of local) {
+      if (!byId.has(l.id)) byId.set(l.id, l);
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => collaborationMillis(b) - collaborationMillis(a)
+    );
+  };
+
+  return onSnapshot(
+    collection(db, 'collaborations'),
+    (snapshot) => {
+      const list: CollaborationProposal[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as CollaborationProposal;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      onData(mergeWithLocal(list));
+    },
+    () => {
+      onData(mergeWithLocal([]));
+    }
+  );
+}
+
+export async function updateCollaborationStatus(
+  collaborationId: string,
+  status: 'new' | 'reviewed',
+  isLocalOnly?: boolean
+): Promise<void> {
+  const local = loadLocalCollaborations();
+  const updatedLocal = local.map((c) => (c.id === collaborationId ? { ...c, status } : c));
+  saveLocalCollaborations(updatedLocal);
+  if (isLocalOnly) return;
+  try {
+    await updateDoc(doc(db, 'collaborations', collaborationId), { status });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `collaborations/${collaborationId}`);
+  }
+}
+
+export async function deleteCollaborationProposal(
+  collaborationId: string,
+  isLocalOnly?: boolean
+): Promise<void> {
+  const local = loadLocalCollaborations().filter((c) => c.id !== collaborationId);
+  saveLocalCollaborations(local);
+  if (isLocalOnly) return;
+  try {
+    await deleteDoc(doc(db, 'collaborations', collaborationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `collaborations/${collaborationId}`);
+  }
+}
+

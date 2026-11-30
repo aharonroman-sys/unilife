@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
+  ChevronDown,
   Compass,
   Flag,
   Heart,
@@ -13,6 +14,7 @@ import {
   Pencil,
   Plus,
   SearchX,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -45,6 +47,7 @@ import {
   updateHousingLocation,
 } from '../services/firestoreService';
 import type {
+  DeepLinkFocusTarget,
   HousingContact,
   HousingListing,
   ReportTargetCollection,
@@ -59,6 +62,8 @@ interface PisosSectionProps {
   userPrivate: UserPrivateInfo | null;
   isModerator: boolean;
   favorites: string[];
+  focusTarget?: DeepLinkFocusTarget | null;
+  onConsumeFocusTarget?: () => void;
   onToggleFavorite: (itemKey: string) => void;
   onRequireAuth: () => void;
   onReport: (col: ReportTargetCollection, id: string, title: string) => void;
@@ -72,6 +77,8 @@ export function PisosSection({
   userPrivate,
   isModerator,
   favorites,
+  focusTarget,
+  onConsumeFocusTarget,
   onToggleFavorite,
   onRequireAuth,
   onReport,
@@ -96,10 +103,21 @@ export function PisosSection({
   const [showMap, setShowMap] = useState(false);
   const [locatingSearch, setLocatingSearch] = useState(false);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const activeAdvancedFiltersCount =
+    (barrio !== 'Todos' ? 1 : 0) +
+    (maxBudget < 450 ? 1 : 0) +
+    (ritmo !== 'Todos' ? 1 : 0) +
+    (ambiente !== 'Todos' ? 1 : 0) +
+    (orden !== 'Todos' ? 1 : 0) +
+    otrosFilter.length +
+    selectedZones.length;
 
   const [revealedContacts, setRevealedContacts] = useState<Record<string, HousingContact | null>>({});
   const [loadingContactId, setLoadingContactId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [detailListing, setDetailListing] = useState<HousingListing | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   // Edit-location modal state
@@ -359,6 +377,26 @@ export function PisosSection({
     }, 2400);
   };
 
+  useEffect(() => {
+    if (!focusTarget || focusTarget.tab !== 'pisos') return;
+    const target = listings.find((l) => l.id === focusTarget.id);
+    if (target) {
+      setSubTab(target.type);
+      setBarrio('Todos');
+      setMaxBudget(450);
+      setRitmo('Todos');
+      setAmbiente('Todos');
+      setOrden('Todos');
+      setOtrosFilter([]);
+      setSelectedZones([]);
+      setSearchLocationInput('');
+      setSearchCenter(null);
+      setDetailListing(target);
+      window.setTimeout(() => handleFocusCard(target.id), 90);
+    }
+    onConsumeFocusTarget?.();
+  }, [focusTarget, listings, onConsumeFocusTarget]);
+
   const handleRevealContact = async (item: HousingListing) => {
     if (!user) {
       onRequireAuth();
@@ -434,15 +472,15 @@ export function PisosSection({
 
   return (
     <section aria-label="Pisos y compañeros en Algeciras">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
         <div>
           <p className="text-xs font-semibold text-[#2563EB] mb-1">
             Campus Bahía de Algeciras · Match de convivencia
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             Pisos y Compis en Algeciras
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
             Encuentra compañeros universitarios con tu mismo ritmo de estudio, orden y zona.
           </p>
         </div>
@@ -450,7 +488,7 @@ export function PisosSection({
         <button
           type="button"
           onClick={openPublishModal}
-          className="shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>{subTab === 'seeking' ? 'Publicar mi perfil' : 'Publicar habitación'}</span>
@@ -458,12 +496,12 @@ export function PisosSection({
       </div>
 
       {/* Segmented Switch + Sort */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
         <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200/70 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setSubTab('seeking')}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 sm:flex-initial min-h-[40px] px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
               subTab === 'seeking'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -474,7 +512,7 @@ export function PisosSection({
           <button
             type="button"
             onClick={() => setSubTab('offering')}
-            className={`flex-1 sm:flex-initial px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+            className={`flex-1 sm:flex-initial min-h-[40px] px-2.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
               subTab === 'offering'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
@@ -484,28 +522,30 @@ export function PisosSection({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <label htmlFor="pisos-sort" className="text-xs font-medium text-slate-500 whitespace-nowrap">
-            Ordenar por:
-          </label>
-          <select
-            id="pisos-sort"
-            value={sortBy}
-            onChange={(e) =>
-              setSortBy(e.target.value as 'compat' | 'budget-asc' | 'distance' | 'recent')
-            }
-            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          >
-            {searchCenter && <option value="distance">Más cercanos</option>}
-            <option value="compat">Mayor compatibilidad</option>
-            <option value="budget-asc">Menor precio</option>
-            <option value="recent">Más recientes</option>
-          </select>
+        <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial">
+            <label htmlFor="pisos-sort" className="text-xs font-medium text-slate-500 whitespace-nowrap">
+              Ordenar:
+            </label>
+            <select
+              id="pisos-sort"
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(e.target.value as 'compat' | 'budget-asc' | 'distance' | 'recent')
+              }
+              className="flex-1 sm:flex-initial min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            >
+              {searchCenter && <option value="distance">Más cercanos</option>}
+              <option value="compat">Mayor compatibilidad</option>
+              <option value="budget-asc">Menor precio</option>
+              <option value="recent">Más recientes</option>
+            </select>
+          </div>
 
           <button
             type="button"
             onClick={() => setShowMap((prev) => !prev)}
-            className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
               showMap
                 ? 'bg-[#2563EB] text-white border-[#2563EB]'
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -518,8 +558,8 @@ export function PisosSection({
       </div>
 
       {/* Filters & Perimeter Search Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-6 space-y-4">
-        <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 mb-5 sm:mb-6 space-y-3 sm:space-y-4">
+        <div className="bg-slate-50/80 border border-slate-200/80 rounded-xl p-2.5 sm:p-3">
           <div className="flex flex-col lg:flex-row lg:items-end gap-2.5">
             <div className="flex-1 min-w-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -555,7 +595,7 @@ export function PisosSection({
                   id="pisos-radius"
                   value={radiusKm}
                   onChange={(e) => setRadiusKm(Number(e.target.value))}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                  className="w-full min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
                 >
                   {PERIMETER_OPTIONS_KM.map((km) => (
                     <option key={km} value={km}>
@@ -569,7 +609,7 @@ export function PisosSection({
                 type="button"
                 onClick={handleSearchCurrentGps}
                 disabled={locatingSearch}
-                className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
               >
                 <Compass className="w-4 h-4 text-[#2563EB]" />
                 <span>{locatingSearch ? 'Ubicando...' : 'Mi ubicación'}</span>
@@ -579,7 +619,7 @@ export function PisosSection({
                 <button
                   type="button"
                   onClick={clearLocationSearch}
-                  className="px-3 py-2 rounded-xl bg-slate-200/70 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                  className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-200/70 hover:bg-slate-200 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Quitar zona</span>
@@ -597,6 +637,29 @@ export function PisosSection({
           )}
         </div>
 
+        <button
+          type="button"
+          onClick={() => setMobileFiltersOpen((prev) => !prev)}
+          aria-expanded={mobileFiltersOpen}
+          className="md:hidden w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" />
+            <span>Filtros de barrio, presupuesto y convivencia</span>
+            {activeAdvancedFiltersCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-[#2563EB] text-white text-[10px] font-bold tabular-nums">
+                {activeAdvancedFiltersCount}
+              </span>
+            )}
+          </span>
+          <ChevronDown
+            className={`w-4 h-4 text-slate-400 transition-transform ${
+              mobileFiltersOpen ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        <div className={`${mobileFiltersOpen ? 'block' : 'hidden md:block'} space-y-4`}>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-500 mb-1">Barrio</label>
@@ -725,10 +788,11 @@ export function PisosSection({
           <button
             type="button"
             onClick={resetFilters}
-            className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
+            className="min-h-[36px] text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
           >
             Restablecer filtros
           </button>
+        </div>
         </div>
       </div>
 
@@ -800,7 +864,7 @@ export function PisosSection({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((item) => {
             const compat = userProfile?.habits
               ? computeCompatibility(userProfile.habits, item.habits)
@@ -869,21 +933,25 @@ export function PisosSection({
                       type="button"
                       onClick={() => onToggleFavorite(`housing:${item.id}`)}
                       aria-label="Guardar en favoritos"
-                      className={`p-1.5 rounded-lg bg-slate-900/75 backdrop-blur-xs cursor-pointer transition-colors ${
+                      className={`min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg bg-slate-900/75 backdrop-blur-xs cursor-pointer transition-colors ${
                         favorites.includes(`housing:${item.id}`)
                           ? 'text-rose-400'
                           : 'text-white/85 hover:text-rose-300'
                       }`}
                     >
                       <Heart
-                        className={`w-3.5 h-3.5 ${
+                        className={`w-4 h-4 ${
                           favorites.includes(`housing:${item.id}`) ? 'fill-current' : ''
                         }`}
                       />
                     </button>
                   </div>
 
-                  <div className="absolute bottom-3 left-4 right-4 text-white">
+                  <button
+                    type="button"
+                    onClick={() => setDetailListing(item)}
+                    className="absolute bottom-3 left-4 right-4 text-left text-white cursor-pointer group"
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs text-blue-200 font-medium mb-0.5">
                       <span className="truncate">{item.barrio}</span>
                       <span className="font-bold text-white tabular-nums shrink-0">
@@ -891,15 +959,15 @@ export function PisosSection({
                         {item.budget}€/mes
                       </span>
                     </div>
-                    <h2 className="font-display font-bold text-base leading-snug truncate">
+                    <h2 className="font-display font-bold text-base leading-snug truncate group-hover:underline">
                       {item.type === 'offering' && item.title
                         ? item.title
                         : `${item.name}, ${item.age} años`}
                     </h2>
-                  </div>
+                  </button>
                 </div>
 
-                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span className="truncate">
@@ -967,7 +1035,7 @@ export function PisosSection({
                         <span>Inicia sesión para ver contacto</span>
                       </button>
                     ) : contact ? (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <a
                           href={
                             contact.whatsapp
@@ -978,7 +1046,7 @@ export function PisosSection({
                           }
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                          className={`min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
                           }`}
                         >
@@ -993,7 +1061,7 @@ export function PisosSection({
                           }
                           target="_blank"
                           rel="noopener noreferrer"
-                          className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                          className={`min-h-[40px] py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                             !contact.instagram ? 'opacity-40 pointer-events-none' : ''
                           }`}
                         >
@@ -1099,7 +1167,7 @@ export function PisosSection({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
                   <input
@@ -1125,7 +1193,7 @@ export function PisosSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Facultad / Grado
@@ -1235,7 +1303,7 @@ export function PisosSection({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">
                     Ritmo
@@ -1304,7 +1372,7 @@ export function PisosSection({
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     WhatsApp (con prefijo)
@@ -1374,6 +1442,195 @@ export function PisosSection({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Housing Detail Modal (Deep-Link / Quick View) */}
+      <Modal
+        isOpen={Boolean(detailListing)}
+        onClose={() => setDetailListing(null)}
+        maxWidthClass="max-w-lg"
+        title={
+          detailListing
+            ? detailListing.type === 'offering' && detailListing.title
+              ? detailListing.title
+              : `${detailListing.name}, ${detailListing.age} años`
+            : 'Detalle del anuncio'
+        }
+      >
+        {detailListing && (() => {
+          const compat = userProfile?.habits
+            ? computeCompatibility(userProfile.habits, detailListing.habits)
+            : null;
+          const contact = revealedContacts[detailListing.id];
+          const hasPhoto = Boolean(detailListing.photo && !brokenImages[detailListing.id]);
+          const isFav = favorites.includes(`housing:${detailListing.id}`);
+
+          return (
+            <div className="p-4 sm:p-5 space-y-4">
+              {hasPhoto && (
+                <img
+                  src={detailListing.photo}
+                  alt={detailListing.title || detailListing.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-52 object-cover rounded-xl border border-slate-200"
+                />
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-1 rounded-md bg-blue-500/12 text-[#2563EB]">
+                    {detailListing.type === 'seeking' ? 'Buscando piso' : 'Habitación libre'}
+                  </span>
+                  <span className="text-slate-600">{detailListing.barrio}</span>
+                </div>
+                <span className="text-sm font-extrabold text-slate-900 tabular-nums">
+                  {detailListing.type === 'seeking' ? 'Máx ' : ''}
+                  {detailListing.budget}€/mes
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-800">
+                    {detailListing.name} · {detailListing.age} años
+                  </span>
+                  <FacultyBadge faculty={detailListing.authorFaculty || detailListing.faculty} compact />
+                </div>
+                {compat !== null && (
+                  <span
+                    className={`font-bold tabular-nums ${
+                      compat >= 80
+                        ? 'text-emerald-600'
+                        : compat >= 65
+                        ? 'text-[#2563EB]'
+                        : 'text-amber-600'
+                    }`}
+                  >
+                    {compat}% match contigo
+                  </span>
+                )}
+              </div>
+
+              {detailListing.locationName && (
+                <p className="text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <span>{detailListing.locationName}</span>
+                </p>
+              )}
+
+              <p className="text-sm text-slate-700 leading-relaxed">{detailListing.bio}</p>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+                <p>
+                  <strong className="text-slate-900">Convivencia:</strong>{' '}
+                  {detailListing.habits?.ritmo} · {detailListing.habits?.ambiente} · Orden{' '}
+                  {detailListing.habits?.orden}
+                </p>
+                {detailListing.habits?.otros && detailListing.habits.otros.length > 0 && (
+                  <p className="text-slate-500">{detailListing.habits.otros.join(' · ')}</p>
+                )}
+              </div>
+
+              {!user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailListing(null);
+                    onRequireAuth();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Inicia sesión para ver contacto</span>
+                </button>
+              ) : contact ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={
+                      contact.whatsapp
+                        ? `https://wa.me/${contact.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                            `¡Hola ${detailListing.name}! Te escribo desde UniLife Algeciras por tu anuncio de piso.`
+                          )}`
+                        : '#'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
+                    }`}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{contact.whatsapp ? 'WhatsApp' : 'Sin WhatsApp'}</span>
+                  </a>
+                  <a
+                    href={
+                      contact.instagram
+                        ? `https://instagram.com/${contact.instagram.replace('@', '')}`
+                        : '#'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      !contact.instagram ? 'opacity-40 pointer-events-none' : ''
+                    }`}
+                  >
+                    <span>{contact.instagram ? `@${contact.instagram}` : 'Sin IG'}</span>
+                  </a>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={loadingContactId === detailListing.id}
+                  onClick={() => void handleRevealContact(detailListing)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {loadingContactId === detailListing.id
+                      ? 'Cargando contacto...'
+                      : 'Ver WhatsApp e Instagram'}
+                  </span>
+                </button>
+              )}
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(`housing:${detailListing.id}`)}
+                    className={`text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                      isFav ? 'text-rose-500' : 'text-slate-500 hover:text-rose-500'
+                    }`}
+                  >
+                    <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                    <span>{isFav ? 'Guardado' : 'Favorito'}</span>
+                  </button>
+                  {user && !detailListing.isSeedPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = detailListing;
+                        setDetailListing(null);
+                        onReport('housing', t.id, t.title || `${t.name} (${t.barrio})`);
+                      }}
+                      className="text-xs font-semibold text-slate-400 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Reportar</span>
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailListing(null)}
+                  className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </section>
   );

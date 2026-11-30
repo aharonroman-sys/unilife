@@ -1,34 +1,61 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowRight,
+  Bell,
   BookOpen,
+  Calendar,
+  CalendarOff,
   Car,
+  Check,
+  CheckCircle2,
+  Copy,
   Crown,
   ExternalLink,
   Flame,
   GraduationCap,
+  Handshake,
   Heart,
   Home,
+  Instagram,
+  Lock,
+  Mail,
   MapPin,
   Medal,
+  MessageSquare,
   PartyPopper,
+  Pencil,
+  Send,
   Sparkles,
   Ticket,
   Trophy,
   Users,
 } from 'lucide-react';
 import { PARTY_EVENTS } from '../data/campusData';
+import {
+  doesAcademicItemMatchDegree,
+  formatDegreeShortLabel,
+  resolveItemDegrees,
+} from '../lib/faculty';
 import { CREDIT_REWARDS, getActivityRankInfo, SEEDED_ITEM_IDS } from '../lib/ranks';
+import {
+  createAnonymousSuggestion,
+  createCollaborationProposal,
+  getLocalTodayISODate,
+  setUserCreditsDirect,
+} from '../services/firestoreService';
 import type {
+  AcademicAlert,
   AppFocusMode,
   CarpoolRide,
+  DeepLinkFocusTarget,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
   Meetup,
   NavTab,
+  NoClassNotice,
   StudyNote,
   Subject,
   SubjectReview,
@@ -36,6 +63,7 @@ import type {
   UserProfile,
 } from '../types/unilife';
 import { FacultyBadge } from './FacultyBadge';
+import { Modal } from './Modal';
 import {
   getStudyFacultyLabel,
   getStudyFacultyThemeKey,
@@ -47,8 +75,11 @@ interface PortadaSectionProps {
   onChangeFocusMode: (mode: AppFocusMode) => void;
   user: User | null;
   userProfile: UserProfile | null;
+  isModerator?: boolean;
   displayCredits: number;
   leaderboard: LeaderboardEntry[];
+  noClassNotices?: NoClassNotice[];
+  academicAlerts?: AcademicAlert[];
   housing: HousingListing[];
   subjects: Subject[];
   reviews: SubjectReview[];
@@ -60,7 +91,9 @@ interface PortadaSectionProps {
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenTarget?: (target: Omit<DeepLinkFocusTarget, 'nonce'>) => void;
   onOpenAuth: () => void;
+  onNotify?: (msg: string, type?: 'success' | 'error' | 'info' | 'penalty') => void;
 }
 
 type ModeTitleAnimPhase = 'idle' | 'erasing' | 'writing' | 'done';
@@ -199,13 +232,41 @@ function PartyPenSvg() {
   );
 }
 
+const SEED_CREDITS_STORAGE_KEY = 'unilife_seed_credits_overrides';
+
+function loadSeedCreditOverrides(): Record<string, number> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(SEED_CREDITS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatShortAlertDate(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return isoDate;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString('es-ES', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
 export function PortadaSection({
   focusMode,
   onChangeFocusMode,
   user,
   userProfile,
+  isModerator = false,
   displayCredits,
   leaderboard,
+  noClassNotices = [],
+  academicAlerts = [],
   housing,
   subjects,
   reviews,
@@ -217,7 +278,9 @@ export function PortadaSection({
   favorites,
   onToggleFavorite,
   onNavigate,
+  onOpenTarget,
   onOpenAuth,
+  onNotify,
 }: PortadaSectionProps) {
   const prevFocusModeRef = useRef<AppFocusMode>(focusMode);
   const [animPhase, setAnimPhase] = useState<ModeTitleAnimPhase>(
@@ -227,7 +290,31 @@ export function PortadaSection({
   const [studyKey, setStudyKey] = useState(0);
   const [showAllRanking, setShowAllRanking] = useState(false);
 
-  const studyFacultyKey = getStudyFacultyThemeKey(userProfile?.faculty);
+  // Moderator ranking points editor state
+  const [seedCreditOverrides, setSeedCreditOverrides] = useState<Record<string, number>>(
+    loadSeedCreditOverrides
+  );
+  const [editingStudentKey, setEditingStudentKey] = useState<string | null>(null);
+  const [editPointsMode, setEditPointsMode] = useState<'add' | 'subtract' | 'set'>('add');
+  const [editPointsValue, setEditPointsValue] = useState<number>(15);
+  const [savingPoints, setSavingPoints] = useState(false);
+
+  // Anonymous Suggestion Box state
+  const [suggestionText, setSuggestionText] = useState('');
+  const [sendingSuggestion, setSendingSuggestion] = useState(false);
+  const [suggestionSent, setSuggestionSent] = useState(false);
+
+  // Collaboration Modal state
+  const [collabModalOpen, setCollabModalOpen] = useState(false);
+  const [collabMessage, setCollabMessage] = useState('');
+  const [collabContact, setCollabContact] = useState('');
+  const [sendingCollab, setSendingCollab] = useState(false);
+  const [collabSent, setCollabSent] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const userDegree = (userProfile?.degree || '').trim();
+  const hasSelectedDegree = Boolean(userDegree);
+  const studyFacultyKey = getStudyFacultyThemeKey(userDegree || userProfile?.faculty);
   const studyFacultyLabel = getStudyFacultyLabel(studyFacultyKey);
 
   useEffect(() => {
@@ -266,9 +353,43 @@ export function PortadaSection({
     }
   }, [studyFacultyKey, focusMode]);
 
+  const activeAcademicAlerts = academicAlerts
+    .filter((a) => a.status === 'active')
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const filteredAlerts = user
+    ? hasSelectedDegree
+      ? activeAcademicAlerts.filter((a) =>
+          doesAcademicItemMatchDegree(userDegree, a.degrees, subjects, a.subjectId)
+        )
+      : []
+    : activeAcademicAlerts.slice(0, 4);
+
   const activeHousing = housing.filter((h) => h.status === 'active').slice(0, 3);
-  const activeNotes = notes.filter((n) => n.status === 'active').slice(0, 3);
-  const activeReviews = reviews.filter((r) => r.status === 'active').slice(0, 2);
+  const activeNotes = (
+    user
+      ? hasSelectedDegree
+        ? notes.filter(
+            (n) =>
+              n.status === 'active' &&
+              doesAcademicItemMatchDegree(userDegree, n.degrees, subjects, n.subjectId)
+          )
+        : []
+      : notes.filter((n) => n.status === 'active')
+  ).slice(0, 4);
+
+  const activeReviews = (
+    user
+      ? hasSelectedDegree
+        ? reviews.filter(
+            (r) =>
+              r.status === 'active' &&
+              doesAcademicItemMatchDegree(userDegree, r.degrees, subjects, r.subjectId)
+          )
+        : []
+      : reviews.filter((r) => r.status === 'active')
+  ).slice(0, 3);
   const activeMeetups = meetups.filter((m) => m.status === 'active');
   const studyMeetups = activeMeetups
     .filter((m) => m.category === 'Grupo de estudio')
@@ -448,6 +569,9 @@ export function PortadaSection({
     if (student.isRealAccount && student.uid && !authoritativeUids.has(student.uid)) {
       student.credits = computedByUid.get(student.uid) || 0;
     }
+    if (!student.isRealAccount && typeof seedCreditOverrides[student.key] === 'number') {
+      student.credits = Math.max(0, Math.round(seedCreditOverrides[student.key]));
+    }
   }
 
   const rankedStudents = Array.from(rankingMap.values()).sort((a, b) => {
@@ -465,11 +589,187 @@ export function PortadaSection({
   const selfRankEntry = selfRankIndex >= 0 ? rankedStudents[selfRankIndex] : null;
   const showPinnedSelfRow = selfRankEntry !== null && selfRankIndex >= visibleCount;
 
+  const editingStudent = editingStudentKey
+    ? rankedStudents.find((s) => s.key === editingStudentKey) || null
+    : null;
+
+  const computedPreviewCredits = (() => {
+    if (!editingStudent) return 0;
+    const base = editingStudent.credits;
+    const amt = Math.max(0, Math.round(Number(editPointsValue) || 0));
+    if (editPointsMode === 'add') return Math.min(100000, base + amt);
+    if (editPointsMode === 'subtract') return Math.max(0, base - amt);
+    return Math.min(100000, amt);
+  })();
+
+  const openPointsEditor = (studentKey: string) => {
+    setEditingStudentKey(studentKey);
+    setEditPointsMode('add');
+    setEditPointsValue(15);
+  };
+
+  const handleSaveStudentPoints = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || !isModerator) return;
+    setSavingPoints(true);
+    try {
+      if (editingStudent.isRealAccount && editingStudent.uid) {
+        const updated = await setUserCreditsDirect({
+          targetUid: editingStudent.uid,
+          nextCredits: computedPreviewCredits,
+          fallbackProfile: {
+            name: editingStudent.name,
+            faculty: editingStudent.faculty,
+          },
+        });
+        onNotify?.(
+          `Puntos de ${editingStudent.name} actualizados a ${updated} cr. en tiempo real`,
+          'success'
+        );
+      } else {
+        const nextOverrides = {
+          ...seedCreditOverrides,
+          [editingStudent.key]: computedPreviewCredits,
+        };
+        setSeedCreditOverrides(nextOverrides);
+        try {
+          localStorage.setItem(SEED_CREDITS_STORAGE_KEY, JSON.stringify(nextOverrides));
+        } catch {
+          // Ignore storage issues
+        }
+        onNotify?.(
+          `Puntos de ${editingStudent.name} actualizados a ${computedPreviewCredits} cr.`,
+          'success'
+        );
+      }
+      setEditingStudentKey(null);
+    } catch {
+      onNotify?.('No se pudieron actualizar los puntos del estudiante', 'error');
+    } finally {
+      setSavingPoints(false);
+    }
+  };
+
+  const handleOpenDeepLink = (target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
+    if (onOpenTarget) {
+      onOpenTarget(target);
+    } else {
+      onNavigate(target.tab);
+    }
+  };
+
+  const makeCardKeyHandler =
+    (target: Omit<DeepLinkFocusTarget, 'nonce'>) => (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleOpenDeepLink(target);
+      }
+    };
+
+  const handleSubmitSuggestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (suggestionText.trim().length < 5) {
+      onNotify?.('Escribe al menos 5 caracteres en tu sugerencia', 'error');
+      return;
+    }
+    setSendingSuggestion(true);
+    try {
+      await createAnonymousSuggestion(suggestionText, Boolean(user));
+      setSuggestionText('');
+      setSuggestionSent(true);
+      onNotify?.('Sugerencia anónima enviada correctamente', 'success');
+      window.setTimeout(() => setSuggestionSent(false), 6000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo enviar tu sugerencia';
+      onNotify?.(msg, 'error');
+    } finally {
+      setSendingSuggestion(false);
+    }
+  };
+
+  const handleOpenCollabModal = () => {
+    setCollabSent(false);
+    setCopiedEmail(false);
+    setCollabModalOpen(true);
+  };
+
+  const handleSubmitCollab = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (collabMessage.trim().length < 5) {
+      onNotify?.('Cuéntanos un poco más sobre tu propuesta (mínimo 5 caracteres)', 'error');
+      return;
+    }
+    setSendingCollab(true);
+    try {
+      await createCollaborationProposal({
+        message: collabMessage,
+        contact: collabContact,
+        isAuthenticated: Boolean(user),
+      });
+      setCollabMessage('');
+      setCollabContact('');
+      setCollabSent(true);
+      onNotify?.('¡Propuesta de colaboración enviada! Gracias por aportar', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo enviar tu propuesta';
+      onNotify?.(msg, 'error');
+    } finally {
+      setSendingCollab(false);
+    }
+  };
+
+  const handleCopyCollabEmail = async () => {
+    try {
+      await navigator.clipboard.writeText('unilifealgeciras@gmail.com');
+      setCopiedEmail(true);
+      onNotify?.('Correo copiado al portapapeles', 'success');
+      window.setTimeout(() => setCopiedEmail(false), 3000);
+    } catch {
+      onNotify?.('Copia manualmente: unilifealgeciras@gmail.com', 'info');
+    }
+  };
+
+  const todayISO = getLocalTodayISODate();
+  const todayNoClassNotice =
+    noClassNotices.find((n) => n.isActive && n.date === todayISO) || null;
+  const formattedTodayNoticeDate = todayNoClassNotice
+    ? new Date().toLocaleDateString('es-ES', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+      })
+    : '';
+
   return (
-    <section aria-label="Portada UniLife Algeciras" className="space-y-8">
+    <section aria-label="Portada UniLife Algeciras" className="space-y-5 sm:space-y-8">
+      {todayNoClassNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-2xl border border-rose-200 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/55 px-4 sm:px-5 py-3.5 sm:py-4 flex items-start gap-3 shadow-sm animate-fade-in"
+        >
+          <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-500/20 border border-rose-200 dark:border-rose-500/35 flex items-center justify-center shrink-0">
+            <CalendarOff className="w-5 h-5 text-rose-600 dark:text-rose-300" />
+          </div>
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display font-bold text-sm sm:text-base text-rose-900 dark:text-rose-100">
+                Hoy no hay clases en el campus
+              </span>
+              <span className="text-[11px] font-semibold capitalize px-2 py-0.5 rounded-lg bg-rose-100/90 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200">
+                {formattedTodayNoticeDate}
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
+              <strong className="font-semibold">Motivo:</strong> {todayNoClassNotice.reason}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Hero Banner */}
       <div
-        className={`relative overflow-hidden theme-card rounded-2xl border p-6 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-6 ${
+        className={`relative overflow-hidden theme-card rounded-2xl border p-4 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6 ${
           isParty ? 'party-hero-box animate-party-hero' : `${studyHeroClass} animate-party-hero`
         }`}
       >
@@ -541,8 +841,8 @@ export function PortadaSection({
 
         <div className="relative z-10 space-y-2.5 max-w-2xl">
           {/* Animated Mode Title Strip: Eraser wipes "Modo Study", Pen rewrites "Modo Party" */}
-          <div className="flex flex-wrap items-center gap-2.5 min-h-[34px]">
-            <div className="relative inline-flex items-center min-w-[146px] h-8">
+          <div className="flex flex-wrap items-center gap-2 min-h-[32px]">
+            <div className="relative inline-flex items-center min-w-0 max-w-full min-h-[32px]">
               {focusMode === 'study' && (
                 <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${studyAccentText}`}>
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -595,8 +895,8 @@ export function PortadaSection({
           <h1
             className={
               isParty
-                ? 'font-party text-2xl sm:text-3xl font-bold tracking-wide text-slate-900'
-                : 'font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900'
+                ? 'font-party text-xl sm:text-3xl font-bold tracking-wide text-slate-900 leading-tight'
+                : 'font-display text-xl sm:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight'
             }
           >
             {isParty
@@ -627,11 +927,11 @@ export function PortadaSection({
           )}
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="relative z-10 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 shrink-0 w-full lg:w-auto">
           <button
             type="button"
             onClick={() => onChangeFocusMode(focusMode === 'study' ? 'party' : 'study')}
-            className={`px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-all ${
+            className={`w-full sm:w-auto min-h-[42px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-all ${
               isParty
                 ? 'border-amber-300 bg-white/80 hover:bg-white text-slate-900 font-party'
                 : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800'
@@ -653,7 +953,7 @@ export function PortadaSection({
           <button
             type="button"
             onClick={() => onNavigate(focusMode === 'study' ? 'academia' : 'quedadas')}
-            className={`px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-all ${
+            className={`w-full sm:w-auto min-h-[42px] px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-all ${
               isParty
                 ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 shadow-md font-party tracking-wide'
                 : 'bg-[#2563EB] hover:bg-blue-700'
@@ -662,6 +962,205 @@ export function PortadaSection({
             <span>{focusMode === 'study' ? 'Explorar Academia' : 'Ver Quedadas'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
+        </div>
+      </div>
+
+      {/* Discreet CTA if logged-in user hasn't picked their degree yet */}
+      {user && !hasSelectedDegree && (
+        <div className="theme-card rounded-2xl border border-blue-200/80 dark:border-blue-500/35 bg-blue-50/70 dark:bg-blue-950/35 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-blue-500/12 border border-blue-500/25 flex items-center justify-center shrink-0">
+              <GraduationCap className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-slate-900">
+                Personaliza tus notificaciones y apuntes por carrera
+              </p>
+              <p className="text-xs text-slate-600">
+                Selecciona tu grado universitario en <strong className="font-semibold">Mi Perfil → Hábitos y contacto</strong> para mostrar aquí solo los exámenes, avisos y apuntes de tu carrera.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('perfil')}
+            className={`px-3.5 py-2 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer transition-all ${
+              isParty
+                ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 font-party tracking-wide shadow-sm'
+                : studyAccentBg
+            }`}
+          >
+            <span>Elegir carrera</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Academic Notifications & Exam Dates filtered strictly by user degree */}
+      <div
+        className={`relative overflow-hidden theme-card rounded-2xl border p-4 sm:p-5 ${
+          isParty ? 'party-card-box animate-party-hero' : studyCardClass
+        }`}
+      >
+        {isParty ? (
+          <PartyCardConfetti burstKey={burstKey} seed={3} />
+        ) : (
+          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={3} />
+        )}
+
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  className={
+                    isParty
+                      ? 'font-party font-bold text-lg sm:text-xl text-slate-900 inline-flex items-center gap-2'
+                      : 'font-display font-bold text-base sm:text-lg text-slate-900 inline-flex items-center gap-2'
+                  }
+                >
+                  <Bell className={`w-4 h-4 ${isParty ? 'text-pink-500' : studyAccentText}`} />
+                  <span>Notificaciones académicas y exámenes</span>
+                </h2>
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${
+                    isParty
+                      ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-400/50'
+                      : studyAccentPill
+                  }`}
+                >
+                  {hasSelectedDegree
+                    ? formatDegreeShortLabel(userDegree)
+                    : user
+                    ? 'Sin grado elegido'
+                    : 'Vista campus'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {hasSelectedDegree
+                  ? `Mostrando únicamente convocatorias, entregas y exámenes de ${userDegree}.`
+                  : user
+                  ? 'Elige tu titulación en Mi Perfil para filtrar automáticamente los avisos de tus asignaturas.'
+                  : 'Inicia sesión y selecciona tu grado para ver solo las notificaciones de tu carrera.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate(user && !hasSelectedDegree ? 'perfil' : 'academia')}
+              className={`text-xs font-semibold hover:underline cursor-pointer shrink-0 self-start sm:self-auto ${
+                isParty ? 'text-pink-600 dark:text-amber-300' : studyAccentText
+              }`}
+            >
+              {user && !hasSelectedDegree ? 'Configurar carrera en Mi Perfil' : 'Ir a Academia'}
+            </button>
+          </div>
+
+          {user && !hasSelectedDegree ? (
+            <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-slate-700 bg-white/70 dark:bg-slate-900/45 px-4 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs text-slate-600">
+                No mostramos avisos de otras titulaciones para evitar ruido. Indica tu carrera en{' '}
+                <strong className="font-semibold">Mi Perfil</strong> para activar tu tablón académico personalizado.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigate('perfil')}
+                className="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold shrink-0 self-start sm:self-auto cursor-pointer"
+              >
+                Ir a Mi Perfil
+              </button>
+            </div>
+          ) : filteredAlerts.length === 0 ? (
+            <div className="rounded-xl border border-slate-200/80 bg-white/75 dark:bg-slate-900/45 px-4 py-4 text-xs text-slate-500">
+              No hay exámenes ni avisos académicos pendientes para <strong>{userDegree}</strong> en este momento.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredAlerts.map((alert) => {
+                const resolvedDegrees = resolveItemDegrees(
+                  alert.degrees,
+                  subjects,
+                  alert.subjectId
+                );
+                const degreeChip = hasSelectedDegree
+                  ? formatDegreeShortLabel(userDegree)
+                  : resolvedDegrees[0]
+                  ? formatDegreeShortLabel(resolvedDegrees[0])
+                  : '';
+                const subjectLabel =
+                  alert.subjectName ||
+                  (alert.subjectId ? findSubjectName(alert.subjectId) : 'Asignatura UCA');
+                const handleAlertClick = () => {
+                  if (alert.subjectId) {
+                    handleOpenDeepLink({
+                      tab: 'academia',
+                      kind: 'subject',
+                      id: alert.subjectId,
+                      subjectId: alert.subjectId,
+                    });
+                  } else {
+                    onNavigate('academia');
+                  }
+                };
+
+                return (
+                  <article
+                    key={alert.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={handleAlertClick}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleAlertClick();
+                      }
+                    }}
+                    className={`rounded-xl border p-3.5 space-y-2 cursor-pointer hover:-translate-y-0.5 hover:shadow-sm transition-all ${
+                      isParty
+                        ? 'border-amber-200/80 bg-white/80 dark:bg-slate-900/55'
+                        : 'border-slate-200/85 bg-white/85 dark:bg-slate-900/50'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                            alert.type === 'examen'
+                              ? 'bg-rose-500/12 text-rose-600 dark:text-rose-300'
+                              : 'bg-blue-500/12 text-[#2563EB] dark:text-blue-300'
+                          }`}
+                        >
+                          {alert.type === 'examen' ? 'Examen' : 'Aviso académico'}
+                        </span>
+                        {degreeChip && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                            {degreeChip}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1 tabular-nums">
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        <span>{formatShortAlertDate(alert.date)}</span>
+                      </span>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <h3 className="font-bold text-sm text-slate-900 leading-snug">
+                        {alert.title}
+                      </h3>
+                      <p className="text-[11px] font-semibold text-slate-500">
+                        {subjectLabel} · {alert.authorName}
+                      </p>
+                    </div>
+
+                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      {alert.description}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -685,42 +1184,94 @@ export function PortadaSection({
                 </button>
               </div>
               <div className="space-y-3">
-                {activeNotes.map((note, idx) => {
-                  const favKey = `notes:${note.id}`;
-                  const isFav = favorites.includes(favKey);
-                  return (
-                    <article
-                      key={`${note.id}-${studyKey}`}
-                      className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 flex items-start justify-between gap-3`}
+                {user && !hasSelectedDegree ? (
+                  <div className={`theme-card ${studyCardClass} rounded-2xl border p-5 space-y-2.5`}>
+                    <p className="text-xs font-semibold text-slate-700">
+                      Selecciona tu carrera en Mi Perfil para ver aquí únicamente los apuntes recientes de tu grado.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('perfil')}
+                      className="px-3 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
                     >
-                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 1} />
-                      <div className="relative z-10 min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-500/12 text-[#2563EB]">
-                            {note.type}
-                          </span>
-                          <FacultyBadge faculty={note.authorFaculty} compact />
-                        </div>
-                        <h3 className="font-bold text-sm text-slate-900 truncate">{note.title}</h3>
-                        <p className="text-xs text-slate-500 truncate">
-                          {findSubjectName(note.subjectId)} · Por {note.author}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onToggleFavorite(favKey)}
-                        aria-label="Guardar apunte en favoritos"
-                        className={`relative z-10 p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
-                          isFav
-                            ? 'bg-rose-500/12 border-rose-500/30 text-rose-500'
-                            : 'border-slate-200 text-slate-400 hover:text-rose-500'
-                        }`}
+                      Elegir carrera
+                    </button>
+                  </div>
+                ) : activeNotes.length === 0 ? (
+                  <div className={`theme-card ${studyCardClass} rounded-2xl border p-5 space-y-2.5`}>
+                    <p className="text-xs text-slate-600">
+                      Todavía no hay apuntes recientes para <strong>{userDegree}</strong>. ¡Sé el primero en compartir uno en Academia!
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('academia')}
+                      className="px-3 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Subir apuntes
+                    </button>
+                  </div>
+                ) : (
+                  activeNotes.map((note, idx) => {
+                    const favKey = `notes:${note.id}`;
+                    const isFav = favorites.includes(favKey);
+                    const noteDegrees = resolveItemDegrees(note.degrees, subjects, note.subjectId);
+                    const noteDegreeChip = hasSelectedDegree
+                      ? formatDegreeShortLabel(userDegree)
+                      : noteDegrees[0]
+                      ? formatDegreeShortLabel(noteDegrees[0])
+                      : '';
+                    const target = {
+                      tab: 'academia' as const,
+                      kind: 'note' as const,
+                      id: note.id,
+                      subjectId: note.subjectId,
+                    };
+                    return (
+                      <article
+                        key={`${note.id}-${studyKey}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleOpenDeepLink(target)}
+                        onKeyDown={makeCardKeyHandler(target)}
+                        className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 flex items-start justify-between gap-3 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all`}
                       >
-                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-                      </button>
-                    </article>
-                  );
-                })}
+                        <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 1} />
+                        <div className="relative z-10 min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-500/12 text-[#2563EB]">
+                              {note.type}
+                            </span>
+                            {noteDegreeChip && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                                {noteDegreeChip}
+                              </span>
+                            )}
+                            <FacultyBadge faculty={note.authorFaculty} compact />
+                          </div>
+                          <h3 className="font-bold text-sm text-slate-900 truncate">{note.title}</h3>
+                          <p className="text-xs text-slate-500 truncate">
+                            {findSubjectName(note.subjectId)} · Por {note.author}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(favKey);
+                          }}
+                          aria-label="Guardar apunte en favoritos"
+                          className={`relative z-10 p-2 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                            isFav
+                              ? 'bg-rose-500/12 border-rose-500/30 text-rose-500'
+                              : 'border-slate-200 text-slate-400 hover:text-rose-500'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                        </button>
+                      </article>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -739,87 +1290,132 @@ export function PortadaSection({
                 </button>
               </div>
               <div className="space-y-3">
-                {activeReviews.map((rev, idx) => {
-                  const att = rev.attendanceImportance ?? 3;
-                  const req = rev.notesRequired ?? 4;
+                {user && !hasSelectedDegree ? (
+                  <div className={`theme-card ${studyCardClass} rounded-2xl border p-4 text-xs text-slate-600`}>
+                    Elige tu carrera en <strong className="font-semibold">Mi Perfil</strong> para mostrar reseñas de profesores de tus asignaturas.
+                  </div>
+                ) : activeReviews.length === 0 ? (
+                  <div className={`theme-card ${studyCardClass} rounded-2xl border p-4 text-xs text-slate-600`}>
+                    Aún no hay reseñas publicadas para <strong>{userDegree}</strong>.
+                  </div>
+                ) : (
+                  activeReviews.map((rev, idx) => {
+                    const att = rev.attendanceImportance ?? 3;
+                    const req = rev.notesRequired ?? 4;
+                    const revDegrees = resolveItemDegrees(rev.degrees, subjects, rev.subjectId);
+                    const revDegreeChip = hasSelectedDegree
+                      ? formatDegreeShortLabel(userDegree)
+                      : revDegrees[0]
+                      ? formatDegreeShortLabel(revDegrees[0])
+                      : '';
+                    const target = {
+                      tab: 'academia' as const,
+                      kind: 'review' as const,
+                      id: rev.id,
+                      subjectId: rev.subjectId,
+                    };
+                    return (
+                      <article
+                        key={`${rev.id}-${studyKey}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleOpenDeepLink(target)}
+                        onKeyDown={makeCardKeyHandler(target)}
+                        className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 space-y-2.5 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all`}
+                      >
+                        <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 4} />
+                        <div className="relative z-10 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 mb-1">
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-600">
+                                Termómetro · {findSubjectName(rev.subjectId)}
+                              </span>
+                              {revDegreeChip && (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+                                  {revDegreeChip}
+                                </span>
+                              )}
+                              <FacultyBadge faculty={rev.authorFaculty} compact />
+                            </div>
+                            <h3 className="font-bold text-sm text-slate-900 truncate">
+                              {rev.professor}
+                            </h3>
+                          </div>
+                          <span className="text-xs font-bold text-emerald-600 tabular-nums shrink-0">
+                            {rev.passRate}% aprobados
+                          </span>
+                        </div>
+
+                        <div className="relative z-10 grid grid-cols-3 gap-2 text-[11px]">
+                          <div>
+                            <span className="text-slate-500 block mb-1">Examen {rev.difficulty}/5</span>
+                            <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                              <div
+                                className="h-full bg-rose-500 rounded-full"
+                                style={{ width: `${(rev.difficulty / 5) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block mb-1">Asistencia {att}/5</span>
+                            <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                              <div
+                                className="h-full bg-amber-500 rounded-full"
+                                style={{ width: `${(att / 5) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <span className="text-slate-500 block mb-1">Apuntes {req}/5</span>
+                            <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
+                              <div
+                                className="h-full bg-[#2563EB] rounded-full"
+                                style={{ width: `${(req / 5) * 100}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+
+                {studyMeetups.map((m, idx) => {
+                  const target = {
+                    tab: 'quedadas' as const,
+                    kind: 'meetup' as const,
+                    id: m.id,
+                  };
                   return (
                     <article
-                      key={`${rev.id}-${studyKey}`}
-                      className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 space-y-2.5`}
+                      key={`${m.id}-${studyKey}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleOpenDeepLink(target)}
+                      onKeyDown={makeCardKeyHandler(target)}
+                      className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 flex items-center justify-between gap-3 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all`}
                     >
-                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 4} />
-                      <div className="relative z-10 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2 mb-1">
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/12 text-amber-600">
-                              Examen mañana · {findSubjectName(rev.subjectId)}
-                            </span>
-                            <FacultyBadge faculty={rev.authorFaculty} compact />
-                          </div>
-                          <h3 className="font-bold text-sm text-slate-900 truncate">
-                            {rev.professor}
-                          </h3>
-                        </div>
-                        <span className="text-xs font-bold text-emerald-600 tabular-nums shrink-0">
-                          {rev.passRate}% aprobados
+                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 6} />
+                      <div className="relative z-10 min-w-0">
+                        <span className="text-[11px] font-semibold text-[#2563EB]">
+                          Grupo de biblioteca · {m.datetime}
                         </span>
+                        <h3 className="font-bold text-sm text-slate-900 truncate">{m.title}</h3>
+                        <p className="text-xs text-slate-500 truncate">{m.location}</p>
                       </div>
-
-                      <div className="relative z-10 grid grid-cols-3 gap-2 text-[11px]">
-                        <div>
-                          <span className="text-slate-500 block mb-1">Examen {rev.difficulty}/5</span>
-                          <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
-                            <div
-                              className="h-full bg-rose-500 rounded-full"
-                              style={{ width: `${(rev.difficulty / 5) * 100}%` }}
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block mb-1">Asistencia {att}/5</span>
-                          <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
-                            <div
-                              className="h-full bg-amber-500 rounded-full"
-                              style={{ width: `${(att / 5) * 100}%` }}
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block mb-1">Apuntes {req}/5</span>
-                          <div className="h-1.5 rounded-full bg-slate-200/70 overflow-hidden">
-                            <div
-                              className="h-full bg-[#2563EB] rounded-full"
-                              style={{ width: `${(req / 5) * 100}%` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenDeepLink(target);
+                        }}
+                        className="relative z-10 px-3 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold shrink-0 cursor-pointer"
+                      >
+                        Ver plan
+                      </button>
                     </article>
                   );
                 })}
-
-                {studyMeetups.map((m, idx) => (
-                  <article
-                    key={`${m.id}-${studyKey}`}
-                    className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 flex items-center justify-between gap-3`}
-                  >
-                    <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 6} />
-                    <div className="relative z-10 min-w-0">
-                      <span className="text-[11px] font-semibold text-[#2563EB]">
-                        Grupo de biblioteca · {m.datetime}
-                      </span>
-                      <h3 className="font-bold text-sm text-slate-900 truncate">{m.title}</h3>
-                      <p className="text-xs text-slate-500 truncate">{m.location}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('quedadas')}
-                      className="relative z-10 px-3 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold shrink-0 cursor-pointer"
-                    >
-                      Ver plan
-                    </button>
-                  </article>
-                ))}
               </div>
             </div>
           </div>
@@ -843,10 +1439,19 @@ export function PortadaSection({
               {activeHousing.map((item, idx) => {
                 const favKey = `housing:${item.id}`;
                 const isFav = favorites.includes(favKey);
+                const target = {
+                  tab: 'pisos' as const,
+                  kind: 'housing' as const,
+                  id: item.id,
+                };
                 return (
                   <article
                     key={`${item.id}-${studyKey}`}
-                    className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 space-y-2.5`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleOpenDeepLink(target)}
+                    onKeyDown={makeCardKeyHandler(target)}
+                    className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border p-4 space-y-2.5 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all`}
                   >
                     <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={idx + 7} />
                     <div className="relative z-10 flex items-center justify-between gap-2">
@@ -855,7 +1460,10 @@ export function PortadaSection({
                       </span>
                       <button
                         type="button"
-                        onClick={() => onToggleFavorite(favKey)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavorite(favKey);
+                        }}
                         aria-label="Guardar piso en favoritos"
                         className={`p-1.5 rounded-lg cursor-pointer ${
                           isFav ? 'text-rose-500' : 'text-slate-400 hover:text-rose-500'
@@ -959,30 +1567,41 @@ export function PortadaSection({
                 </button>
               </div>
               <div className="space-y-3">
-                {partyMeetups.map((m, idx) => (
-                  <article
-                    key={`${m.id}-${burstKey}`}
-                    style={{ animationDelay: `${(idx + 3) * 60}ms` }}
-                    className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-4 space-y-2"
-                  >
-                    <PartyCardConfetti burstKey={burstKey} seed={idx + 4} />
-                    <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
-                      <span className="font-party font-semibold text-pink-600 dark:text-amber-300">
-                        {m.category}
-                      </span>
-                      <span className="font-semibold text-emerald-600 tabular-nums">
-                        {m.attendeesCount}/{m.maxSpots} plazas
-                      </span>
-                    </div>
-                    <h3 className="relative z-10 font-party font-bold text-base text-slate-900">
-                      {m.title}
-                    </h3>
-                    <div className="relative z-10 flex flex-wrap items-center gap-2">
-                      <FacultyBadge faculty={m.authorFaculty} compact />
-                      <span className="text-xs text-slate-600">{m.datetime} · {m.location}</span>
-                    </div>
-                  </article>
-                ))}
+                {partyMeetups.map((m, idx) => {
+                  const target = {
+                    tab: 'quedadas' as const,
+                    kind: 'meetup' as const,
+                    id: m.id,
+                  };
+                  return (
+                    <article
+                      key={`${m.id}-${burstKey}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleOpenDeepLink(target)}
+                      onKeyDown={makeCardKeyHandler(target)}
+                      style={{ animationDelay: `${(idx + 3) * 60}ms` }}
+                      className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-4 space-y-2 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all"
+                    >
+                      <PartyCardConfetti burstKey={burstKey} seed={idx + 4} />
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-party font-semibold text-pink-600 dark:text-amber-300">
+                          {m.category}
+                        </span>
+                        <span className="font-semibold text-emerald-600 tabular-nums">
+                          {m.attendeesCount}/{m.maxSpots} plazas
+                        </span>
+                      </div>
+                      <h3 className="relative z-10 font-party font-bold text-base text-slate-900">
+                        {m.title}
+                      </h3>
+                      <div className="relative z-10 flex flex-wrap items-center gap-2">
+                        <FacultyBadge faculty={m.authorFaculty} compact />
+                        <span className="text-xs text-slate-600">{m.datetime} · {m.location}</span>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
 
@@ -1001,25 +1620,36 @@ export function PortadaSection({
                 </button>
               </div>
               <div className="space-y-3">
-                {partySpots.map((spot, idx) => (
-                  <article
-                    key={`${spot.id}-${burstKey}`}
-                    style={{ animationDelay: `${(idx + 5) * 60}ms` }}
-                    className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-4 space-y-1.5"
-                  >
-                    <PartyCardConfetti burstKey={burstKey} seed={idx + 7} />
-                    <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-semibold">
-                      <span className="font-party text-emerald-600">{spot.badge}</span>
-                      <span className="font-mono text-slate-600">{spot.price}</span>
-                    </div>
-                    <h3 className="relative z-10 font-party font-bold text-base text-slate-900">
-                      {spot.name}
-                    </h3>
-                    <p className="relative z-10 text-xs text-slate-600">
-                      {spot.barrio} · {spot.description}
-                    </p>
-                  </article>
-                ))}
+                {partySpots.map((spot, idx) => {
+                  const target = {
+                    tab: 'guia' as const,
+                    kind: 'spot' as const,
+                    id: spot.id,
+                  };
+                  return (
+                    <article
+                      key={`${spot.id}-${burstKey}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleOpenDeepLink(target)}
+                      onKeyDown={makeCardKeyHandler(target)}
+                      style={{ animationDelay: `${(idx + 5) * 60}ms` }}
+                      className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-4 space-y-1.5 cursor-pointer hover:-translate-y-0.5 hover:shadow-md transition-all"
+                    >
+                      <PartyCardConfetti burstKey={burstKey} seed={idx + 7} />
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-semibold">
+                        <span className="font-party text-emerald-600">{spot.badge}</span>
+                        <span className="font-mono text-slate-600">{spot.price}</span>
+                      </div>
+                      <h3 className="relative z-10 font-party font-bold text-base text-slate-900">
+                        {spot.name}
+                      </h3>
+                      <p className="relative z-10 text-xs text-slate-600">
+                        {spot.barrio} · {spot.description}
+                      </p>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1028,7 +1658,7 @@ export function PortadaSection({
 
       {/* UniLife Credits Ranking (shown in both Study and Party modes, adapting to active mode aesthetic) */}
       <div
-        className={`relative overflow-hidden theme-card rounded-2xl border p-5 sm:p-6 ${
+        className={`relative overflow-hidden theme-card rounded-2xl border p-4 sm:p-6 ${
           isParty ? 'party-card-box animate-party-hero' : studyCardClass
         }`}
       >
@@ -1078,10 +1708,20 @@ export function PortadaSection({
                 Tu puesto: #{selfRankIndex + 1} · {selfRankEntry.credits} cr.
               </span>
             )}
+            {isModerator && rankedStudents.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openPointsEditor(rankedStudents[0].key)}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Gestionar Puntos</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => (user ? onNavigate('perfil') : onOpenAuth())}
-              className={`px-3.5 py-2 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-all ${
                 isParty
                   ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 font-party tracking-wide shadow-sm'
                   : studyAccentBg
@@ -1153,7 +1793,7 @@ export function PortadaSection({
               return (
                 <div
                   key={student.key}
-                  className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${rowSurface} ${selfRing}`}
+                  className={`rounded-xl border px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3 ${rowSurface} ${selfRing}`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {medalBadge}
@@ -1181,7 +1821,7 @@ export function PortadaSection({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
+                  <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                     <div className="hidden sm:block w-24 h-2 rounded-full bg-slate-200/70 overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
@@ -1201,6 +1841,17 @@ export function PortadaSection({
                     >
                       {student.credits} cr.
                     </span>
+                    {isModerator && (
+                      <button
+                        type="button"
+                        onClick={() => openPointsEditor(student.key)}
+                        aria-label={`Gestionar puntos de ${student.name}`}
+                        title={`Editar puntos de ${student.name}`}
+                        className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-lg border border-slate-200 bg-white/90 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -1245,15 +1896,27 @@ export function PortadaSection({
                     </p>
                   </div>
                 </div>
-                <span
-                  className={`text-xs sm:text-sm font-extrabold tabular-nums px-2.5 py-1 rounded-lg shrink-0 ${
-                    isParty
-                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : `${studyAccentPill} border`
-                  }`}
-                >
-                  {selfRankEntry.credits} cr.
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`text-xs sm:text-sm font-extrabold tabular-nums px-2.5 py-1 rounded-lg ${
+                      isParty
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : `${studyAccentPill} border`
+                    }`}
+                  >
+                    {selfRankEntry.credits} cr.
+                  </span>
+                  {isModerator && (
+                    <button
+                      type="button"
+                      onClick={() => openPointsEditor(selfRankEntry.key)}
+                      aria-label={`Gestionar puntos de ${selfRankEntry.name}`}
+                      className="p-1.5 rounded-lg border border-slate-200 bg-white/90 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1262,7 +1925,7 @@ export function PortadaSection({
                 <button
                   type="button"
                   onClick={() => setShowAllRanking((prev) => !prev)}
-                  className={`text-xs font-bold cursor-pointer hover:underline ${
+                  className={`min-h-[40px] px-4 text-xs font-bold cursor-pointer hover:underline ${
                     isParty
                       ? 'text-pink-600 dark:text-amber-300'
                       : studyAccentText
@@ -1280,7 +1943,7 @@ export function PortadaSection({
 
       {/* Daily Comarca Carpools Bar */}
       <div
-        className={`relative overflow-hidden theme-card rounded-2xl border p-5 ${
+        className={`relative overflow-hidden theme-card rounded-2xl border p-4 sm:p-5 ${
           isParty ? 'party-card-box animate-party-hero' : studyCardClass
         }`}
       >
@@ -1321,42 +1984,434 @@ export function PortadaSection({
         </div>
 
         <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 gap-3">
-          {activeCarpools.map((ride) => (
-            <div
-              key={ride.id}
-              className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
-                isParty
-                  ? 'border-amber-200/80 bg-white/75 dark:bg-slate-900/50'
-                  : 'border-slate-200 bg-slate-50'
-              }`}
-            >
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`text-xs font-bold text-slate-900 ${
-                      isParty ? 'font-party text-sm' : ''
-                    }`}
-                  >
-                    {ride.origin} → {ride.destination}
-                  </span>
-                  <FacultyBadge faculty={ride.authorFaculty} compact />
+          {activeCarpools.map((ride) => {
+            const target = {
+              tab: 'trayectos' as const,
+              kind: 'carpool' as const,
+              id: ride.id,
+            };
+            return (
+              <div
+                key={ride.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => handleOpenDeepLink(target)}
+                onKeyDown={makeCardKeyHandler(target)}
+                className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:-translate-y-0.5 hover:shadow-sm transition-all ${
+                  isParty
+                    ? 'border-amber-200/80 bg-white/75 dark:bg-slate-900/50'
+                    : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-xs font-bold text-slate-900 ${
+                        isParty ? 'font-party text-sm' : ''
+                      }`}
+                    >
+                      {ride.origin} → {ride.destination}
+                    </span>
+                    <FacultyBadge faculty={ride.authorFaculty} compact />
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Ida {ride.departureTime} · Vuelta {ride.returnTime} · {ride.daysSummary}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-500">
-                  Ida {ride.departureTime} · Vuelta {ride.returnTime} · {ride.daysSummary}
-                </p>
+                <div className="text-right shrink-0">
+                  <span className="block text-xs font-bold text-emerald-600 tabular-nums">
+                    {ride.seatsAvailable} plazas
+                  </span>
+                  <span className="block text-[11px] font-semibold text-slate-500 tabular-nums">
+                    {ride.fuelContribution}€ aporte
+                  </span>
+                </div>
               </div>
-              <div className="text-right shrink-0">
-                <span className="block text-xs font-bold text-emerald-600 tabular-nums">
-                  {ride.seatsAvailable} plazas
-                </span>
-                <span className="block text-[11px] font-semibold text-slate-500 tabular-nums">
-                  {ride.fuelContribution}€ aporte
-                </span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
+
+      {/* Anonymous Suggestion Box at the Very Bottom of Inicio */}
+      <div
+        className={`relative overflow-hidden theme-card rounded-2xl border p-4 sm:p-6 ${
+          isParty ? 'party-card-box animate-party-hero' : studyCardClass
+        }`}
+      >
+        {isParty ? (
+          <PartyCardConfetti burstKey={burstKey} seed={15} />
+        ) : (
+          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={studyKey} seed={15} />
+        )}
+
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2
+                className={
+                  isParty
+                    ? 'font-party font-bold text-lg sm:text-xl text-slate-900 inline-flex items-center gap-2'
+                    : 'font-display font-bold text-base sm:text-lg text-slate-900 inline-flex items-center gap-2'
+                }
+              >
+                <MessageSquare className={`w-4 h-4 ${isParty ? 'text-pink-500' : studyAccentText}`} />
+                <span>Buzón de Sugerencias Anónimo</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ayúdanos a mejorar UniLife Algeciras con ideas, cambios o nuevas funciones para el campus.
+              </p>
+            </div>
+
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold shrink-0 self-start sm:self-auto">
+              <Lock className="w-3.5 h-3.5" />
+              <span>100% anónimo · Sin nombre ni ID</span>
+            </span>
+          </div>
+
+          <form onSubmit={(e) => void handleSubmitSuggestion(e)} className="space-y-3">
+            <textarea
+              rows={3}
+              minLength={5}
+              maxLength={800}
+              value={suggestionText}
+              onChange={(e) => {
+                setSuggestionText(e.target.value);
+                if (suggestionSent) setSuggestionSent(false);
+              }}
+              placeholder="¿Qué mejorarías de UniLife Algeciras o qué te gustaría ver en el campus?"
+              className="w-full rounded-xl border border-slate-200 bg-white/90 dark:bg-slate-900/60 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <p className="text-[11px] text-slate-500">
+                Envío 100% anónimo: no guardamos ni mostramos tu nombre, correo ni identificador de usuario.{' '}
+                <span className="tabular-nums font-semibold">({suggestionText.length}/800)</span>
+              </p>
+
+              <button
+                type="submit"
+                disabled={sendingSuggestion || suggestionText.trim().length < 5}
+                className={`w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55 shrink-0 transition-all ${
+                  isParty
+                    ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 font-party tracking-wide shadow-sm'
+                    : studyAccentBg
+                }`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingSuggestion ? 'Enviando...' : 'Enviar sugerencia anónima'}</span>
+              </button>
+            </div>
+          </form>
+
+          {suggestionSent && (
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                ¡Gracias por tu aporte! Tu sugerencia anónima se ha guardado para que la revise el equipo de moderación.
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Subtle Collaboration Trigger below Suggestion Box */}
+      <div className="flex justify-center pt-1">
+        <button
+          type="button"
+          onClick={handleOpenCollabModal}
+          className={`group w-full sm:w-auto min-h-[46px] rounded-2xl border px-4 sm:px-5 py-3 flex items-center justify-center gap-2.5 text-xs sm:text-sm font-semibold cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md ${
+            isParty
+              ? 'theme-card party-card-box border-amber-300/70 hover:border-pink-400 text-slate-800'
+              : 'theme-card border-slate-200 hover:border-[#2563EB]/50 text-slate-700'
+          }`}
+        >
+          <Handshake
+            className={`w-4 h-4 shrink-0 transition-transform group-hover:scale-110 ${
+              isParty ? 'text-pink-500' : studyAccentText
+            }`}
+          />
+          <span>
+            ¿Tienes algo que aportar?{' '}
+            <span
+              className={`font-bold underline decoration-2 underline-offset-4 ${
+                isParty ? 'text-pink-600 dark:text-amber-300' : studyAccentText
+              }`}
+            >
+              Colabora con nosotros
+            </span>
+          </span>
+          <ArrowRight
+            className={`w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+              isParty ? 'text-pink-500' : studyAccentText
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* Collaboration Modal */}
+      <Modal
+        isOpen={collabModalOpen}
+        onClose={() => !sendingCollab && setCollabModalOpen(false)}
+        title="Colabora con UniLife Algeciras"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="p-4 sm:p-5 space-y-4">
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            ¿Eres estudiante, delegado de curso, organizador de eventos o gestionas un local en Algeciras? Cuéntanos tu idea, propuesta o proyecto para hacerlo crecer juntos en el campus.
+          </p>
+
+          {collabSent && (
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-3 text-xs text-emerald-800 font-semibold flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>
+                ¡Propuesta recibida! El equipo de UniLife Algeciras la revisará cuanto antes.
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSubmitCollab(e)} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tu propuesta de colaboración
+              </label>
+              <textarea
+                rows={4}
+                required
+                minLength={5}
+                maxLength={1000}
+                value={collabMessage}
+                onChange={(e) => {
+                  setCollabMessage(e.target.value);
+                  if (collabSent) setCollabSent(false);
+                }}
+                placeholder="Cuéntanos brevemente qué ofreces o cómo te gustaría colaborar..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+              <p className="text-[11px] text-slate-500 mt-1 text-right tabular-nums">
+                {collabMessage.length}/1000
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Contacto opcional (Instagram o correo)
+              </label>
+              <input
+                type="text"
+                maxLength={120}
+                value={collabContact}
+                onChange={(e) => setCollabContact(e.target.value)}
+                placeholder="Ej. @tu_instagram o correo@alum.uca.es (si deseas respuesta)"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={sendingCollab}
+                onClick={() => setCollabModalOpen(false)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                Cerrar
+              </button>
+              <button
+                type="submit"
+                disabled={sendingCollab || collabMessage.trim().length < 5}
+                className={`px-4 py-2.5 rounded-xl text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55 transition-all ${
+                  isParty
+                    ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 font-party tracking-wide shadow-sm'
+                    : studyAccentBg
+                }`}
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingCollab ? 'Enviando...' : 'Enviar propuesta'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Direct Official Contact Channels */}
+          <div className="pt-3 border-t border-slate-200 space-y-2.5">
+            <p className="text-xs font-bold text-slate-800">
+              También puedes escribirnos directamente:
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-2 min-w-0">
+                <a
+                  href="mailto:unilifealgeciras@gmail.com"
+                  className="flex items-center gap-2.5 min-w-0 group"
+                >
+                  <span className="w-8 h-8 rounded-lg bg-blue-500/12 border border-blue-500/25 flex items-center justify-center shrink-0">
+                    <Mail className="w-4 h-4 text-[#2563EB] dark:text-blue-400" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-semibold text-slate-500">
+                      Correo electrónico
+                    </span>
+                    <span className="block text-xs font-bold text-slate-900 truncate group-hover:text-[#2563EB] group-hover:underline">
+                      unilifealgeciras@gmail.com
+                    </span>
+                  </span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCollabEmail()}
+                  aria-label="Copiar correo electrónico"
+                  title="Copiar correo"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copiedEmail ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span className="text-emerald-600">Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <a
+                href="https://www.instagram.com/unilife.algeciras/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 p-3 flex items-center justify-between gap-2 min-w-0 transition-colors group"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-pink-500/12 border border-pink-500/25 flex items-center justify-center shrink-0">
+                    <Instagram className="w-4 h-4 text-pink-600 dark:text-pink-400" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[11px] font-semibold text-slate-500">
+                      Instagram oficial
+                    </span>
+                    <span className="block text-xs font-bold text-slate-900 truncate group-hover:text-pink-600">
+                      @unilife.algeciras
+                    </span>
+                  </span>
+                </span>
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-pink-600 shrink-0" />
+              </a>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Moderator Ranking Points Editor Modal */}
+      {isModerator && (
+        <Modal
+          isOpen={Boolean(editingStudent)}
+          onClose={() => !savingPoints && setEditingStudentKey(null)}
+          title="Gestionar Puntos UniLife"
+          maxWidthClass="max-w-md"
+        >
+          {editingStudent && (
+            <form onSubmit={(e) => void handleSaveStudentPoints(e)} className="p-4 sm:p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Estudiante en el ranking
+                </label>
+                <select
+                  value={editingStudent.key}
+                  onChange={(e) => setEditingStudentKey(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800"
+                >
+                  {rankedStudents.map((s, idx) => (
+                    <option key={s.key} value={s.key}>
+                      #{idx + 1} · {s.name} ({s.credits} cr.)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'add', label: 'Sumar (+)' },
+                    { id: 'subtract', label: 'Restar (-)' },
+                    { id: 'set', label: 'Fijar (=)' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setEditPointsMode(m.id)}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                      editPointsMode === m.id
+                        ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                  {editPointsMode === 'set' ? 'Nueva cantidad total de créditos' : 'Cantidad de créditos'}
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {[5, 10, 15, 25, 50, 100].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setEditPointsValue(amt)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                        editPointsValue === amt
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {amt}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  required
+                  value={editPointsValue}
+                  onChange={(e) => setEditPointsValue(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-bold tabular-nums"
+                />
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="text-slate-600">
+                  Actual: <strong className="tabular-nums">{editingStudent.credits} cr.</strong>
+                </span>
+                <span className="font-extrabold text-[#2563EB] tabular-nums">
+                  Nuevo saldo: {computedPreviewCredits} cr.
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingPoints}
+                  onClick={() => setEditingStudentKey(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPoints}
+                  className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {savingPoints ? 'Guardando...' : 'Guardar puntos'}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
     </section>
   );
 }

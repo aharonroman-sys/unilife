@@ -8,8 +8,12 @@ import {
 } from 'firebase/auth';
 import { AlertCircle, Mail } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
-import { FACULTY_OPTIONS } from '../lib/faculty';
-import { setPendingCareerYear, setPendingFaculty } from '../services/firestoreService';
+import { DEGREE_GROUPS, FACULTY_OPTIONS, resolveFacultyFromDegree } from '../lib/faculty';
+import {
+  setPendingCareerYear,
+  setPendingDegree,
+  setPendingFaculty,
+} from '../services/firestoreService';
 import { Modal } from './Modal';
 
 interface AuthModalProps {
@@ -22,6 +26,7 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [showEmailForm, setShowEmailForm] = useState(false);
   const [name, setName] = useState('');
+  const [degree, setDegree] = useState<string>('');
   const [faculty, setFaculty] = useState<string>(FACULTY_OPTIONS[0]);
   const [careerYear, setCareerYear] = useState(1);
   const [email, setEmail] = useState('');
@@ -53,7 +58,8 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
     try {
       if (mode === 'register') {
         setPendingCareerYear(careerYear);
-        setPendingFaculty(faculty);
+        setPendingFaculty(degree ? resolveFacultyFromDegree(degree) : faculty);
+        setPendingDegree(degree);
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         if (name.trim()) {
           await updateProfile(cred.user, { displayName: name.trim() });
@@ -156,6 +162,33 @@ export function AuthModal({ isOpen, onClose, onNotify }: AuthModalProps) {
                           placeholder="Ej. Sofía García"
                           className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                         />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                          Carrera / Grado universitario
+                        </label>
+                        <select
+                          value={degree}
+                          onChange={(e) => {
+                            const nextDegree = e.target.value;
+                            setDegree(nextDegree);
+                            if (nextDegree) {
+                              setFaculty(resolveFacultyFromDegree(nextDegree));
+                            }
+                          }}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+                        >
+                          <option value="">Elegir más tarde en Mi Perfil</option>
+                          {DEGREE_GROUPS.map((group) => (
+                            <optgroup key={group.label} label={group.label}>
+                              {group.degrees.map((deg) => (
+                                <option key={deg} value={deg}>
+                                  {deg}
+                                </option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">

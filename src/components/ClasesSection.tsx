@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   Award,
   CheckCircle2,
+  ChevronDown,
   Flag,
   GraduationCap,
   Lock,
@@ -10,6 +11,7 @@ import {
   Plus,
   Search,
   SearchX,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { ACADEMIC_CENTERS } from '../data/campusData';
@@ -66,6 +68,12 @@ export function ClasesSection({
   const [loadingContactId, setLoadingContactId] = useState<string | null>(null);
   const [proofPreview, setProofPreview] = useState<TutorOffer | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
+  const activeFiltersCount =
+    (centerFilter !== 'all' ? 1 : 0) +
+    (modalityFilter !== 'Todas' ? 1 : 0) +
+    (sortBy !== 'grade-desc' ? 1 : 0);
 
   // Publish tutor offer state
   const [tutorName, setTutorName] = useState('');
@@ -196,6 +204,7 @@ export function ClasesSection({
         centerId,
         subjectId: chosenSubj.id,
         subjectName: chosenSubj.name,
+        degrees: chosenSubj.degrees,
         grade: parsedGrade,
         gradeProofPhoto,
         pricePerHour,
@@ -216,15 +225,15 @@ export function ClasesSection({
 
   return (
     <section aria-label="Clases particulares en el Campus de Algeciras">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
         <div>
           <p className="text-xs font-semibold text-[#2563EB] mb-1">
             Profesorado entre estudiantes · Nota mínima exigida &gt; 6,5 / 10
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             Clases Particulares
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
             Contacta directamente con estudiantes que ya han superado la asignatura con más de 6,5 puntos sobre 10. Solo se permiten anuncios de quienes imparten clase.
           </p>
         </div>
@@ -232,7 +241,7 @@ export function ClasesSection({
         <button
           type="button"
           onClick={openPublishModal}
-          className="shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Ofrecer clases</span>
@@ -240,13 +249,53 @@ export function ClasesSection({
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 mb-5 sm:mb-6 space-y-3 md:space-y-0">
+        {/* Mobile: Search + Collapsible Toggle */}
+        <div className="md:hidden space-y-2.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar asignatura o profesor..."
+              className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            aria-expanded={mobileFiltersOpen}
+            className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" />
+              <span>Centro, modalidad y orden</span>
+              {activeFiltersCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-md bg-[#2563EB] text-white text-[10px] font-bold tabular-nums">
+                  {activeFiltersCount}
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 transition-transform ${
+                mobileFiltersOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        <div
+          className={`${
+            mobileFiltersOpen ? 'grid' : 'hidden md:grid'
+          } grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3`}
+        >
         <div>
           <label className="block text-xs font-semibold text-slate-500 mb-1">Centro / Facultad</label>
           <select
             value={centerFilter}
             onChange={(e) => setCenterFilter(e.target.value as 'all' | CenterId)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
           >
             <option value="all">Todos los centros</option>
             {ACADEMIC_CENTERS.map((c) => (
@@ -262,7 +311,7 @@ export function ClasesSection({
           <select
             value={modalityFilter}
             onChange={(e) => setModalityFilter(e.target.value as 'Todas' | TutorModality)}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
           >
             <option value="Todas">Cualquiera</option>
             {MODALITIES.map((m) => (
@@ -278,14 +327,14 @@ export function ClasesSection({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'grade-desc' | 'price-asc')}
-            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
           >
             <option value="grade-desc">Mayor nota obtenida</option>
             <option value="price-asc">Menor precio/hora</option>
           </select>
         </div>
 
-        <div>
+        <div className="hidden md:block">
           <label className="block text-xs font-semibold text-slate-500 mb-1">Buscar</label>
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -297,6 +346,7 @@ export function ClasesSection({
               className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
             />
           </div>
+        </div>
         </div>
       </div>
 
@@ -310,7 +360,7 @@ export function ClasesSection({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((item) => {
             const center = ACADEMIC_CENTERS.find((c) => c.id === item.centerId);
             const contact = revealedContacts[item.id];
@@ -321,7 +371,7 @@ export function ClasesSection({
             return (
               <article
                 key={item.id}
-                className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow"
+                className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col justify-between gap-4 hover:shadow-md transition-shadow"
               >
                 <div className="space-y-3">
                   {/* Tutor Header */}
@@ -397,7 +447,7 @@ export function ClasesSection({
                       <span>Inicia sesión para ver contacto</span>
                     </button>
                   ) : contact ? (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <a
                         href={
                           contact.whatsapp
@@ -408,7 +458,7 @@ export function ClasesSection({
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        className={`min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
                         }`}
                       >
@@ -423,7 +473,7 @@ export function ClasesSection({
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        className={`min-h-[40px] py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           !contact.instagram ? 'opacity-40 pointer-events-none' : ''
                         }`}
                       >
@@ -564,7 +614,7 @@ export function ClasesSection({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Nota obtenida (&gt; 6,5 / 10) *
@@ -644,7 +694,7 @@ export function ClasesSection({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 WhatsApp (con prefijo)

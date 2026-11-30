@@ -18,6 +18,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
 import {
   INITIAL_SUBJECTS,
+  SEED_ACADEMIC_ALERTS,
   SEED_CARPOOLS,
   SEED_HOUSING,
   SEED_MEETUPS,
@@ -42,6 +43,9 @@ import {
   markUserNotificationSeen,
   seedCampusDatabase,
   subscribeAllUsers,
+  subscribeAnonymousSuggestions,
+  subscribeCampusNotices,
+  subscribeCollaborations,
   subscribeLeaderboard,
   subscribePublicCollection,
   subscribeReports,
@@ -51,14 +55,19 @@ import {
   toggleUserFavorite,
 } from './services/firestoreService';
 import type {
+  AcademicAlert,
+  AnonymousSuggestion,
   AppFocusMode,
   CarpoolRide,
+  CollaborationProposal,
+  DeepLinkFocusTarget,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
   Meetup,
   ModerationReport,
   NavTab,
+  NoClassNotice,
   ReportTargetCollection,
   StudyNote,
   Subject,
@@ -97,6 +106,7 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [focusTarget, setFocusTarget] = useState<DeepLinkFocusTarget | null>(null);
 
   // Progressive Day / Night Theme clock + DOM CSS variable sync
   useEffect(() => {
@@ -139,10 +149,15 @@ export default function App() {
   const [liveMeetups, setLiveMeetups] = useState<Meetup[]>([]);
   const [liveSpots, setLiveSpots] = useState<LocalSpot[]>([]);
   const [liveCarpools, setLiveCarpools] = useState<CarpoolRide[]>([]);
+  const [liveAcademicAlerts, setLiveAcademicAlerts] = useState<AcademicAlert[]>([]);
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [reports, setReports] = useState<ModerationReport[]>([]);
+  const [anonymousSuggestions, setAnonymousSuggestions] = useState<AnonymousSuggestion[]>([]);
+  const [collaborations, setCollaborations] = useState<CollaborationProposal[]>([]);
+  const [campusNotices, setCampusNotices] = useState<NoClassNotice[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [selfTotalDeducted, setSelfTotalDeducted] = useState(0);
+  const [selfPenaltiesCount, setSelfPenaltiesCount] = useState(0);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
@@ -227,15 +242,21 @@ export default function App() {
       subscribePublicCollection<Meetup>('meetups', isModerator, setLiveMeetups),
       subscribePublicCollection<LocalSpot>('spots', isModerator, setLiveSpots),
       subscribePublicCollection<CarpoolRide>('carpools', isModerator, setLiveCarpools),
+      subscribePublicCollection<AcademicAlert>('academicAlerts', isModerator, setLiveAcademicAlerts),
       subscribeLeaderboard(isModerator, setLiveLeaderboard),
+      subscribeCampusNotices(isModerator, setCampusNotices),
     ];
 
     if (user && isModerator) {
       unsubs.push(subscribeReports(setReports));
       unsubs.push(subscribeAllUsers(setAllUsers));
+      unsubs.push(subscribeAnonymousSuggestions(setAnonymousSuggestions));
+      unsubs.push(subscribeCollaborations(setCollaborations));
     } else {
       setReports([]);
       setAllUsers([]);
+      setAnonymousSuggestions([]);
+      setCollaborations([]);
     }
 
     if (user) {
@@ -245,8 +266,9 @@ export default function App() {
         })
       );
       unsubs.push(
-        subscribeUserNotifications(user.uid, (unseenList, totalDeducted) => {
+        subscribeUserNotifications(user.uid, (unseenList, totalDeducted, penaltyCount) => {
           setSelfTotalDeducted(totalDeducted);
+          setSelfPenaltiesCount(penaltyCount);
           for (const notif of unseenList) {
             if (shownNotifIdsRef.current.has(notif.id)) continue;
             shownNotifIdsRef.current.add(notif.id);
@@ -263,6 +285,7 @@ export default function App() {
     } else {
       shownNotifIdsRef.current.clear();
       setSelfTotalDeducted(0);
+      setSelfPenaltiesCount(0);
     }
 
     return () => {
@@ -279,6 +302,8 @@ export default function App() {
   const meetups = liveMeetups.length > 0 ? liveMeetups : SEED_MEETUPS;
   const spots = liveSpots.length > 0 ? liveSpots : SEED_SPOTS;
   const carpools = liveCarpools.length > 0 ? liveCarpools : SEED_CARPOOLS;
+  const academicAlerts =
+    liveAcademicAlerts.length > 0 ? liveAcademicAlerts : SEED_ACADEMIC_ALERTS;
 
   const favorites = userProfile?.favorites || [];
 
@@ -324,8 +349,15 @@ export default function App() {
       storedCredits: userProfile?.credits,
       activityCredits: activityByUid.get(user.uid) || 0,
       totalPenaltiesDeducted: selfTotalDeducted,
+      creditsManuallyAdjusted: userProfile?.creditsManuallyAdjusted,
     });
-  }, [user, userProfile?.credits, activityByUid, selfTotalDeducted]);
+  }, [
+    user,
+    userProfile?.credits,
+    userProfile?.creditsManuallyAdjusted,
+    activityByUid,
+    selfTotalDeducted,
+  ]);
 
   useEffect(() => {
     if (!authReady || !user || !userProfile || hasSeedPreviewOnly) return;
@@ -351,8 +383,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenTarget = useCallback((target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
+    setFocusTarget({ ...target, nonce: Date.now() });
+    setActiveTab(target.tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleConsumeFocusTarget = useCallback(() => {
+    setFocusTarget(null);
+  }, []);
+
   const appShell = (
-    <div className="min-h-screen flex flex-col theme-page">
+    <div className="min-h-dvh w-full overflow-x-clip flex flex-col theme-page">
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -387,7 +429,7 @@ export default function App() {
         onOpenAuth={() => setAuthModalOpen(true)}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-24 md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3.5 sm:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12">
         {isModerator && hasSeedPreviewOnly && activeTab !== 'moderacion' && (
           <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <span className="text-slate-700">
@@ -411,8 +453,11 @@ export default function App() {
               onChangeFocusMode={setFocusMode}
               user={user}
               userProfile={userProfile}
+              isModerator={isModerator}
               displayCredits={displayCredits}
               leaderboard={liveLeaderboard}
+              noClassNotices={campusNotices}
+              academicAlerts={academicAlerts}
               housing={housing}
               subjects={subjects}
               reviews={reviews}
@@ -424,7 +469,9 @@ export default function App() {
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
               onNavigate={handleNavigate}
+              onOpenTarget={handleOpenTarget}
               onOpenAuth={() => setAuthModalOpen(true)}
+              onNotify={notify}
             />
           )}
 
@@ -436,6 +483,8 @@ export default function App() {
               userPrivate={userPrivate}
               isModerator={isModerator}
               favorites={favorites}
+              focusTarget={focusTarget}
+              onConsumeFocusTarget={handleConsumeFocusTarget}
               onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
@@ -452,6 +501,8 @@ export default function App() {
               userProfile={userProfile}
               isModerator={isModerator}
               favorites={favorites}
+              focusTarget={focusTarget}
+              onConsumeFocusTarget={handleConsumeFocusTarget}
               onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
@@ -467,6 +518,8 @@ export default function App() {
               userPrivate={userPrivate}
               isModerator={isModerator}
               favorites={favorites}
+              focusTarget={focusTarget}
+              onConsumeFocusTarget={handleConsumeFocusTarget}
               onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
@@ -495,6 +548,8 @@ export default function App() {
               userProfile={userProfile}
               isModerator={isModerator}
               favorites={favorites}
+              focusTarget={focusTarget}
+              onConsumeFocusTarget={handleConsumeFocusTarget}
               onToggleFavorite={handleToggleFavorite}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
@@ -508,6 +563,8 @@ export default function App() {
               user={user}
               userProfile={userProfile}
               isModerator={isModerator}
+              focusTarget={focusTarget}
+              onConsumeFocusTarget={handleConsumeFocusTarget}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
               onNotify={notify}
@@ -520,10 +577,12 @@ export default function App() {
               userProfile={userProfile}
               userPrivate={userPrivate}
               displayCredits={displayCredits}
+              penaltiesCount={selfPenaltiesCount}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
               isModerator={isModerator}
               housing={housing}
+              subjects={subjects}
               notes={notes}
               reviews={reviews}
               tutors={tutors}
@@ -532,6 +591,7 @@ export default function App() {
               carpools={carpools}
               onOpenAuth={() => setAuthModalOpen(true)}
               onNavigate={handleNavigate}
+              onOpenTarget={handleOpenTarget}
               onProfileSaved={() => {
                 if (user) refreshProfile(user);
               }}
@@ -544,6 +604,9 @@ export default function App() {
               user={user}
               isModerator={isModerator}
               reports={reports}
+              suggestions={anonymousSuggestions}
+              collaborations={collaborations}
+              noClassNotices={campusNotices}
               users={allUsers}
               leaderboard={liveLeaderboard}
               housing={housing}

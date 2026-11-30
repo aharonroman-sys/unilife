@@ -25,11 +25,13 @@ export interface UserProfile {
   name: string;
   age: number;
   faculty: string;
+  degree?: string;
   barrio: string;
   photo?: string;
   miiConfig?: string;
   careerStartAcademicYear?: number;
   credits?: number;
+  creditsManuallyAdjusted?: boolean;
   favorites?: string[];
   habits: Habits;
   role: UserRole;
@@ -130,6 +132,7 @@ export interface Subject {
 export interface SubjectReview {
   id: string;
   subjectId: string;
+  degrees?: string[];
   userId: string;
   author: string;
   authorFaculty?: string;
@@ -151,6 +154,7 @@ export type NoteType = 'Apuntes' | 'Resumen' | 'Exámenes resueltos';
 export interface StudyNote {
   id: string;
   subjectId: string;
+  degrees?: string[];
   title: string;
   type: NoteType;
   author: string;
@@ -238,6 +242,7 @@ export interface TutorOffer {
   centerId: CenterId;
   subjectId: string;
   subjectName: string;
+  degrees?: string[];
   grade: number;
   gradeProofPhoto?: string;
   pricePerHour: number;
@@ -321,3 +326,101 @@ export interface ToastMessage {
   message: string;
   type: 'success' | 'error' | 'info' | 'penalty';
 }
+
+export type GradeEvalType = 'Examen' | 'Práctica';
+
+export interface GradeEvalItem {
+  id: string;
+  name: string;
+  type: GradeEvalType;
+  grade: number;
+  weight: number;
+}
+
+export interface AcademicSubjectGrades {
+  id: string;
+  name: string;
+  items: GradeEvalItem[];
+}
+
+export interface AcademicCourseRecord {
+  id: string;
+  userId: string;
+  courseName: string;
+  orderIndex: number;
+  subjects: AcademicSubjectGrades[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AnonymousSuggestion {
+  id: string;
+  message: string;
+  status: 'new' | 'reviewed';
+  createdAt?: unknown;
+  isLocalOnly?: boolean;
+}
+
+export interface DeepLinkFocusTarget {
+  tab: NavTab;
+  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject';
+  id: string;
+  subjectId?: string;
+  nonce: number;
+}
+
+export type CalendarEventType = 'Examen' | 'Entrega de práctica' | 'Recordatorio';
+
+export interface PersonalCalendarEvent {
+  id: string;
+  userId: string;
+  title: string;
+  type: CalendarEventType;
+  date: string; // YYYY-MM-DD
+  time?: string;
+  notes?: string;
+  completed: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NoClassNotice {
+  id: string;
+  date: string; // YYYY-MM-DD
+  reason: string;
+  isActive: boolean;
+  moderatorUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  isLocalOnly?: boolean;
+}
+
+export type AcademicAlertType = 'examen' | 'aviso_academico';
+
+export interface AcademicAlert {
+  id: string;
+  title: string;
+  type: AcademicAlertType;
+  date: string; // YYYY-MM-DD
+  degrees: string[];
+  centerId: CenterId;
+  subjectId?: string;
+  subjectName?: string;
+  description: string;
+  authorName: string;
+  userId: string;
+  status: 'active' | 'archived';
+  createdAt?: unknown;
+  isSeedPreview?: boolean;
+}
+
+export interface CollaborationProposal {
+  id: string;
+  message: string;
+  contact?: string;
+  userId?: string;
+  status: 'new' | 'reviewed';
+  createdAt?: unknown;
+  isLocalOnly?: boolean;
+}
+

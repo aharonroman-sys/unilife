@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Car,
@@ -24,6 +24,7 @@ import type {
   CarpoolDestination,
   CarpoolOrigin,
   CarpoolRide,
+  DeepLinkFocusTarget,
   ReportTargetCollection,
   UserPrivateInfo,
   UserProfile,
@@ -38,6 +39,8 @@ interface TrayectosSectionProps {
   userPrivate: UserPrivateInfo | null;
   isModerator: boolean;
   favorites: string[];
+  focusTarget?: DeepLinkFocusTarget | null;
+  onConsumeFocusTarget?: () => void;
   onToggleFavorite: (itemKey: string) => void;
   onRequireAuth: () => void;
   onReport: (col: ReportTargetCollection, id: string, title: string) => void;
@@ -57,6 +60,8 @@ export function TrayectosSection({
   userPrivate,
   isModerator,
   favorites,
+  focusTarget,
+  onConsumeFocusTarget,
   onToggleFavorite,
   onRequireAuth,
   onReport,
@@ -66,6 +71,8 @@ export function TrayectosSection({
   const [destFilter, setDestFilter] = useState<'Todos' | CarpoolDestination>('Todos');
   const [revealedContacts, setRevealedContacts] = useState<Record<string, CarpoolContact | null>>({});
   const [loadingContactId, setLoadingContactId] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [detailRide, setDetailRide] = useState<CarpoolRide | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   // Publish modal state
@@ -91,6 +98,25 @@ export function TrayectosSection({
       ),
     [rides, originFilter, destFilter]
   );
+
+  useEffect(() => {
+    if (!focusTarget || focusTarget.tab !== 'trayectos') return;
+    const target = rides.find((r) => r.id === focusTarget.id);
+    if (target) {
+      setOriginFilter('Todos');
+      setDestFilter('Todos');
+      setDetailRide(target);
+      setHighlightedId(target.id);
+      window.setTimeout(() => {
+        const el = document.getElementById(`carpool-card-${target.id}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 90);
+      window.setTimeout(() => {
+        setHighlightedId((curr) => (curr === target.id ? null : curr));
+      }, 2400);
+    }
+    onConsumeFocusTarget?.();
+  }, [focusTarget, rides, onConsumeFocusTarget]);
 
   const openPublishModal = () => {
     if (!user) {
@@ -177,15 +203,15 @@ export function TrayectosSection({
 
   return (
     <section aria-label="Coche compartido y trayectos diarios al campus">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
         <div>
           <p className="text-xs font-semibold text-[#2563EB] mb-1">
             Campo de Gibraltar · Ahorra gasolina y aparca fácil
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             Coche compartido / Trayectos
           </h1>
-          <p className="text-sm text-slate-500 mt-1 max-w-2xl">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
             Viajes diarios al campus desde La Línea, Los Barrios, San Roque y Tarifa compartiendo gastos de combustible.
           </p>
         </div>
@@ -193,7 +219,7 @@ export function TrayectosSection({
         <button
           type="button"
           onClick={openPublishModal}
-          className="shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+          className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Publicar trayecto</span>
@@ -201,15 +227,15 @@ export function TrayectosSection({
       </div>
 
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-500 mr-1">Origen:</span>
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 mb-5 sm:mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+          <span className="text-xs font-semibold text-slate-500 mr-1 shrink-0">Origen:</span>
           {(['Todos', ...CARPOOL_ORIGINS] as const).map((city) => (
             <button
               key={city}
               type="button"
               onClick={() => setOriginFilter(city)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors cursor-pointer ${
+              className={`shrink-0 min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
                 originFilter === city
                   ? 'bg-[#2563EB] text-white border-[#2563EB]'
                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -220,7 +246,7 @@ export function TrayectosSection({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full lg:w-auto">
           <label htmlFor="carpool-dest" className="text-xs font-semibold text-slate-500 whitespace-nowrap">
             Destino:
           </label>
@@ -228,7 +254,7 @@ export function TrayectosSection({
             id="carpool-dest"
             value={destFilter}
             onChange={(e) => setDestFilter(e.target.value as 'Todos' | CarpoolDestination)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+            className="flex-1 lg:flex-initial min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
           >
             <option value="Todos">Cualquier campus</option>
             {DESTINATIONS.map((d) => (
@@ -249,7 +275,7 @@ export function TrayectosSection({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((ride) => {
             const contact = revealedContacts[ride.id];
             const canDelete = Boolean(
@@ -260,8 +286,13 @@ export function TrayectosSection({
 
             return (
               <article
+                id={`carpool-card-${ride.id}`}
                 key={ride.id}
-                className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4"
+                className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all ${
+                  highlightedId === ride.id
+                    ? 'border-[#2563EB] ring-2 ring-[#2563EB]/30 shadow-lg'
+                    : 'border-slate-200'
+                }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold">
@@ -324,7 +355,7 @@ export function TrayectosSection({
                       <span>Inicia sesión para reservar plaza</span>
                     </button>
                   ) : contact ? (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <a
                         href={
                           contact.whatsapp
@@ -335,7 +366,7 @@ export function TrayectosSection({
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        className={`min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
                         }`}
                       >
@@ -350,7 +381,7 @@ export function TrayectosSection({
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                        className={`min-h-[40px] py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                           !contact.instagram ? 'opacity-40 pointer-events-none' : ''
                         }`}
                       >
@@ -411,7 +442,7 @@ export function TrayectosSection({
         maxWidthClass="max-w-md"
       >
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Salida desde</label>
               <select
@@ -442,7 +473,7 @@ export function TrayectosSection({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Hora de ida</label>
               <input
@@ -465,7 +496,7 @@ export function TrayectosSection({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Días</label>
               <input
@@ -519,7 +550,7 @@ export function TrayectosSection({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">WhatsApp</label>
               <input
@@ -550,6 +581,139 @@ export function TrayectosSection({
             {submitting ? 'Publicando...' : 'Publicar trayecto'}
           </button>
         </form>
+      </Modal>
+
+      {/* Detail Carpool Modal */}
+      <Modal
+        isOpen={Boolean(detailRide)}
+        onClose={() => setDetailRide(null)}
+        title={detailRide ? `${detailRide.origin} → ${detailRide.destination}` : 'Detalle del trayecto'}
+        maxWidthClass="max-w-md"
+      >
+        {detailRide && (() => {
+          const contact = revealedContacts[detailRide.id];
+          const favKey = `carpools:${detailRide.id}`;
+          const isFav = favorites.includes(favKey);
+          return (
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <span className="px-2.5 py-1 rounded-md bg-emerald-500/12 text-emerald-600 inline-flex items-center gap-1">
+                  <Users className="w-3.5 h-3.5" />
+                  {detailRide.seatsAvailable}{' '}
+                  {detailRide.seatsAvailable === 1 ? 'plaza libre' : 'plazas libres'}
+                </span>
+                <span className="font-bold text-[#2563EB] tabular-nums">
+                  {detailRide.fuelContribution}€ aporte gasolina
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span>
+                  Conduce <strong className="text-slate-900">{detailRide.driverName}</strong>
+                </span>
+                <FacultyBadge faculty={detailRide.authorFaculty} compact />
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <p className="font-semibold text-slate-800 inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <span>{detailRide.destination}</span>
+                </p>
+                <p className="text-slate-600 inline-flex items-center gap-1.5 tabular-nums">
+                  <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                  <span>
+                    Ida: <strong>{detailRide.departureTime}</strong> · Vuelta:{' '}
+                    <strong>{detailRide.returnTime}</strong> ({detailRide.daysSummary})
+                  </span>
+                </p>
+              </div>
+
+              <p className="text-sm text-slate-700 leading-relaxed">{detailRide.notes}</p>
+
+              {!user ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDetailRide(null);
+                    onRequireAuth();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Inicia sesión para reservar plaza</span>
+                </button>
+              ) : contact ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <a
+                    href={
+                      contact.whatsapp
+                        ? `https://wa.me/${contact.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                            `¡Hola ${detailRide.driverName}! Te escribo desde UniLife Algeciras por tu trayecto desde ${detailRide.origin}.`
+                          )}`
+                        : '#'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      !contact.whatsapp ? 'opacity-40 pointer-events-none' : ''
+                    }`}
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{contact.whatsapp ? 'WhatsApp' : 'Sin WhatsApp'}</span>
+                  </a>
+                  <a
+                    href={
+                      contact.instagram
+                        ? `https://instagram.com/${contact.instagram.replace('@', '')}`
+                        : '#'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={`py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      !contact.instagram ? 'opacity-40 pointer-events-none' : ''
+                    }`}
+                  >
+                    <span>{contact.instagram ? `@${contact.instagram}` : 'Sin IG'}</span>
+                  </a>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={loadingContactId === detailRide.id}
+                  onClick={() => void handleRevealContact(detailRide)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {loadingContactId === detailRide.id
+                      ? 'Cargando...'
+                      : 'Ver contacto del conductor'}
+                  </span>
+                </button>
+              )}
+
+              <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite(favKey)}
+                  className={`text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                    isFav ? 'text-rose-500' : 'text-slate-500 hover:text-rose-500'
+                  }`}
+                >
+                  <Heart className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                  <span>{isFav ? 'Guardado en favoritos' : 'Guardar favorito'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailRide(null)}
+                  className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </section>
   );

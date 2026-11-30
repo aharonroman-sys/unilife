@@ -23,6 +23,9 @@
 @layer base {
   html,
   body {
+    width: 100%;
+    min-height: 100dvh;
+    overflow-x: clip;
     font-family: var(--font-sans);
     background-color: var(--bg-page);
     color: var(--text-primary);
@@ -200,6 +203,10 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 .safe-bottom {
@@ -538,6 +545,43 @@
   animation: studyMotifAmbient var(--dur, 5.4s) linear var(--delay, 0s) infinite;
 }
 
+@keyframes mapRouteDraw {
+  0% {
+    stroke-dashoffset: var(--route-len, 720);
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mapPinPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.5) translateY(6px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.1) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-map-route-draw {
+  stroke-dasharray: var(--route-len, 720);
+  stroke-dashoffset: var(--route-len, 720);
+  animation: mapRouteDraw 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-map-pin-pop {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mapPinPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) var(--pin-delay, 0.2s) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-party-hero,
@@ -548,8 +592,12 @@
   .animate-study-erase,
   .animate-eraser-tool,
   .animate-party-write,
-  .animate-pen-tool {
+  .animate-pen-tool,
+  .animate-map-route-draw,
+  .animate-map-pin-pop {
     animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
   }
   html,
   body,

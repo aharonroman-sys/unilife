@@ -60,16 +60,16 @@ export function Header({
   const activityRank = getActivityRankInfo(displayCredits);
 
   return (
-    <header className="sticky top-0 z-40 theme-header backdrop-blur-md border-b">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-40 theme-header backdrop-blur-md border-b safe-top">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
         {/* Adaptive high-contrast UniLife Algeciras logo */}
         <button
           type="button"
           onClick={() => onNavigate('inicio')}
-          className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg cursor-pointer"
+          className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg cursor-pointer min-h-[40px]"
         >
           <span
-            className="w-12 h-11 rounded-xl overflow-hidden border shadow-sm flex items-center justify-center p-0.5 shrink-0"
+            className="w-9 h-9 sm:w-12 sm:h-11 rounded-xl overflow-hidden border shadow-sm flex items-center justify-center p-0.5 shrink-0"
             style={{ backgroundColor: '#FFFFFF', borderColor: 'var(--border-subtle)' }}
           >
             <img
@@ -78,12 +78,18 @@ export function Header({
               className="w-full h-full object-contain"
             />
           </span>
-          <span className="text-left leading-tight">
+          <span className="text-left leading-none sm:leading-tight">
             <span
-              className="block font-display font-extrabold text-sm sm:text-base tracking-tight whitespace-nowrap"
+              className="block font-display font-extrabold text-[13px] sm:text-base tracking-tight whitespace-nowrap"
               style={{ color: 'var(--text-primary)' }}
             >
-              UniLife <span style={{ color: 'var(--accent)' }}>Algeciras</span>
+              UniLife{' '}
+              <span
+                className="block sm:inline text-[10px] sm:text-base font-bold sm:font-extrabold"
+                style={{ color: 'var(--accent)' }}
+              >
+                Algeciras
+              </span>
             </span>
             <span
               className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase"
@@ -125,7 +131,7 @@ export function Header({
         </nav>
 
         {/* Right Controls: Study/Party Toggle + Sun/Moon Theme + User */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
           {/* Dual Focus Toggle: Modo Study vs Modo Party */}
           <div
             role="group"
@@ -138,14 +144,16 @@ export function Header({
                 onChangeFocusMode('study');
                 if (activeTab !== 'inicio') onNavigate('inicio');
               }}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                 focusMode === 'study'
                   ? 'bg-[#2563EB] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>Modo Study</span>
+              <span>
+                <span className="hidden sm:inline">Modo </span>Study
+              </span>
             </button>
             <button
               type="button"
@@ -153,14 +161,16 @@ export function Header({
                 onChangeFocusMode('party');
                 if (activeTab !== 'inicio') onNavigate('inicio');
               }}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+              className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                 focusMode === 'party'
                   ? 'bg-amber-500 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <PartyPopper className="w-3.5 h-3.5 shrink-0" />
-              <span>Modo Party</span>
+              <span>
+                <span className="hidden sm:inline">Modo </span>Party
+              </span>
             </button>
           </div>
 
@@ -180,20 +190,20 @@ export function Header({
             <button
               type="button"
               onClick={() => onNavigate('perfil')}
-              className="px-2.5 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left whitespace-nowrap shrink-0 transition-colors max-w-[195px] inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              className="px-2 sm:px-2.5 py-1 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left whitespace-nowrap shrink-0 transition-colors max-w-[96px] sm:max-w-[195px] inline-flex items-center gap-1.5 sm:gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
             >
               {userProfile?.photo && (
                 <img
                   src={userProfile.photo}
                   alt={displayName}
-                  className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200"
+                  className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 border border-slate-200"
                 />
               )}
               <div className="min-w-0">
-                <span className="block text-xs font-bold text-slate-900 truncate leading-tight">
+                <span className="block text-[11px] sm:text-xs font-bold text-slate-900 truncate leading-tight">
                   {displayName}
                 </span>
-                <span className={`block text-[10px] font-semibold truncate leading-tight ${activityRank.colorClass}`}>
+                <span className={`hidden sm:block text-[10px] font-semibold truncate leading-tight ${activityRank.colorClass}`}>
                   {activityRank.title} · {activityRank.credits} pts
                 </span>
               </div>
@@ -202,7 +212,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenAuth}
-              className="px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              className="px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
             >
               Entrar
             </button>

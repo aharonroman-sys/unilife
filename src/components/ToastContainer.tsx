@@ -10,7 +10,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
-      className="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-xs sm:max-w-sm w-full pointer-events-none"
+      className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] inset-x-3 sm:inset-x-auto sm:top-20 sm:right-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
     >
       {toasts.map((t) => {
         const tone =
@@ -34,7 +34,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-start justify-between gap-2.5 animate-fade-in ${tone}`}
+            className={`pointer-events-auto px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-start justify-between gap-2 animate-fade-in ${tone}`}
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <Icon
@@ -47,10 +47,10 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             <button
               type="button"
               onClick={() => onDismiss(t.id)}
-              className="opacity-80 hover:opacity-100 shrink-0 cursor-pointer"
+              className="opacity-80 hover:opacity-100 shrink-0 min-w-[36px] min-h-[36px] -my-1.5 -mr-1.5 flex items-center justify-center cursor-pointer"
               aria-label="Cerrar aviso"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         );

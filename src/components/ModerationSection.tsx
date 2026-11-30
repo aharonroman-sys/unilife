@@ -2,12 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Ban,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Database,
   ExternalLink,
   EyeOff,
+  Handshake,
   History,
+  MessageSquare,
+  Pencil,
+  Power,
   RotateCcw,
   Shield,
   ShieldAlert,
@@ -21,7 +26,11 @@ import { Modal } from './Modal';
 import { RankBadge } from './RankBadge';
 import {
   deductUserCreditsWithPenalty,
+  deleteAnonymousSuggestion,
+  deleteCollaborationProposal,
   deleteContentItem,
+  deleteNoClassNotice,
+  getLocalTodayISODate,
   resolveModerationReport,
   seedCampusDatabase,
   setContentStatus,
@@ -29,14 +38,21 @@ import {
   setUserModeratorRole,
   subscribeUserPenaltyHistory,
   syncUserCreditsAndLeaderboard,
+  toggleNoClassNoticeActive,
+  updateAnonymousSuggestionStatus,
+  updateCollaborationStatus,
+  upsertNoClassNotice,
 } from '../services/firestoreService';
 import type {
+  AnonymousSuggestion,
   CarpoolRide,
+  CollaborationProposal,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
   Meetup,
   ModerationReport,
+  NoClassNotice,
   StudyNote,
   Subject,
   SubjectReview,
@@ -69,6 +85,9 @@ interface ModerationSectionProps {
   user: User | null;
   isModerator: boolean;
   reports: ModerationReport[];
+  suggestions?: AnonymousSuggestion[];
+  collaborations?: CollaborationProposal[];
+  noClassNotices?: NoClassNotice[];
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
@@ -83,12 +102,26 @@ interface ModerationSectionProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'penalty') => void;
 }
 
-type ModTab = 'reports' | 'content' | 'users' | 'firebase-guide';
+type ModTab = 'reports' | 'content' | 'users' | 'suggestions' | 'collaborations' | 'firebase-guide';
+
+function formatNoticeDateDisplay(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(y, m - 1, d).toLocaleDateString('es-ES', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 export function ModerationSection({
   user,
   isModerator,
   reports,
+  suggestions = [],
+  collaborations = [],
+  noClassNotices = [],
   users,
   leaderboard,
   housing,
@@ -117,6 +150,12 @@ export function ModerationSection({
   const [historyTargetUser, setHistoryTargetUser] = useState<UserProfile | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [onlyPenalizedUsers, setOnlyPenalizedUsers] = useState(false);
+
+  // No-class notice state
+  const [noticeDate, setNoticeDate] = useState<string>(() => getLocalTodayISODate());
+  const [noticeReason, setNoticeReason] = useState('');
+  const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
+  const [noticeBusy, setNoticeBusy] = useState(false);
 
   const syncedUsersRef = useRef<Set<string>>(new Set());
 
@@ -176,6 +215,7 @@ export function ModerationSection({
           storedCredits: u.credits,
           activityCredits: activityByUid.get(u.uid) || 0,
           totalPenaltiesDeducted: totalDeducted,
+          creditsManuallyAdjusted: u.creditsManuallyAdjusted,
         })
       );
     }
@@ -233,6 +273,16 @@ export function ModerationSection({
   const pendingReports = useMemo(
     () => reports.filter((r) => r.status === 'pending'),
     [reports]
+  );
+
+  const newSuggestionsCount = useMemo(
+    () => suggestions.filter((s) => s.status === 'new').length,
+    [suggestions]
+  );
+
+  const newCollaborationsCount = useMemo(
+    () => collaborations.filter((c) => c.status === 'new').length,
+    [collaborations]
   );
 
   const unifiedContent = useMemo(() => {
@@ -355,15 +405,15 @@ export function ModerationSection({
 
   return (
     <section aria-label="Consola de Moderación">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-5 sm:mb-6">
         <div>
           <p className="text-xs font-semibold text-[#2563EB] mb-1">
             Control de Comunidad · Proyecto {firebaseConfig.projectId}
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900">
             Panel de Moderación
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Gestiona reportes en tiempo real, oculta o elimina publicaciones y administra los
             permisos de los clientes.
           </p>
@@ -373,7 +423,7 @@ export function ModerationSection({
           type="button"
           disabled={seeding}
           onClick={handleSeedDatabase}
-          className="shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
         >
           <Database className="w-4 h-4" />
           <span>
@@ -387,7 +437,7 @@ export function ModerationSection({
       </div>
 
       {/* KPI Row */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-5 sm:mb-6">
         {[
           { label: 'Reportes pendientes', value: pendingReports.length, highlight: pendingReports.length > 0 },
           { label: 'Clientes registrados', value: users.length, highlight: false },
@@ -395,10 +445,10 @@ export function ModerationSection({
           { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
           { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview).length, highlight: false },
         ].map((kpi) => (
-          <div key={kpi.label} className="bg-white rounded-2xl border border-slate-200 p-4">
+          <div key={kpi.label} className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4">
             <p className="text-xs text-slate-500">{kpi.label}</p>
             <p
-              className={`font-display text-2xl font-extrabold tabular-nums mt-1 ${
+              className={`font-display text-xl sm:text-2xl font-extrabold tabular-nums mt-1 ${
                 kpi.highlight ? 'text-rose-600' : 'text-slate-900'
               }`}
             >
@@ -408,29 +458,295 @@ export function ModerationSection({
         ))}
       </div>
 
+      {/* Gestionar Aviso: Día sin Clases */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 mb-5 sm:mb-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+              <CalendarOff className="w-5 h-5 text-rose-600" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                Gestionar Aviso: Día sin Clases
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Publica un aviso para una fecha concreta. Solo se mostrará en la parte superior de
+                Inicio cuando el aviso esté activo para el día de hoy.
+              </p>
+            </div>
+          </div>
+
+          {noClassNotices.some((n) => n.isActive && n.date === getLocalTodayISODate()) && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold shrink-0 self-start sm:self-auto">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Aviso visible hoy en Inicio
+            </span>
+          )}
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            if (noticeReason.trim().length < 3) {
+              onNotify('Escribe el motivo del día sin clases (mínimo 3 caracteres)', 'error');
+              return;
+            }
+            setNoticeBusy(true);
+            try {
+              const saved = await upsertNoClassNotice({
+                id: editingNoticeId || undefined,
+                date: noticeDate,
+                reason: noticeReason,
+                isActive: true,
+                moderatorUid: user.uid,
+              });
+              onNotify(
+                editingNoticeId
+                  ? 'Aviso de día sin clases actualizado'
+                  : `Aviso publicado para ${formatNoticeDateDisplay(saved.date)}`,
+                'success'
+              );
+              setNoticeReason('');
+              setNoticeDate(getLocalTodayISODate());
+              setEditingNoticeId(null);
+            } catch (err) {
+              onNotify(
+                err instanceof Error ? err.message : 'No se pudo guardar el aviso',
+                'error'
+              );
+            } finally {
+              setNoticeBusy(false);
+            }
+          }}
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'Festivo local en Algeciras',
+              'Huelga estudiantil',
+              'Patrón de la Facultad',
+              'Alerta meteorológica en la comarca',
+            ].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setNoticeReason(preset)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  noticeReason === preset
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+            <div className="sm:col-span-3">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Fecha sin clases
+              </label>
+              <input
+                type="date"
+                required
+                value={noticeDate}
+                onChange={(e) => setNoticeDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium"
+              />
+            </div>
+
+            <div className="sm:col-span-6">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Motivo que verán los estudiantes
+              </label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                maxLength={240}
+                value={noticeReason}
+                onChange={(e) => setNoticeReason(e.target.value)}
+                placeholder="Ej. Festivo local en Algeciras o Patrón de la Facultad..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-3 flex items-center gap-2">
+              {editingNoticeId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingNoticeId(null);
+                    setNoticeReason('');
+                    setNoticeDate(getLocalTodayISODate());
+                  }}
+                  className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={noticeBusy}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <CalendarOff className="w-4 h-4" />
+                <span>
+                  {noticeBusy
+                    ? 'Guardando...'
+                    : editingNoticeId
+                    ? 'Guardar cambios'
+                    : 'Publicar aviso'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {noClassNotices.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <p className="text-[11px] font-bold text-slate-500">
+              Avisos registrados ({noClassNotices.length})
+            </p>
+            <div className="space-y-2">
+              {noClassNotices.map((notice) => {
+                const todayISO = getLocalTodayISODate();
+                const isToday = notice.date === todayISO;
+                return (
+                  <div
+                    key={notice.id}
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      notice.isActive && isToday
+                        ? 'bg-rose-50 border-rose-200'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-bold text-slate-900">
+                          {formatNoticeDateDisplay(notice.date)}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            notice.isActive && isToday
+                              ? 'bg-rose-600 text-white'
+                              : notice.isActive
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {notice.isActive && isToday
+                            ? 'Activo hoy en Inicio'
+                            : notice.isActive
+                            ? 'Programado / otra fecha'
+                            : 'Desactivado'}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-700 truncate">
+                        {notice.reason}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingNoticeId(notice.id);
+                          setNoticeDate(notice.date);
+                          setNoticeReason(notice.reason);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await toggleNoClassNoticeActive(
+                              notice.id,
+                              !notice.isActive,
+                              user.uid,
+                              notice.isLocalOnly
+                            );
+                            onNotify(
+                              notice.isActive ? 'Aviso desactivado' : 'Aviso activado',
+                              'info'
+                            );
+                          } catch {
+                            onNotify('No se pudo actualizar el estado del aviso', 'error');
+                          }
+                        }}
+                        className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                          notice.isActive
+                            ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                        <span>{notice.isActive ? 'Desactivar' : 'Activar'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await deleteNoClassNotice(notice.id, notice.isLocalOnly);
+                            if (editingNoticeId === notice.id) {
+                              setEditingNoticeId(null);
+                              setNoticeReason('');
+                              setNoticeDate(getLocalTodayISODate());
+                            }
+                            onNotify('Aviso eliminado', 'info');
+                          } catch {
+                            onNotify('No se pudo eliminar el aviso', 'error');
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Sub-navigation Tabs */}
-      <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-xl border border-slate-200/70 mb-6">
-        {(
-          [
-            { id: 'reports', label: `Reportes (${pendingReports.length})` },
-            { id: 'content', label: `Contenido (${unifiedContent.length})` },
-            { id: 'users', label: `Usuarios y Roles (${users.length})` },
-            { id: 'firebase-guide', label: 'Guía Firebase Console' },
-          ] as { id: ModTab; label: string }[]
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-              tab === t.id
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      <div className="flex overflow-x-auto no-scrollbar p-1 bg-slate-100 rounded-xl border border-slate-200/70 mb-5 sm:mb-6 max-w-full">
+        <div className="flex items-center gap-1 min-w-max">
+          {(
+            [
+              { id: 'reports', label: `Reportes (${pendingReports.length})` },
+              { id: 'content', label: `Contenido (${unifiedContent.length})` },
+              { id: 'users', label: `Usuarios y Roles (${users.length})` },
+              { id: 'suggestions', label: `Sugerencias (${newSuggestionsCount})` },
+              { id: 'collaborations', label: `Colaboraciones (${newCollaborationsCount})` },
+              { id: 'firebase-guide', label: 'Guía Firebase Console' },
+            ] as { id: ModTab; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === t.id
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* TAB 1: REPORTS QUEUE */}
@@ -695,13 +1011,13 @@ export function ModerationSection({
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-center w-full sm:w-auto">
               <input
                 type="text"
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Buscar estudiante o motivo..."
-                className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm min-w-[210px]"
+                className="w-full sm:w-64 min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm"
               />
               <button
                 type="button"
@@ -895,7 +1211,213 @@ export function ModerationSection({
         </div>
       )}
 
-      {/* TAB 4: FIREBASE CONSOLE SETUP GUIDE */}
+      {/* TAB 4: ANONYMOUS SUGGESTIONS */}
+      {tab === 'suggestions' && (
+        <div className="space-y-3">
+          {suggestions.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <MessageSquare className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+              <p className="font-bold text-slate-900">Buzón anónimo vacío</p>
+              <p className="text-sm text-slate-500 mt-1">
+                Cuando los estudiantes envíen sugerencias desde el final del Inicio aparecerán aquí sin datos del remitente.
+              </p>
+            </div>
+          ) : (
+            suggestions.map((sug) => {
+              const rawTs = sug.createdAt as
+                | { toMillis?: () => number; seconds?: number }
+                | number
+                | undefined;
+              const millis =
+                typeof rawTs === 'number'
+                  ? rawTs
+                  : rawTs && typeof rawTs.toMillis === 'function'
+                  ? rawTs.toMillis()
+                  : rawTs && typeof rawTs.seconds === 'number'
+                  ? rawTs.seconds * 1000
+                  : 0;
+              const dateLabel = millis
+                ? new Date(millis).toLocaleString('es-ES', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Reciente';
+
+              return (
+                <div
+                  key={sug.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <span
+                        className={`px-2 py-0.5 rounded-md ${
+                          sug.status === 'new'
+                            ? 'bg-blue-500/12 text-[#2563EB]'
+                            : 'bg-emerald-500/12 text-emerald-600'
+                        }`}
+                      >
+                        {sug.status === 'new' ? 'Nueva' : 'Revisada'}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-500">Remitente 100% anónimo</span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-400 inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {dateLabel}
+                      </span>
+                    </div>
+                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                      {sug.message}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextStatus = sug.status === 'new' ? 'reviewed' : 'new';
+                        await updateAnonymousSuggestionStatus(sug.id, nextStatus, sug.isLocalOnly);
+                        onNotify(
+                          nextStatus === 'reviewed'
+                            ? 'Sugerencia marcada como revisada'
+                            : 'Sugerencia marcada como nueva',
+                          'info'
+                        );
+                      }}
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{sug.status === 'new' ? 'Marcar revisada' : 'Reabrir'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteAnonymousSuggestion(sug.id, sug.isLocalOnly);
+                        onNotify('Sugerencia eliminada', 'info');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: COLLABORATION PROPOSALS */}
+      {tab === 'collaborations' && (
+        <div className="space-y-3">
+          {collaborations.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <Handshake className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+              <p className="font-bold text-slate-900">Sin propuestas de colaboración todavía</p>
+              <p className="text-sm text-slate-500 mt-1">
+                Las propuestas enviadas desde "¿Tienes algo que aportar? Colabora con nosotros" en Inicio aparecerán aquí.
+              </p>
+            </div>
+          ) : (
+            collaborations.map((col) => {
+              const rawTs = col.createdAt as
+                | { toMillis?: () => number; seconds?: number }
+                | number
+                | undefined;
+              const millis =
+                typeof rawTs === 'number'
+                  ? rawTs
+                  : rawTs && typeof rawTs.toMillis === 'function'
+                  ? rawTs.toMillis()
+                  : rawTs && typeof rawTs.seconds === 'number'
+                  ? rawTs.seconds * 1000
+                  : 0;
+              const dateLabel = millis
+                ? new Date(millis).toLocaleString('es-ES', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Reciente';
+
+              return (
+                <div
+                  key={col.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <span
+                        className={`px-2 py-0.5 rounded-md ${
+                          col.status === 'new'
+                            ? 'bg-blue-500/12 text-[#2563EB]'
+                            : 'bg-emerald-500/12 text-emerald-600'
+                        }`}
+                      >
+                        {col.status === 'new' ? 'Nueva' : 'Revisada'}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-600">
+                        {col.contact ? `Contacto: ${col.contact}` : 'Sin contacto indicado'}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-slate-400 inline-flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {dateLabel}
+                      </span>
+                    </div>
+                    <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                      {col.message}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextStatus = col.status === 'new' ? 'reviewed' : 'new';
+                        await updateCollaborationStatus(col.id, nextStatus, col.isLocalOnly);
+                        onNotify(
+                          nextStatus === 'reviewed'
+                            ? 'Propuesta marcada como revisada'
+                            : 'Propuesta marcada como nueva',
+                          'info'
+                        );
+                      }}
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>{col.status === 'new' ? 'Marcar revisada' : 'Reabrir'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteCollaborationProposal(col.id, col.isLocalOnly);
+                        onNotify('Propuesta eliminada', 'info');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: FIREBASE CONSOLE SETUP GUIDE */}
       {tab === 'firebase-guide' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5 max-w-3xl">
           <div>

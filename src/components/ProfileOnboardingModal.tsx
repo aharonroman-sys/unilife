@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { CalendarClock, CheckCircle2, GraduationCap } from 'lucide-react';
-import { FACULTY_OPTIONS, resolveFacultyMeta } from '../lib/faculty';
+import {
+  DEGREE_GROUPS,
+  FACULTY_OPTIONS,
+  resolveFacultyFromDegree,
+  resolveFacultyMeta,
+} from '../lib/faculty';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -32,6 +37,7 @@ export function ProfileOnboardingModal({
   onNotify,
 }: ProfileOnboardingModalProps) {
   const [name, setName] = useState('');
+  const [degree, setDegree] = useState<string>('');
   const [faculty, setFaculty] = useState<string>(FACULTY_OPTIONS[0]);
   const [selectedYear, setSelectedYear] = useState(1);
   const [saving, setSaving] = useState(false);
@@ -39,6 +45,7 @@ export function ProfileOnboardingModal({
   useEffect(() => {
     if (userProfile) {
       setName(userProfile.name || user?.displayName || '');
+      setDegree(userProfile.degree || '');
       setFaculty(resolveFacultyMeta(userProfile.faculty).label);
     } else if (user) {
       setName(user.displayName || '');
@@ -59,9 +66,11 @@ export function ProfileOnboardingModal({
     setSaving(true);
     try {
       const startAcademicYear = careerStartYearFromCurrentYear(selectedYear);
+      const resolvedFaculty = degree ? resolveFacultyFromDegree(degree) : faculty;
       await completeProfileOnboarding(user.uid, {
         name: name.trim(),
-        faculty: faculty.trim() || 'ETSIA - Ingeniería',
+        faculty: resolvedFaculty.trim() || 'ETSIA (Ingeniería)',
+        degree,
         careerStartAcademicYear: startAcademicYear,
       });
       onCompleted();
@@ -109,20 +118,48 @@ export function ProfileOnboardingModal({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Facultad en Algeciras
+              Carrera / Grado universitario
             </label>
             <select
-              value={faculty}
-              onChange={(e) => setFaculty(e.target.value)}
+              value={degree}
+              onChange={(e) => {
+                const nextDegree = e.target.value;
+                setDegree(nextDegree);
+                if (nextDegree) {
+                  setFaculty(resolveFacultyFromDegree(nextDegree));
+                }
+              }}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
             >
-              {FACULTY_OPTIONS.map((fac) => (
-                <option key={fac} value={fac}>
-                  {fac}
-                </option>
+              <option value="">Seleccionar más tarde en Mi Perfil</option>
+              {DEGREE_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.degrees.map((deg) => (
+                    <option key={deg} value={deg}>
+                      {deg}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-600 mb-1">
+            Facultad en Algeciras
+          </label>
+          <select
+            value={faculty}
+            onChange={(e) => setFaculty(e.target.value)}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+          >
+            {FACULTY_OPTIONS.map((fac) => (
+              <option key={fac} value={fac}>
+                {fac}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div>

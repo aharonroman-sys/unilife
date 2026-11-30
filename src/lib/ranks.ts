@@ -267,10 +267,15 @@ export function resolveRealUserCredits(params: {
   storedCredits?: number;
   activityCredits: number;
   totalPenaltiesDeducted: number;
+  creditsManuallyAdjusted?: boolean;
 }): number {
-  const { storedCredits, activityCredits, totalPenaltiesDeducted } = params;
+  const { storedCredits, activityCredits, totalPenaltiesDeducted, creditsManuallyAdjusted } = params;
   const safeActivity = Math.max(0, Math.round(activityCredits || 0));
   const safeDeducted = Math.max(0, Math.round(totalPenaltiesDeducted || 0));
+
+  if (creditsManuallyAdjusted && typeof storedCredits === 'number') {
+    return Math.max(0, Math.round(storedCredits));
+  }
 
   if (
     typeof storedCredits !== 'number' ||
