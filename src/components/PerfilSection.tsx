@@ -5,17 +5,22 @@ import {
   AlertTriangle,
   Award,
   BookOpen,
+  Building2,
   Calendar,
   CalendarClock,
   CheckCircle2,
+  Clock,
   ExternalLink,
   GraduationCap,
   Heart,
+  Home,
   Lock,
   LogOut,
   Mail,
+  MapPin,
   MessageSquareText,
   PartyPopper,
+  Phone,
   ShieldCheck,
   Sliders,
   Star,
@@ -23,6 +28,7 @@ import {
   Trash2,
   TrendingUp,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { BARRIOS, HABITS_OPTIONS } from '../data/campusData';
 import {
@@ -32,7 +38,7 @@ import {
   resolveFacultyMeta,
 } from '../lib/faculty';
 import { auth } from '../lib/firebase';
-import { getMeetupSpotsMeta } from '../lib/meetupUtils';
+import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -45,9 +51,13 @@ import {
 import {
   deleteContentItem,
   getUserJoinedMeetupIds,
+  loadLocalCustomExamDates,
+  loadLocalEnrolledSubjects,
+  saveBusinessProfile,
   saveUserProfile,
   unsubscribeGraduatedAccount,
 } from '../services/firestoreService';
+import type { CustomExamDatesMap } from '../lib/examCatalog2627';
 import { AcademicGradesCard } from './AcademicGradesCard';
 import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
@@ -55,6 +65,8 @@ import { PersonalCalendarCard } from './PersonalCalendarCard';
 import { PhotoPicker } from './PhotoPicker';
 import { RankBadge, RankIcon } from './RankBadge';
 import type {
+  BusinessCategory,
+  CarpoolPassenger,
   CarpoolRide,
   DeepLinkFocusTarget,
   HousingListing,
@@ -62,6 +74,7 @@ import type {
   Meetup,
   MeetupAttendee,
   NavTab,
+  NoClassNotice,
   StudyNote,
   Subject,
   SubjectReview,
@@ -82,6 +95,9 @@ interface PerfilSectionProps {
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
   isModerator: boolean;
+  isBusinessUser?: boolean;
+  myHousingSubmissions?: HousingListing[];
+  mySpotSubmissions?: LocalSpot[];
   housing: HousingListing[];
   subjects: Subject[];
   notes: StudyNote[];
@@ -91,6 +107,8 @@ interface PerfilSectionProps {
   meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   spots: LocalSpot[];
   carpools: CarpoolRide[];
+  carpoolPassengersMap?: Record<string, CarpoolPassenger[]>;
+  noClassNotices?: NoClassNotice[];
   onOpenAuth: () => void;
   onNavigate: (tab: NavTab) => void;
   onOpenTarget?: (target: Omit<DeepLinkFocusTarget, 'nonce'>) => void;
@@ -108,6 +126,9 @@ export function PerfilSection({
   favorites,
   onToggleFavorite,
   isModerator,
+  isBusinessUser = false,
+  myHousingSubmissions = [],
+  mySpotSubmissions = [],
   housing,
   subjects,
   notes,
@@ -117,6 +138,8 @@ export function PerfilSection({
   meetupAttendeesMap = {},
   spots,
   carpools,
+  carpoolPassengersMap = {},
+  noClassNotices = [],
   onOpenAuth,
   onNavigate,
   onOpenTarget,
@@ -141,9 +164,24 @@ export function PerfilSection({
   const [orden, setOrden] = useState(HABITS_OPTIONS.orden[1]);
   const [otros, setOtros] = useState<string[]>(['No fumador']);
   const [saving, setSaving] = useState(false);
+  const [bizName, setBizName] = useState('');
+  const [bizEmail, setBizEmail] = useState('');
+  const [bizPhone, setBizPhone] = useState('');
+  const [bizCategory, setBizCategory] = useState<BusinessCategory>('guia');
+  const [savingBiz, setSavingBiz] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [unsubscribeModalOpen, setUnsubscribeModalOpen] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
+  const [enrolledSubjectIds, setEnrolledSubjectIds] = useState<string[]>(() =>
+    user?.uid
+      ? userProfile?.enrolledSubjectIds ?? loadLocalEnrolledSubjects(user.uid)
+      : []
+  );
+  const [customExamDates, setCustomExamDates] = useState<CustomExamDatesMap>(() =>
+    user?.uid
+      ? userProfile?.customExamDates ?? loadLocalCustomExamDates(user.uid)
+      : {}
+  );
 
   // Strict privacy guard: academic grades & personal calendar are strictly owner-only
   const isOwnProfile = Boolean(user && (!viewedProfileUserId || viewedProfileUserId === user.uid));
@@ -168,12 +206,29 @@ export function PerfilSection({
       setAmbiente(userProfile.habits?.ambiente || HABITS_OPTIONS.ambiente[2]);
       setOrden(userProfile.habits?.orden || HABITS_OPTIONS.orden[1]);
       setOtros(userProfile.habits?.otros || ['No fumador']);
+      setBizName(userProfile.businessName || userProfile.name || '');
+      setBizEmail(userProfile.businessEmail || user?.email || '');
+      setBizPhone(userProfile.businessPhone || userPrivate?.whatsapp || '');
+      setBizCategory(userProfile.businessCategory || 'guia');
+      if (Array.isArray(userProfile.enrolledSubjectIds)) {
+        setEnrolledSubjectIds(userProfile.enrolledSubjectIds);
+      } else if (user?.uid) {
+        setEnrolledSubjectIds(loadLocalEnrolledSubjects(user.uid));
+      }
+      if (userProfile.customExamDates && typeof userProfile.customExamDates === 'object') {
+        setCustomExamDates(userProfile.customExamDates);
+      } else if (user?.uid) {
+        setCustomExamDates(loadLocalCustomExamDates(user.uid));
+      }
     }
     if (userPrivate) {
       setWhatsapp(userPrivate.whatsapp || '');
       setInstagram(userPrivate.instagram || '');
+      if (!userProfile?.businessPhone && userPrivate.whatsapp) {
+        setBizPhone(userPrivate.whatsapp);
+      }
     }
-  }, [userProfile, userPrivate]);
+  }, [userProfile, userPrivate, user?.uid, user?.email]);
 
   useEffect(() => {
     if (!user) {
@@ -225,6 +280,374 @@ export function PerfilSection({
         >
           Entrar o registrarse
         </button>
+      </section>
+    );
+  }
+
+  const handleSaveBusiness = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bizName.trim() || !bizEmail.trim() || !bizPhone.trim()) {
+      onNotify('Completa todos los campos de contacto comercial', 'error');
+      return;
+    }
+    setSavingBiz(true);
+    try {
+      await saveBusinessProfile(user.uid, user.email || '', {
+        businessName: bizName.trim(),
+        businessEmail: bizEmail.trim(),
+        businessPhone: bizPhone.trim(),
+        businessCategory: bizCategory,
+      });
+      onProfileSaved();
+      onNotify('Datos de Cuenta Empresario guardados en Firestore');
+    } catch {
+      onNotify('No se pudieron guardar los datos profesionales', 'error');
+    } finally {
+      setSavingBiz(false);
+    }
+  };
+
+  if (isBusinessUser && !isModerator) {
+    const combinedSubmissions = [
+      ...myHousingSubmissions
+        .filter((h) => !h.isSeedPreview)
+        .map((h) => ({
+          id: h.id,
+          col: 'housing' as const,
+          kindLabel: 'Piso',
+          title: h.title || `${h.barrio} · ${h.budget}€/mes`,
+          subtitle: `${h.barrio} · ${h.budget}€/mes`,
+          status: h.status,
+          rejectionReason: h.rejectionReason,
+        })),
+      ...mySpotSubmissions
+        .filter((s) => !s.isSeedPreview)
+        .map((s) => ({
+          id: s.id,
+          col: 'spots' as const,
+          kindLabel: 'Guía Estudiantil',
+          title: s.name,
+          subtitle: `${s.category} · ${s.barrio}`,
+          status: s.status,
+          rejectionReason: s.rejectionReason,
+        })),
+    ];
+
+    return (
+      <section aria-label="Cuenta Empresario" className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-300/60 text-xs font-bold">
+                <Building2 className="w-3.5 h-3.5" />
+                Empresario
+              </span>
+              <span className="text-xs font-semibold text-slate-500">
+                {bizCategory === 'housing'
+                  ? 'Propietario / Inmobiliaria de Pisos'
+                  : 'Local / Ocio / Servicios · Guía Estudiantil'}
+              </span>
+              {userProfile?.isBanned && (
+                <span className="text-xs font-semibold text-rose-600">· Cuenta suspendida</span>
+              )}
+            </div>
+            <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900">
+              Cuenta Empresario
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500">{user.email}</p>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              await signOut(auth);
+              onNotify('Has cerrado sesión', 'info');
+            }}
+            className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
+
+        {!user.emailVerified && user.email && (
+          <div className="px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 text-amber-800">
+              <Mail className="w-4 h-4 shrink-0" />
+              <span>
+                Verifica tu correo <strong>{user.email}</strong> para mayor confianza de moderación.
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={resendingEmail}
+              onClick={async () => {
+                setResendingEmail(true);
+                try {
+                  await sendEmailVerification(user);
+                  onNotify('Correo de verificación reenviado', 'info');
+                } catch {
+                  onNotify('No se pudo reenviar en este momento', 'error');
+                } finally {
+                  setResendingEmail(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg bg-amber-500 text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer disabled:opacity-60"
+            >
+              {resendingEmail ? 'Enviando...' : 'Reenviar verificación'}
+            </button>
+          </div>
+        )}
+
+        {/* Quick access to allowed sections */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('pisos')}
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-[#2563EB]/50 p-4 sm:p-5 transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <span className="w-10 h-10 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
+                <Home className="w-5 h-5" />
+              </span>
+              <span className="text-xs font-semibold text-[#2563EB] group-hover:underline">
+                Ir a Pisos →
+              </span>
+            </div>
+            <h2 className="font-display font-bold text-base text-slate-900">
+              Publicar piso o habitación
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Envía solicitudes de pisos en alquiler para revisión de moderación y publicación visible.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('guia')}
+            className="text-left bg-white rounded-2xl border border-slate-200 hover:border-amber-500/50 p-4 sm:p-5 transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <span className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                <MapPin className="w-5 h-5" />
+              </span>
+              <span className="text-xs font-semibold text-amber-700 group-hover:underline">
+                Ir a Guía Estudiantil →
+              </span>
+            </div>
+            <h2 className="font-display font-bold text-base text-slate-900">
+              Publicar local, ocio o servicio
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Envía tu negocio o descuento universitario con horarios y condiciones para validación.
+            </p>
+          </button>
+        </div>
+
+        {/* Business Details Form */}
+        <form
+          onSubmit={handleSaveBusiness}
+          className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4"
+        >
+          <div className="border-b border-slate-100 pb-3">
+            <h2 className="font-display font-bold text-lg text-slate-900 inline-flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-amber-600" />
+              <span>Datos de contacto profesional</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Estos datos acompañan tus solicitudes para que moderación y los estudiantes puedan contactarte.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nombre del negocio o propietario
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={80}
+                value={bizName}
+                onChange={(e) => setBizName(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Correo electrónico de contacto
+              </label>
+              <input
+                type="email"
+                required
+                maxLength={120}
+                value={bizEmail}
+                onChange={(e) => setBizEmail(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Teléfono / WhatsApp de contacto
+              </label>
+              <div className="relative">
+                <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="tel"
+                  required
+                  minLength={6}
+                  maxLength={32}
+                  value={bizPhone}
+                  onChange={(e) => setBizPhone(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Categoría principal
+              </label>
+              <select
+                value={bizCategory}
+                onChange={(e) => setBizCategory(e.target.value as BusinessCategory)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                <option value="housing">Propietario / Inmobiliaria de Pisos</option>
+                <option value="guia">Local / Ocio / Servicios para Guía Estudiantil</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="pt-1 flex justify-end">
+            <button
+              type="submit"
+              disabled={savingBiz}
+              className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+            >
+              {savingBiz ? 'Guardando...' : 'Guardar datos de empresario'}
+            </button>
+          </div>
+        </form>
+
+        {/* Submitted Requests Tracker */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="font-display font-bold text-lg text-slate-900">
+                Mis solicitudes enviadas
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Seguimiento en tiempo real de tus publicaciones pendientes, aprobadas o rechazadas.
+              </p>
+            </div>
+            <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">
+              {combinedSubmissions.length}{' '}
+              {combinedSubmissions.length === 1 ? 'solicitud' : 'solicitudes'}
+            </span>
+          </div>
+
+          {combinedSubmissions.length === 0 ? (
+            <div className="py-8 text-center space-y-3">
+              <p className="text-sm text-slate-500">
+                Todavía no has enviado ninguna solicitud de piso o local.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('pisos')}
+                  className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Enviar solicitud en Pisos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('guia')}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Enviar solicitud en Guía Estudiantil
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {combinedSubmissions.map((item) => {
+                const isPending = item.status === 'pending';
+                const isApproved = item.status === 'approved' || item.status === 'active';
+                const isRejected = item.status === 'rejected';
+                return (
+                  <div
+                    key={`${item.col}-${item.id}`}
+                    className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2 py-0.5 rounded-md bg-blue-500/12 text-[#2563EB] font-semibold">
+                          {item.kindLabel}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-bold ${
+                            isPending
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : isApproved
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : isRejected
+                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {isPending && <Clock className="w-3 h-3" />}
+                          {isApproved && <CheckCircle2 className="w-3 h-3" />}
+                          {isRejected && <XCircle className="w-3 h-3" />}
+                          <span>
+                            {isPending
+                              ? 'Pendiente de revisión'
+                              : isApproved
+                              ? 'Aprobado'
+                              : isRejected
+                              ? 'Rechazado'
+                              : 'Ocultado'}
+                          </span>
+                        </span>
+                      </div>
+                      <p className="font-bold text-sm text-slate-900 truncate">{item.title}</p>
+                      <p className="text-xs text-slate-500">{item.subtitle}</p>
+                      {isRejected && item.rejectionReason && (
+                        <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 mt-1">
+                          <strong>Motivo del rechazo:</strong> {item.rejectionReason}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(item.col === 'housing' ? 'pisos' : 'guia')}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                      >
+                        Ver sección
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteContentItem(item.col, item.id);
+                          onNotify('Solicitud eliminada', 'info');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Eliminar</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
     );
   }
@@ -780,7 +1203,20 @@ export function PerfilSection({
       {/* SUBSECTION 2: MIS NOTAS Y PROGRESO ACADÉMICO (STRICTLY OWNER-ONLY) */}
       {activeSubTab === 'notas' && isOwnProfile && (
         <div className="animate-fade-in">
-          <AcademicGradesCard userId={user.uid} onNotify={onNotify} />
+          <AcademicGradesCard
+            userId={user.uid}
+            userDegree={userProfile?.degree || degree}
+            enrolledSubjectIds={enrolledSubjectIds}
+            customExamDates={customExamDates}
+            onEnrolledUpdated={(nextIds, nextCustomDates) => {
+              setEnrolledSubjectIds(nextIds);
+              setCustomExamDates(nextCustomDates);
+              onProfileSaved();
+            }}
+            onOpenCalendar={() => setActiveSubTab('calendario')}
+            onOpenHabits={() => setActiveSubTab('habitos')}
+            onNotify={onNotify}
+          />
         </div>
       )}
 
@@ -1079,10 +1515,13 @@ export function PerfilSection({
                 {
                   label: 'Mis trayectos',
                   col: 'carpools',
-                  items: myCarpools.map((c) => ({
-                    id: c.id,
-                    title: `${c.origin} → ${c.destination}`,
-                  })),
+                  items: myCarpools.map((c) => {
+                    const cMeta = getCarpoolSpotsMeta(c, carpoolPassengersMap, user.uid);
+                    return {
+                      id: c.id,
+                      title: `${c.origin} → ${c.destination} (${cMeta.takenSeats}/${cMeta.totalSeats} plazas)`,
+                    };
+                  }),
                 },
                 {
                   label: 'Mis clases particulares',
@@ -1319,9 +1758,14 @@ export function PerfilSection({
         <div className="animate-fade-in">
           <PersonalCalendarCard
             userId={user.uid}
+            userDegree={userProfile?.degree || degree}
+            enrolledSubjectIds={enrolledSubjectIds}
+            customExamDates={customExamDates}
+            noClassNotices={noClassNotices}
             joinedMeetups={joinedMeetups}
             meetupAttendeesMap={meetupAttendeesMap}
             onOpenTarget={onOpenTarget}
+            onOpenSubjectsTab={() => setActiveSubTab('notas')}
             onNotify={onNotify}
           />
         </div>

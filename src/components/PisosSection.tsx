@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import {
+  Building2,
   ChevronDown,
+  Clock,
   Compass,
   Flag,
   Heart,
@@ -57,10 +59,12 @@ import type {
 
 interface PisosSectionProps {
   listings: HousingListing[];
+  mySubmissions?: HousingListing[];
   user: User | null;
   userProfile: UserProfile | null;
   userPrivate: UserPrivateInfo | null;
   isModerator: boolean;
+  isBusinessUser?: boolean;
   favorites: string[];
   focusTarget?: DeepLinkFocusTarget | null;
   onConsumeFocusTarget?: () => void;
@@ -72,10 +76,12 @@ interface PisosSectionProps {
 
 export function PisosSection({
   listings,
+  mySubmissions = [],
   user,
   userProfile,
   userPrivate,
   isModerator,
+  isBusinessUser = false,
   favorites,
   focusTarget,
   onConsumeFocusTarget,
@@ -142,6 +148,9 @@ export function PisosSection({
   const [formOtros, setFormOtros] = useState<string[]>(['No fumador']);
   const [formWhatsapp, setFormWhatsapp] = useState('');
   const [formInstagram, setFormInstagram] = useState('');
+  const [formBusinessEmail, setFormBusinessEmail] = useState('');
+  const [formSchedule, setFormSchedule] = useState('');
+  const [formConditions, setFormConditions] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const openPublishModal = () => {
@@ -154,22 +163,32 @@ export function PisosSection({
       onNotify('Tu cuenta está suspendida y no puede publicar', 'error');
       return;
     }
+    if (isBusinessUser) {
+      setSubTab('offering');
+    }
     setFormTitle('');
-    setFormName(userProfile?.name || user.displayName || '');
-    setFormAge(userProfile?.age || 20);
-    setFormFaculty(userProfile?.faculty || 'ETSIA - Ingeniería');
+    setFormName(
+      isBusinessUser
+        ? userProfile?.businessName || userProfile?.name || user.displayName || ''
+        : userProfile?.name || user.displayName || ''
+    );
+    setFormAge(isBusinessUser ? 30 : userProfile?.age || 20);
+    setFormFaculty(isBusinessUser ? 'Propietario / Inmobiliaria' : userProfile?.faculty || 'ETSIA - Ingeniería');
     setFormBudget(260);
-    setFormBarrio(userProfile?.barrio || BARRIOS[0]);
+    setFormBarrio(isBusinessUser ? BARRIOS[0] : userProfile?.barrio || BARRIOS[0]);
     setFormZoneTags([]);
     setFormLocation(null);
-    setFormPhoto(subTab === 'seeking' ? userProfile?.photo || '' : '');
+    setFormPhoto(!isBusinessUser && subTab === 'seeking' ? userProfile?.photo || '' : '');
     setFormBio('');
     setFormRitmo(userProfile?.habits?.ritmo || HABITS_OPTIONS.ritmo[2]);
     setFormAmbiente(userProfile?.habits?.ambiente || HABITS_OPTIONS.ambiente[2]);
     setFormOrden(userProfile?.habits?.orden || HABITS_OPTIONS.orden[1]);
     setFormOtros(userProfile?.habits?.otros || ['No fumador']);
-    setFormWhatsapp(userPrivate?.whatsapp || '');
+    setFormWhatsapp(userProfile?.businessPhone || userPrivate?.whatsapp || '');
     setFormInstagram(userPrivate?.instagram || '');
+    setFormBusinessEmail(userProfile?.businessEmail || user.email || '');
+    setFormSchedule('');
+    setFormConditions('');
     setModalOpen(true);
   };
 
@@ -265,7 +284,7 @@ export function PisosSection({
 
   const { filtered, distancesById, hiddenWithoutCoordsCount } = useMemo(() => {
     const preLocation = listings.filter((item) => {
-      if (item.status !== 'active') return false;
+      if (item.status !== 'active' && item.status !== 'approved') return false;
       if (item.type !== subTab) return false;
       if (barrio !== 'Todos' && item.barrio !== barrio) return false;
       if (Number(item.budget) > Number(maxBudget)) return false;
@@ -436,14 +455,33 @@ export function PisosSection({
     }
     setSubmitting(true);
     try {
+      const effectiveType = isBusinessUser ? 'offering' : subTab;
+      const businessDisplayName = (
+        formName ||
+        userProfile?.businessName ||
+        userProfile?.name ||
+        user.displayName ||
+        'Propietario'
+      ).trim();
       await createHousingListing({
-        type: subTab,
+        type: effectiveType,
         userId: user.uid,
-        title: subTab === 'offering' ? formTitle : undefined,
-        name: formName,
-        age: formAge,
-        faculty: formFaculty,
-        authorFaculty: userProfile?.faculty,
+        title: effectiveType === 'offering' ? formTitle : undefined,
+        name: isBusinessUser ? businessDisplayName : formName,
+        age: isBusinessUser ? 30 : formAge,
+        faculty: isBusinessUser ? 'Propietario / Inmobiliaria' : formFaculty,
+        authorFaculty: isBusinessUser ? undefined : userProfile?.faculty,
+        authorRole: isBusinessUser ? 'business' : userProfile?.role || 'student',
+        ...(isBusinessUser
+          ? {
+              businessName: businessDisplayName,
+              businessEmail:
+                formBusinessEmail.trim() || userProfile?.businessEmail || user.email || '',
+              businessPhone: formWhatsapp.trim() || userProfile?.businessPhone || '',
+              schedule: formSchedule.trim(),
+              conditions: formConditions.trim(),
+            }
+          : {}),
         budget: formBudget,
         barrio: formBarrio,
         zoneTags: formZoneTags,
@@ -452,19 +490,33 @@ export function PisosSection({
         lng: formLocation?.lng,
         photo: formPhoto,
         bio: formBio,
-        habits: {
-          ritmo: formRitmo,
-          ambiente: formAmbiente,
-          orden: formOrden,
-          otros: formOtros,
-        },
+        habits: isBusinessUser
+          ? {
+              ritmo: 'Horario comercial',
+              ambiente: 'Trato profesional',
+              orden: 'Normal',
+              otros: [],
+            }
+          : {
+              ritmo: formRitmo,
+              ambiente: formAmbiente,
+              orden: formOrden,
+              otros: formOtros,
+            },
         whatsapp: formWhatsapp,
         instagram: formInstagram,
       });
       setModalOpen(false);
-      onNotify('Anuncio publicado en tiempo real');
+      onNotify(
+        isBusinessUser
+          ? 'Solicitud enviada. Un moderador revisará tu local/piso antes de publicarlo'
+          : 'Anuncio publicado en tiempo real'
+      );
     } catch {
-      onNotify('Error al publicar el anuncio', 'error');
+      onNotify(
+        isBusinessUser ? 'Error al enviar la solicitud' : 'Error al publicar el anuncio',
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -491,9 +543,61 @@ export function PisosSection({
           className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{subTab === 'seeking' ? 'Publicar mi perfil' : 'Publicar habitación'}</span>
+          <span>
+            {isBusinessUser
+              ? 'Publicar piso / habitación'
+              : subTab === 'seeking'
+              ? 'Publicar mi perfil'
+              : 'Publicar habitación'}
+          </span>
         </button>
       </div>
+
+      {isBusinessUser && mySubmissions.length > 0 && (
+        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#2563EB]" />
+            <span>Tus solicitudes enviadas en Pisos ({mySubmissions.length})</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {mySubmissions.map((sub) => (
+              <div
+                key={sub.id}
+                className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 truncate">
+                    {sub.title || `${sub.name} (${sub.barrio})`}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {sub.barrio} · {sub.budget}€/mes
+                  </p>
+                  {sub.status === 'rejected' && sub.rejectionReason && (
+                    <p className="text-xs text-rose-600 mt-1">
+                      Motivo: {sub.rejectionReason}
+                    </p>
+                  )}
+                </div>
+                <span
+                  className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                    sub.status === 'approved' || sub.status === 'active'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : sub.status === 'rejected'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  }`}
+                >
+                  {sub.status === 'approved' || sub.status === 'active'
+                    ? 'Aprobado'
+                    : sub.status === 'rejected'
+                    ? 'Rechazado'
+                    : 'Pendiente de revisión'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Segmented Switch + Sort */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
@@ -909,10 +1013,15 @@ export function PisosSection({
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
 
-                  <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                  <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
                     <span className="px-2.5 py-1 rounded-md bg-slate-900/80 backdrop-blur-xs text-white text-[11px] font-semibold">
                       {item.type === 'seeking' ? 'Buscando piso' : 'Habitación libre'}
                     </span>
+                    {item.authorRole === 'business' && (
+                      <span className="px-2 py-1 rounded-md bg-blue-600/90 backdrop-blur-xs text-white text-[10px] font-bold">
+                        Anunciante
+                      </span>
+                    )}
                   </div>
 
                   <div className="absolute top-3 right-3 flex items-center gap-1.5">
@@ -970,11 +1079,17 @@ export function PisosSection({
                 <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                      <span className="truncate">
-                        <strong className="text-slate-800">{item.name}</strong> ·{' '}
-                        <span className="tabular-nums">{item.age}</span> años
-                      </span>
-                      {compat !== null && (
+                      {item.authorRole === 'business' ? (
+                        <span className="truncate font-semibold text-slate-800">
+                          {item.businessName || item.name}
+                        </span>
+                      ) : (
+                        <span className="truncate">
+                          <strong className="text-slate-800">{item.name}</strong> ·{' '}
+                          <span className="tabular-nums">{item.age}</span> años
+                        </span>
+                      )}
+                      {item.authorRole !== 'business' && compat !== null && (
                         <span
                           className={`font-bold tabular-nums shrink-0 ${
                             compat >= 80
@@ -990,7 +1105,13 @@ export function PisosSection({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <FacultyBadge faculty={item.authorFaculty || item.faculty} compact />
+                      {item.authorRole === 'business' ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-500/10 text-[#2563EB]">
+                          Anunciante
+                        </span>
+                      ) : (
+                        <FacultyBadge faculty={item.authorFaculty || item.faculty} compact />
+                      )}
                       {item.zoneTags?.slice(0, 2).map((zt) => (
                         <span
                           key={zt}
@@ -1012,16 +1133,32 @@ export function PisosSection({
                       {item.bio}
                     </p>
 
-                    <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-                      <p>
-                        <span className="text-slate-400">Convivencia:</span>{' '}
-                        {item.habits?.ritmo} · {item.habits?.ambiente} · Orden{' '}
-                        {item.habits?.orden}
-                      </p>
-                      {item.habits?.otros && item.habits.otros.length > 0 && (
-                        <p className="text-slate-500">{item.habits.otros.join(' · ')}</p>
-                      )}
-                    </div>
+                    {item.authorRole === 'business' ? (
+                      (item.schedule || item.conditions) && (
+                        <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
+                          {item.schedule && (
+                            <p className="flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+                              <span>{item.schedule}</span>
+                            </p>
+                          )}
+                          {item.conditions && (
+                            <p className="text-slate-500">{item.conditions}</p>
+                          )}
+                        </div>
+                      )
+                    ) : (
+                      <div className="pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
+                        <p>
+                          <span className="text-slate-400">Convivencia:</span>{' '}
+                          {item.habits?.ritmo} · {item.habits?.ambiente} · Orden{' '}
+                          {item.habits?.orden}
+                        </p>
+                        {item.habits?.otros && item.habits.otros.length > 0 && (
+                          <p className="text-slate-500">{item.habits.otros.join(' · ')}</p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 space-y-2">
@@ -1145,28 +1282,68 @@ export function PisosSection({
         onClose={() => setModalOpen(false)}
         maxWidthClass="max-w-md"
         title={
-          subTab === 'offering'
+          isBusinessUser
+            ? 'Solicitar publicación de piso / habitación'
+            : subTab === 'offering'
             ? 'Publicar habitación libre'
             : 'Publicar perfil buscando piso'
         }
       >
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
-              {subTab === 'offering' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Título del anuncio
-                  </label>
-                  <input
-                    required
-                    maxLength={120}
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
-                    placeholder="Ej. Habitación soleada junto a la ETSIA"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                  />
-                </div>
-              )}
+          {isBusinessUser && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              Tu solicitud será revisada por un moderador antes de hacerse pública en Pisos.
+            </div>
+          )}
 
+          {(subTab === 'offering' || isBusinessUser) && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Título del piso o habitación
+              </label>
+              <input
+                required
+                maxLength={120}
+                value={formTitle}
+                onChange={(e) => setFormTitle(e.target.value)}
+                placeholder="Ej. Piso luminoso de 3 habitaciones junto a la ETSIA"
+                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+              />
+            </div>
+          )}
+
+          {isBusinessUser ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Propietario / Inmobiliaria
+                </label>
+                <input
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Precio mensual (€/mes)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={50}
+                  max={2000}
+                  value={formBudget}
+                  onChange={(e) => setFormBudget(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                />
+              </div>
+            </div>
+          ) : (
+            <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
@@ -1222,87 +1399,156 @@ export function PisosSection({
                   />
                 </div>
               </div>
+            </>
+          )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Barrio de Algeciras
-                </label>
-                <select
-                  value={formBarrio}
-                  onChange={(e) => setFormBarrio(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Barrio de Algeciras
+            </label>
+            <select
+              value={formBarrio}
+              onChange={(e) => setFormBarrio(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+            >
+              {BARRIOS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+              Zonas destacadas en Algeciras
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {HOUSING_ZONE_FILTERS.map((zt) => (
+                <label
+                  key={zt}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs cursor-pointer"
                 >
-                  {BARRIOS.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  Zonas destacadas en Algeciras
+                  <input
+                    type="checkbox"
+                    checked={formZoneTags.includes(zt)}
+                    onChange={(e) =>
+                      setFormZoneTags((prev) =>
+                        e.target.checked ? [...prev, zt] : prev.filter((x) => x !== zt)
+                      )
+                    }
+                    className="accent-[#2563EB]"
+                  />
+                  <span>{zt}</span>
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {HOUSING_ZONE_FILTERS.map((zt) => (
-                    <label
-                      key={zt}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={formZoneTags.includes(zt)}
-                        onChange={(e) =>
-                          setFormZoneTags((prev) =>
-                            e.target.checked ? [...prev, zt] : prev.filter((x) => x !== zt)
-                          )
-                        }
-                        className="accent-[#2563EB]"
-                      />
-                      <span>{zt}</span>
-                    </label>
-                  ))}
+              ))}
+            </div>
+          </div>
+
+          <LocationPickerMap
+            value={formLocation}
+            onChange={setFormLocation}
+            onNotify={onNotify}
+          />
+
+          <PhotoPicker
+            value={formPhoto}
+            onChange={setFormPhoto}
+            facingMode={!isBusinessUser && subTab === 'seeking' ? 'user' : 'environment'}
+            shape={!isBusinessUser && subTab === 'seeking' ? 'square' : 'wide'}
+            allowMii={!isBusinessUser && subTab === 'seeking'}
+            initialMiiConfig={userProfile?.miiConfig}
+            label={
+              !isBusinessUser && subTab === 'seeking'
+                ? 'Tu foto o Avatar Mii (opcional)'
+                : 'Foto de la habitación o piso (galería o cámara)'
+            }
+            onNotify={onNotify}
+          />
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Descripción (mínimo 10 caracteres)
+            </label>
+            <textarea
+              required
+              minLength={10}
+              maxLength={800}
+              rows={3}
+              value={formBio}
+              onChange={(e) => setFormBio(e.target.value)}
+              placeholder={
+                isBusinessUser
+                  ? 'Describe número de habitaciones, equipamiento, gastos incluidos...'
+                  : 'Cuéntanos cómo es el piso o tu estilo de convivencia...'
+              }
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          {isBusinessUser ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Horario / Disponibilidad
+                  </label>
+                  <input
+                    maxLength={200}
+                    value={formSchedule}
+                    onChange={(e) => setFormSchedule(e.target.value)}
+                    placeholder="Ej. Visitas L-V tardes · Curso 26/27"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Condiciones de alquiler
+                  </label>
+                  <input
+                    maxLength={400}
+                    value={formConditions}
+                    onChange={(e) => setFormConditions(e.target.value)}
+                    placeholder="Ej. Fianza 1 mes · WiFi incluido"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
                 </div>
               </div>
 
-              <LocationPickerMap
-                value={formLocation}
-                onChange={setFormLocation}
-                onNotify={onNotify}
-              />
-
-              <PhotoPicker
-                value={formPhoto}
-                onChange={setFormPhoto}
-                facingMode={subTab === 'seeking' ? 'user' : 'environment'}
-                shape={subTab === 'seeking' ? 'square' : 'wide'}
-                allowMii={subTab === 'seeking'}
-                initialMiiConfig={userProfile?.miiConfig}
-                label={
-                  subTab === 'seeking'
-                    ? 'Tu foto o Avatar Mii (opcional)'
-                    : 'Foto de la habitación o piso (galería o cámara)'
-                }
-                onNotify={onNotify}
-              />
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Descripción (mínimo 10 caracteres)
-                </label>
-                <textarea
-                  required
-                  minLength={10}
-                  maxLength={800}
-                  rows={3}
-                  value={formBio}
-                  onChange={(e) => setFormBio(e.target.value)}
-                  placeholder="Cuéntanos cómo es el piso o tu estilo de convivencia..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Correo de contacto
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={160}
+                    value={formBusinessEmail}
+                    onChange={(e) => setFormBusinessEmail(e.target.value)}
+                    placeholder="contacto@inmobiliaria.es"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Teléfono / WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    minLength={6}
+                    maxLength={24}
+                    value={formWhatsapp}
+                    onChange={(e) => setFormWhatsapp(e.target.value)}
+                    placeholder="34600112233"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
+                  />
+                </div>
               </div>
-
+            </>
+          ) : (
+            <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-500 mb-1">
@@ -1398,15 +1644,23 @@ export function PisosSection({
                   />
                 </div>
               </div>
+            </>
+          )}
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
-              >
-                {submitting ? 'Publicando...' : 'Publicar anuncio'}
-              </button>
-            </form>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+          >
+            {submitting
+              ? isBusinessUser
+                ? 'Enviando solicitud...'
+                : 'Publicando...'
+              : isBusinessUser
+              ? 'Enviar solicitud'
+              : 'Publicar anuncio'}
+          </button>
+        </form>
       </Modal>
 
       {/* Edit Listing Location Modal */}
@@ -1491,12 +1745,25 @@ export function PisosSection({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-slate-800">
-                    {detailListing.name} · {detailListing.age} años
-                  </span>
-                  <FacultyBadge faculty={detailListing.authorFaculty || detailListing.faculty} compact />
+                  {detailListing.authorRole === 'business' ? (
+                    <>
+                      <span className="font-semibold text-slate-800">
+                        {detailListing.businessName || detailListing.name}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-[#2563EB] text-[10px] font-bold">
+                        Anunciante
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-slate-800">
+                        {detailListing.name} · {detailListing.age} años
+                      </span>
+                      <FacultyBadge faculty={detailListing.authorFaculty || detailListing.faculty} compact />
+                    </>
+                  )}
                 </div>
-                {compat !== null && (
+                {detailListing.authorRole !== 'business' && compat !== null && (
                   <span
                     className={`font-bold tabular-nums ${
                       compat >= 80
@@ -1520,16 +1787,41 @@ export function PisosSection({
 
               <p className="text-sm text-slate-700 leading-relaxed">{detailListing.bio}</p>
 
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
-                <p>
-                  <strong className="text-slate-900">Convivencia:</strong>{' '}
-                  {detailListing.habits?.ritmo} · {detailListing.habits?.ambiente} · Orden{' '}
-                  {detailListing.habits?.orden}
-                </p>
-                {detailListing.habits?.otros && detailListing.habits.otros.length > 0 && (
-                  <p className="text-slate-500">{detailListing.habits.otros.join(' · ')}</p>
-                )}
-              </div>
+              {detailListing.authorRole === 'business' ? (
+                (detailListing.schedule || detailListing.conditions || detailListing.businessEmail) && (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+                    {detailListing.schedule && (
+                      <p>
+                        <strong className="text-slate-900">Disponibilidad / Horario:</strong>{' '}
+                        {detailListing.schedule}
+                      </p>
+                    )}
+                    {detailListing.conditions && (
+                      <p>
+                        <strong className="text-slate-900">Condiciones:</strong>{' '}
+                        {detailListing.conditions}
+                      </p>
+                    )}
+                    {detailListing.businessEmail && (
+                      <p>
+                        <strong className="text-slate-900">Email:</strong>{' '}
+                        {detailListing.businessEmail}
+                      </p>
+                    )}
+                  </div>
+                )
+              ) : (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 space-y-1">
+                  <p>
+                    <strong className="text-slate-900">Convivencia:</strong>{' '}
+                    {detailListing.habits?.ritmo} · {detailListing.habits?.ambiente} · Orden{' '}
+                    {detailListing.habits?.orden}
+                  </p>
+                  {detailListing.habits?.otros && detailListing.habits.otros.length > 0 && (
+                    <p className="text-slate-500">{detailListing.habits.otros.join(' · ')}</p>
+                  )}
+                </div>
+              )}
 
               {!user ? (
                 <button

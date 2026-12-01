@@ -1,0 +1,332 @@
+Implementa en UniLife Algeciras el selector personal de asignaturas matriculadas y la sincronización automática de sus fechas oficiales de examen (curso 2026/2027) dentro de "Mi calendario", respetando estrictamente la estética actual, el modo día/noche y la vista móvil sin saturación.
+
+1. NUEVA VENTANA MODAL EN "MI PERFIL > MIS NOTAS Y PROGRESO ACADÉMICO":
+- Añade un botón destacado en la pestaña "Mis notas y progreso académico" (dentro de "Mi Perfil") con el texto: "¿Qué asignaturas estás cursando este año?" (y un contador tipo "X asignaturas seleccionadas").
+- Al pulsarlo, abre una ventana modal limpia y adaptada a móvil con el título "¿Qué asignaturas estás cursando este año?".
+- Muestra automáticamente el listado completo de asignaturas correspondiente al grado que el usuario tiene elegido en su perfil, agrupadas por curso ("1º Curso", "2º Curso", "3º Curso", "4º Curso" y "5º Curso" en Doble Grado), con casillas de verificación (checkboxes) y un buscador rápido arriba para que cada alumno marque las asignaturas en las que está matriculado este año (pudiendo mezclar asignaturas de distintos cursos si tiene asignaturas sueltas).
+- Añade un botón "Guardar asignaturas" que persista la selección en el perfil del usuario.
+
+2. SINCRONIZACIÓN CON "MIS NOTAS Y PROGRESO ACADÉMICO" Y CON "MI CALENDARIO":
+- En "Mis notas y progreso académico": Las asignaturas marcadas en la ventana deben aparecer automáticamente cargadas en la lista de asignaturas activas del usuario para calcular su media ponderada y registrar sus notas parciales/finales (sin borrar las notas ya introducidas si edita la selección).
+- En "Mi calendario": Muestra AUTOMÁTICAMENTE los exámenes oficiales (convocatorias de Diciembre 2026, Enero/Febrero 2027, Junio 2027 y Septiembre 2027) ÚNICAMENTE de las asignaturas que el usuario haya marcado.
+  - Estilo en el calendario: Usa una etiqueta visual diferenciada para exámenes (por ejemplo, badge azul/índigo o morado con icono de examen, distinto del recuadrito rojo de "Día no lectivo") indicando: nombre de la asignatura, convocatoria, hora y aula (si está asignada). En vista móvil (<1024px) mantén la celda limpia mostrando indicador visual y desplegando el detalle al pulsar el día.
+- REGLA ESTRICTA DE INICIO: Los exámenes NO deben aparecer nunca en el recuadrito rojo informativo de "Día no lectivo" de la pantalla de "Inicio". Los exámenes aparecen EXCLUSIVAMENTE en "Mi calendario".
+
+3. CATÁLOGO OFICIAL DE ASIGNATURAS Y FECHAS DE EXAMEN (CURSO 2026/2027):
+Formato de fechas: DD/MM Hora (Aula si existe).
+
+---
+A) GRADOS DE INGENIERÍA ETSIA:
+- "Grado en Ingeniería Mecánica" (GIM)
+- "Grado en Ingeniería Eléctrica" (GIE)
+- "Grado en Ingeniería Electrónica Industrial" (GIEI)
+- "Grado en Ingeniería en Tecnologías Industriales" (GITI)
+
+[ASIGNATURAS COMUNES 1º Y 2º PARA GIM, GIE, GIEI Y GITI]
+1º Curso:
+- Cálculo | Dic: 10/12/26 09:00 | Feb: 22/01/27 09:00 | Jun: 07/06/27 09:00 | Sep: 01/09/27 09:00
+- Álgebra y Geometría | Dic: 03/12/26 09:00 | Feb: 01/02/27 09:00 | Jun: 31/05/27 09:00 | Sep: 07/09/27 09:00
+- Física I | Dic: 11/12/26 09:00 | Feb: 20/01/27 09:00 | Jun: 03/06/27 09:00 | Sep: 02/09/27 09:00
+- Expresión Gráfica y DAO | Dic: 09/12/26 09:00 | Feb: 26/01/27 09:00 | Jun: 10/06/27 09:00 | Sep: 03/09/27 09:00
+- Fundamentos de Informática | Dic: 01/12/26 09:00 (Aula A 2.3) | Feb: 18/01/27 09:00 | Jun: 04/06/27 09:00 | Sep: 10/09/27 09:00
+- Física II | Dic: 30/11/26 09:00 | Feb: 25/01/27 09:00 | Jun: 09/06/27 09:00 | Sep: 08/09/27 09:00
+- Estadística | Dic: 02/12/26 09:00 | Feb: 19/01/27 09:00 | Jun: 02/06/27 09:00 | Sep: 09/09/27 09:00
+- Organización y Gestión de Empresas | Dic: 10/12/26 09:00 (Aula A 1.5) | Feb: 27/01/27 09:00 | Jun: 11/06/27 09:00 | Sep: 02/09/27 09:00
+- Ciencia e Ingeniería de los Materiales | Dic: 11/12/26 09:00 | Feb: 21/01/27 09:00 | Jun: 08/06/27 09:00 | Sep: 01/09/27 09:00
+- Química | Dic: 04/12/26 09:00 | Feb: 29/01/27 09:00 | Jun: 01/06/27 09:00 | Sep: 06/09/27 09:00
+
+2º Curso:
+- Ampliación de Matemáticas | Dic: 03/12/26 09:00 (Aula A 2.3) | Feb: 27/01/27 09:00 | Jun: 11/06/27 09:00 | Sep: 07/09/27 09:00
+- Elasticidad y Resistencia de Materiales | Dic: 30/11/26 09:00 | Feb: 29/01/27 09:00 | Jun: 01/06/27 09:00 | Sep: 08/09/27 09:00
+- Tecnología Ambiental | Dic: 02/12/26 09:00 | Feb: 19/01/27 09:00 | Jun: 02/06/27 09:00 | Sep: 09/09/27 09:00
+- Teoría de Mecanismos y Máquinas | Dic: 11/12/26 09:00 (Aula A 2.3) | Feb: 25/01/27 09:00 | Jun: 09/06/27 09:00 | Sep: 02/09/27 09:00
+- Termotecnia | Dic: 04/12/26 09:00 | Feb: 22/01/27 09:00 | Jun: 07/06/27 09:00 | Sep: 06/09/27 09:00
+- Automática | Dic: 30/11/26 09:00 | Feb: 26/01/27 09:00 | Jun: 10/06/27 09:00 | Sep: 08/09/27 09:00
+- Electrónica | Dic: 10/12/26 09:00 | Feb: 20/01/27 09:00 | Jun: 03/06/27 09:00 | Sep: 01/09/27 09:00
+- Electrotecnia | Dic: 09/12/26 09:00 | Feb: 21/01/27 09:00 | Jun: 08/06/27 09:00 | Sep: 03/09/27 09:00
+- Ingeniería de Fabricación | Dic: 03/12/26 09:00 | Feb: 01/02/27 09:00 | Jun: 31/05/27 09:00 | Sep: 07/09/27 09:00
+- Mecánica de Fluidos | Dic: 01/12/26 09:00 (Aula A 1.5) | Feb: 18/01/27 09:00 | Jun: 04/06/27 09:00 | Sep: 10/09/27 09:00
+
+[ESPECÍFICAS 3º Y 4º - INGENIERÍA MECÁNICA (GIM)]
+3º Curso GIM:
+- Dibujo Industrial | Dic: 02/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 09/09/27 16:00
+- Elasticidad y Resistencia de Materiales II | Dic: 09/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 03/09/27 16:00
+- Ingeniería Fluidomecánica | Dic: 30/11/26 16:00 (Aula A 2.3) | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 08/09/27 16:00
+- Ingeniería Térmica | Dic: 01/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 10/09/27 16:00
+- Ingeniería y Tecnología de los Materiales | Dic: 04/12/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Gestión de la Producción | Dic: 11/12/26 16:00 | Feb: 19/01/27 16:00 | Jun: 02/06/27 16:00 | Sep: 02/09/27 16:00
+- Prevención Industrial de Riesgos | Dic: 03/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 07/09/27 16:00
+- Cálculo y Diseño de Estructuras | Dic: 10/12/26 16:00 | Feb: 25/01/27 16:00 | Jun: 09/06/27 16:00 | Sep: 01/09/27 16:00
+- Cálculo, Construcción y Ensayo de Máquinas | Dic: 04/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 06/09/27 16:00
+- Ingeniería Gráfica | Dic: 01/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 10/09/27 16:00
+- Tecnologías de Fabricación | Dic: 09/12/26 16:00 | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+
+4º Curso GIM:
+- Proyectos de Ingeniería | Dic: 11/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 02/09/27 16:00
+- Ingeniería de Procesos Químicos | Dic: 03/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 07/09/27 16:00
+- Tecnología Eléctrica | Dic: 02/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 09/09/27 16:00
+- Instrumentación Electrónica y Medida | Dic: 10/12/26 16:00 | Feb: 25/01/27 16:00 | Jun: 09/06/27 16:00 | Sep: 01/09/27 16:00
+- Ingeniería de Control | Dic: 01/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 10/09/27 16:00
+- Diseño de Estructuras Metálicas | Dic: 04/12/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Control de Calidad en Procesos de Fabricación | Dic: 03/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 07/09/27 16:00
+- Tecnología de la Soldadura | Dic: 30/11/26 16:00 | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 08/09/27 16:00
+- Generación de Energía Térmica | Dic: 09/12/26 16:00 | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+
+[ESPECÍFICAS 3º Y 4º - INGENIERÍA ELÉCTRICA (GIE)]
+3º Curso GIE:
+- Dibujo Industrial | Dic: 02/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 09/09/27 16:00
+- Instalaciones Eléctricas | Dic: 10/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 01/09/27 16:00
+- Máquinas Eléctricas | Dic: 30/11/26 16:00 | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 08/09/27 16:00
+- Regulación Automática | Dic: 09/12/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 03/09/27 16:00
+- Sistemas Electrónicos de Potencia | Dic: 30/11/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 08/09/27 16:00
+- Gestión de la Producción | Dic: 11/12/26 16:00 | Feb: 19/01/27 16:00 | Jun: 02/06/27 16:00 | Sep: 02/09/27 16:00
+- Prevención Industrial de Riesgos | Dic: 03/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 07/09/27 16:00
+- Accionamientos Eléctricos | Dic: 01/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 10/09/27 16:00
+- Centrales Eléctricas (Parte Ing. Eléctrica) | Dic: 10/12/26 16:00 | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 01/09/27 16:00
+- Centrales Eléctricas (Parte MMT) | Dic: 09/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 03/09/27 16:00
+- Líneas y Redes Eléctricas | Dic: 04/12/26 16:00 | Feb: 25/01/27 16:00 | Jun: 09/06/27 16:00 | Sep: 06/09/27 16:00
+
+4º Curso GIE:
+- Proyectos de Ingeniería | Dic: 11/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 02/09/27 16:00
+- Estructuras e Instalaciones Industriales | Dic: 30/11/26 16:00 | Feb: 20/01/27 16:00 | Jun: 02/06/27 16:00 | Sep: 08/09/27 16:00
+- Ingeniería de Procesos Químicos | Dic: 03/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 07/09/27 16:00
+- Instalaciones Térmicas Industriales | Dic: 09/12/26 16:00 | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+- Mecánica de Máquinas | Dic: 01/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 10/09/27 16:00
+- Instalaciones Eléctricas de Energías Renovables | Dic: 04/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Optimización de Sistemas de Energía Eléctrica | Dic: 02/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 09/09/27 16:00
+
+[ESPECÍFICAS 3º Y 4º - INGENIERÍA ELECTRÓNICA INDUSTRIAL (GIEI)]
+3º Curso GIEI:
+- Dibujo Industrial | Dic: 02/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 09/09/27 16:00
+- Ampliación de Electrotecnia | Dic: 10/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 01/09/27 16:00
+- Electrónica Analógica | Dic: 30/11/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 08/09/27 16:00
+- Electrónica Digital | Dic: 04/12/26 16:00 | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 06/09/27 16:00
+- Regulación Automática | Dic: 01/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 10/09/27 16:00
+- Gestión de la Producción | Dic: 11/12/26 16:00 | Feb: 19/01/27 16:00 | Jun: 02/06/27 16:00 | Sep: 02/09/27 16:00
+- Prevención Industrial de Riesgos | Dic: 03/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 07/09/27 16:00
+- Automatización Industrial | Dic: 01/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 10/09/27 16:00
+- Electrónica de Potencia | Dic: 09/12/26 16:00 (Aula A 2.3) | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+- Informática Industrial | Dic: 30/11/26 16:00 | Feb: 25/01/27 16:00 | Jun: 09/06/27 16:00 | Sep: 08/09/27 16:00
+- Instrumentación Electrónica | Dic: 04/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 06/09/27 16:00
+
+4º Curso GIEI:
+- Proyectos de Ingeniería | Dic: 11/12/26 16:00 | Feb: 18/01/27 16:00 | Jun: 04/06/27 16:00 | Sep: 02/09/27 16:00
+- Ingeniería de Procesos Químicos | Dic: 03/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 07/09/27 16:00
+- Instalaciones Térmicas Industriales | Dic: 09/12/26 16:00 (Aula A 2.3) | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+- Mecánica de Máquinas | Dic: 01/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 10/09/27 16:00
+- Instalaciones Eléctricas Industriales | Dic: 02/12/26 16:00 | Feb: 19/01/27 16:00 | Jun: 02/06/27 16:00 | Sep: 09/09/27 16:00
+- Sistemas de Control Inteligente | Dic: 04/12/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Sistemas de Control Avanzado | Dic: 02/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 09/09/27 16:00
+- Comunicaciones Electrónicas y Proc. Datos | Dic: 03/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 07/09/27 16:00
+- Electrónica e Inst. en Energías Renovables | Dic: 30/11/26 16:00 | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 08/09/27 16:00
+
+[ESPECÍFICAS 3º Y 4º - INGENIERÍA EN TECNOLOGÍAS INDUSTRIALES (GITI)]
+(Incluye todas las anteriores de 3º y 4º de GIM, GIE y GIEI más las de mención Química Industrial):
+3º Curso GITI (Química):
+- Experimentación en Ingeniería Química I | Dic: 30/11/26 16:00 | Feb: 29/01/27 16:00 | Jun: 01/06/27 16:00 | Sep: 08/09/27 16:00
+- Fundamentos de Ingeniería Química I | Dic: 01/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 07/06/27 16:00 | Sep: 10/09/27 16:00
+- Ingeniería de la Reacción Química I | Dic: 04/12/26 16:00 | Feb: 20/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Química Industrial | Dic: 10/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 01/09/27 16:00
+- Control e Instrumentación de Procesos Químicos | Dic: 10/12/26 16:00 | Feb: 25/01/27 16:00 | Jun: 09/06/27 16:00 | Sep: 01/09/27 16:00
+- Diseño y Simulación de Procesos Químicos | Dic: 04/12/26 16:00 | Feb: 01/02/27 16:00 | Jun: 31/05/27 16:00 | Sep: 06/09/27 16:00
+- Experimentación en Ingeniería Química II | Dic: 09/12/26 16:00 | Feb: 27/01/27 16:00 | Jun: 11/06/27 16:00 | Sep: 03/09/27 16:00
+- Operaciones de Separación | Dic: 02/12/26 16:00 | Feb: 26/01/27 16:00 | Jun: 10/06/27 16:00 | Sep: 09/09/27 16:00
+4º Curso GITI (Química):
+- Tecnología del Petróleo y Petroquímica | Dic: 04/12/26 16:00 | Feb: 21/01/27 16:00 | Jun: 03/06/27 16:00 | Sep: 06/09/27 16:00
+- Evaluación y Gestión de la Contaminación Industrial | Dic: 02/12/26 16:00 | Feb: 22/01/27 16:00 | Jun: 08/06/27 16:00 | Sep: 09/09/27 16:00
+
+---
+B) GRADO EN ADMINISTRACIÓN Y DIRECCIÓN DE EMPRESAS (ADE)
+1º Curso:
+- Introducción a la Economía de la Empresa | Dic: 09/12/26 | Feb: 03/02/27 | Jun: 08/06/27 | Sep: 03/09/27
+- Economía | Dic: 10/12/26 | Feb: 29/01/27 | Jun: 03/06/27 | Sep: 06/09/27
+- Matemáticas | Dic: 11/12/26 | Feb: 22/01/27 | Jun: 31/05/27 | Sep: 08/09/27
+- Derecho Empresarial I | Dic: 03/12/26 | Feb: 01/02/27 | Jun: 28/05/27 | Sep: 10/09/27
+- Introducción a las Finanzas Empresariales | Dic: 03/12/26 | Feb: 18/01/27 | Jun: 26/05/27 | Sep: 02/09/27
+- Introducción al Marketing | Dic: 02/12/26 | Feb: 20/01/27 | Jun: 25/05/27 | Sep: 13/09/27
+- Fundamentos de Contabilidad Financiera | Dic: 30/11/26 | Feb: 02/02/27 | Jun: 04/06/27 | Sep: 14/09/27
+- Historia Económica | Dic: 10/12/26 | Feb: 19/01/27 | Jun: 09/06/27 | Sep: 09/09/27
+- Estadística | Dic: 30/11/26 | Feb: 25/01/27 | Jun: 27/05/27 | Sep: 07/09/27
+- Microeconomía | Dic: 01/12/26 | Feb: 26/01/27 | Jun: 07/06/27 | Sep: 01/09/27
+
+2º Curso:
+- Dirección de Marketing | Dic: 10/12/26 | Feb: 25/01/27 | Jun: 08/06/27 | Sep: 07/09/27
+- Estadística Avanzada | Dic: 30/11/26 | Feb: 27/01/27 | Jun: 02/06/27 | Sep: 14/09/27
+- Contabilidad Financiera | Dic: 10/12/26 | Feb: 03/02/27 | Jun: 26/05/27 | Sep: 06/09/27
+- Macroeconomía | Dic: 01/12/26 | Feb: 19/01/27 | Jun: 24/05/27 | Sep: 02/09/27
+- Derecho Empresarial II | Dic: 11/12/26 | Feb: 29/01/27 | Jun: 04/06/27 | Sep: 10/09/27
+- Métodos Cuantitativos para la Toma de Decisiones | Dic: 02/12/26 | Feb: 21/01/27 | Jun: 28/05/27 | Sep: 13/09/27
+- Fundamentos de Dirección de Empresas | Dic: 09/12/26 | Feb: 18/01/27 | Jun: 27/05/27 | Sep: 03/09/27
+- Régimen Fiscal | Dic: 03/12/26 | Feb: 26/01/27 | Jun: 03/06/27 | Sep: 08/09/27
+- Instrumentos para el Análisis del Entorno Económico | Dic: 03/12/26 | Feb: 01/02/27 | Jun: 09/06/27 | Sep: 01/09/27
+- Habilidades Directivas | Dic: 01/12/26 | Feb: 20/01/27 | Jun: 07/06/27 | Sep: 09/09/27
+- International Accounting and Auditing | Dic: 09/12/26 | Feb: 18/01/27 | Jun: 03/06/27 | Sep: 06/09/27
+- International Managerial Skills | Dic: 02/12/26 | Feb: 20/01/27 | Jun: 07/06/27 | Sep: 01/09/27
+
+3º Curso:
+- Dirección Estratégica I | Dic: 09/12/26 | Feb: 18/01/27 | Jun: 08/06/27 | Sep: 14/09/27
+- Contabilidad de Gestión I | Dic: 30/11/26 | Feb: 21/01/27 | Jun: 24/05/27 | Sep: 07/09/27
+- Dirección Financiera I | Dic: 09/12/26 | Feb: 27/01/27 | Jun: 28/05/27 | Sep: 03/09/27
+- Entorno Económico Mundial y Nacional | Dic: 30/11/26 | Feb: 03/02/27 | Jun: 01/06/27 | Sep: 01/09/27
+- Dirección de Recursos Humanos I | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 25/05/27 | Sep: 13/09/27
+- Contabilidad de Gestión II | Dic: 10/12/26 | Feb: 26/01/27 | Jun: 27/05/27 | Sep: 09/09/27
+- Dirección Estratégica II | Dic: 03/12/26 | Feb: 29/01/27 | Jun: 26/05/27 | Sep: 02/09/27
+- Dirección de Operaciones I | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 02/06/27 | Sep: 06/09/27
+- Dirección Financiera II | Dic: 01/12/26 | Feb: 25/01/27 | Jun: 07/06/27 | Sep: 08/09/27
+- Econometría | Dic: 11/12/26 | Feb: 22/01/27 | Jun: 31/05/27 | Sep: 10/09/27
+- Applied Econometrics for International Business | Dic: 11/12/26 | Feb: 22/01/27 | Jun: 31/05/27 | Sep: 10/09/27
+- Francés Aplicado a la Gestión de Empresas | Dic: 03/12/26 | Feb: 02/02/27 | Jun: 04/06/27 | Sep: 13/09/27
+- Inglés Aplicado a la Gestión de Empresas | Dic: 03/12/26 | Feb: 02/02/27 | Jun: 04/06/27 | Sep: 13/09/27
+- English for International Business | Dic: 03/12/26 | Feb: 02/02/27 | Jun: 04/06/27 | Sep: 13/09/27
+
+4º Curso:
+- Dirección de Sistemas de Información | Dic: 09/12/26 | Feb: 26/01/27 | Jun: 01/06/27 | Sep: 14/09/27
+- Dirección de Recursos Humanos II | Dic: 03/12/26 | Feb: 25/01/27 | Jun: 27/05/27 | Sep: 02/09/27
+- Dirección de Operaciones II | Dic: 30/11/26 | Feb: 20/01/27 | Jun: 25/05/27 | Sep: 03/09/27
+- Investigación de Mercados | Dic: 02/12/26 | Feb: 21/01/27 | Jun: 07/06/27 | Sep: 01/09/27
+- Gestión de Proyectos | Dic: 10/12/26 | Feb: 03/02/27 | Jun: 02/06/27 | Sep: 09/09/27
+- Teoría y Política Económica | Dic: 10/12/26 | Feb: 02/02/27 | Jun: 04/06/27 | Sep: 07/09/27
+- Creación de Empresas | Dic: 03/12/26 | Feb: 19/01/27 | Jun: 03/06/27 | Sep: 08/09/27
+- Sociología | Dic: 02/12/26 | Feb: 27/01/27 | Jun: 24/05/27 | Sep: 10/09/27
+- Responsabilidad Social de las Empresas | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 08/06/27 | Sep: 06/09/27
+- International Management of Family Business | Dic: 01/12/26 | Feb: 27/01/27 | Jun: 09/06/27 | Sep: 13/09/27
+
+---
+C) GRADO EN DERECHO (Campus de Algeciras)
+1º Curso:
+- Derecho Constitucional I | Dic: 11/12/26 | Feb: 03/02/27 | Jun: 08/06/27 | Sep: 13/09/27
+- Derecho Romano | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 25/05/27 | Sep: 02/09/27
+- Historia del Derecho | Dic: 09/12/26 | Feb: 21/01/27 | Jun: 28/05/27 | Sep: 09/09/27
+- Instituciones Básicas del Derecho | Dic: 30/11/26 | Feb: 29/01/27 | Jun: 02/06/27 | Sep: 07/09/27
+- Teoría del Derecho | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 09/06/27 | Sep: 10/09/27
+- Derecho Civil I | Dic: 03/12/26 | Feb: 20/01/27 | Jun: 24/05/27 | Sep: 03/09/27
+- Derecho Constitucional II | Dic: 30/11/26 | Feb: 02/02/27 | Jun: 07/06/27 | Sep: 10/09/27
+- Economía | Dic: 03/12/26 | Feb: 18/01/27 | Jun: 25/05/27 | Sep: 07/09/27
+- Introducción al Derecho Penal | Dic: 04/12/26 | Feb: 26/01/27 | Jun: 02/06/27 | Sep: 08/09/27
+- Habilidades Básicas del Jurista | Jun: 31/05/27 | Sep: 14/09/27
+- Derecho Procesal I (repetidores) | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 04/06/27 | Sep: 01/09/27
+
+2º Curso:
+- Derecho Administrativo I | Dic: 10/12/26 | Feb: 19/01/27 | Jun: 10/06/27 | Sep: 03/09/27
+- Derecho Civil II | Dic: 04/12/26 | Feb: 26/01/27 | Jun: 31/05/27 | Sep: 14/09/27
+- Derecho Constitucional III | Dic: 02/12/26 | Feb: 01/02/27 | Jun: 25/05/27 | Sep: 09/09/27
+- Derecho Internacional Público I | Dic: 03/12/26 | Feb: 22/01/27 | Jun: 28/05/27 | Sep: 02/09/27
+- Derecho Penal I | Dic: 01/12/26 | Feb: 03/02/27 | Jun: 03/06/27 | Sep: 06/09/27
+- Derecho Administrativo II | Dic: 04/12/26 | Feb: 19/01/27 | Jun: 01/06/27 | Sep: 03/09/27
+- Derecho Financiero y Tributario I | Dic: 09/12/26 | Feb: 20/01/27 | Jun: 09/06/27 | Sep: 10/09/27
+- Derecho Internacional Público II | Dic: 11/12/26 | Feb: 02/02/27 | Jun: 07/06/27 | Sep: 07/09/27
+- Derecho Mercantil I | Dic: 30/11/26 | Feb: 21/01/27 | Jun: 24/05/27 | Sep: 13/09/27
+- Derecho Penal II | Dic: 02/12/26 | Feb: 18/01/27 | Jun: 27/05/27 | Sep: 01/09/27
+- Inst. y Derecho de la Unión Europea | Dic: 03/12/26 | Feb: 25/01/27 | Jun: 04/06/27 | Sep: 08/09/27
+
+3º Curso:
+- Derecho Administrativo III | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 31/05/27 | Sep: 02/09/27
+- Derecho Civil III | Dic: 02/12/26 | Feb: 27/01/27 | Jun: 01/06/27 | Sep: 08/09/27
+- Derecho del Trabajo I | Dic: 01/12/26 | Feb: 26/01/27 | Jun: 28/05/27 | Sep: 08/09/27
+- Derecho Financiero y Tributario II | Dic: 11/12/26 | Feb: 02/02/27 | Jun: 09/06/27 | Sep: 07/09/27
+- Derecho Mercantil II | Dic: 30/11/26 | Feb: 21/01/27 | Jun: 07/06/27 | Sep: 14/09/27
+- Derecho Procesal II | Dic: 03/12/26 | Feb: 29/01/27 | Jun: 25/05/27 | Sep: 09/09/27
+- Argumentación Jurídica | Dic: 03/12/26 | Feb: 22/01/27 | Jun: 24/05/27 | Sep: 03/09/27
+- Derecho Civil IV | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 31/05/27 | Sep: 01/09/27
+- Derecho del Trabajo II | Dic: 09/12/26 | Feb: 20/01/27 | Jun: 02/06/27 | Sep: 08/09/27
+- Derecho Eclesiástico | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 08/06/27 | Sep: 13/09/27
+- Derecho Financiero y Tributario III | Dic: 09/12/26 | Feb: 29/01/27 | Jun: 04/06/27 | Sep: 10/09/27
+- Derecho Internacional Privado I | Dic: 04/12/26 | Feb: 25/01/27 | Jun: 27/05/27 | Sep: 06/09/27
+
+4º Curso:
+- Derecho Administrativo IV | Dic: 03/12/26 | Feb: 01/02/27 | Jun: 09/06/27 | Sep: 08/09/27
+- Derecho Autonómico | Dic: 04/12/26 | Feb: 29/01/27 | Jun: 08/06/27 | Sep: 06/09/27
+- Derecho de Daños | Dic: 03/12/26 | Feb: 01/02/27 | Jun: 09/06/27 | Sep: 06/09/27
+- Derecho de la Contratación Civil | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 07/06/27 | Sep: 10/09/27
+- Derecho de la Seguridad Social | Dic: 30/11/26 | Feb: 02/02/27 | Jun: 24/05/27 | Sep: 01/09/27
+- Derecho Matrimonial Comparado | Dic: 19/11/26 | Feb: 22/01/27 | Jun: 27/05/27 | Sep: 02/09/27
+- Derecho Mercantil Uniforme | Dic: 09/12/26 | Feb: 25/01/27 | Jun: 02/06/27 | Sep: 03/09/27
+- Derecho Penal de la Empresa | Dic: 10/12/26 | Feb: 20/01/27 | Jun: 26/05/27 | Sep: 01/09/27
+- Derecho Penitenciario | Dic: 11/12/26 | Feb: 25/01/27 | Jun: 02/06/27 | Sep: 02/09/27
+- Derecho Tributario UE | Dic: 10/12/26 | Feb: 18/01/27 | Jun: 28/05/27 | Sep: 03/09/27
+- Derecho Tributario Empresarial | Dic: 09/12/26 | Feb: 22/01/27 | Jun: 03/06/27 | Sep: 14/09/27
+- Historia de las Ideas Políticas | Dic: 02/12/26 | Feb: 20/01/27 | Jun: 26/05/27 | Sep: 10/09/27
+- Prevención de Riesgos y Tutela Dº Laborales | Dic: 01/12/26 | Feb: 29/01/27 | Jun: 08/06/27 | Sep: 14/09/27
+- Relaciones Internacionales | Dic: 01/12/26 | Feb: 22/01/27 | Jun: 03/06/27 | Sep: 13/09/27
+- Derecho Internacional Privado II | Dic: 30/11/26 | Feb: 27/01/27 | Jun: 01/06/27 | Sep: 09/09/27
+- Derecho Mercantil III | Dic: 04/12/26 | Feb: 03/02/27 | Jun: 25/05/27 | Sep: 08/09/27
+- Derecho Procesal III | Dic: 01/12/26 | Feb: 26/01/27 | Jun: 27/05/27 | Sep: 07/09/27
+- Terminología Jurídica Básica en Lengua Inglesa | Dic: 09/12/26 | Feb: 21/01/27 | Jun: 04/06/27 | Sep: 13/09/27
+- Trabajo Fin de Grado | Dic: 15-17/12/26 | Feb: 08-09/02/27 | Jun: 14-18/06/27 | Sep: 16-20/09/27
+
+---
+D) DOBLE GRADO EN DERECHO Y RRLL Y RRHH (Campus de Algeciras)
+1º Curso:
+- Derecho Romano | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 25/05/27 | Sep: 02/09/27
+- Teoría del Derecho | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 09/06/27 | Sep: 10/09/27
+- Instituciones Básicas del Derecho | Dic: 30/11/26 | Feb: 29/01/27 | Jun: 02/06/27 | Sep: 07/09/27
+- Derecho Constitucional I | Dic: 11/12/26 | Feb: 03/02/27 | Jun: 08/06/27 | Sep: 13/09/27
+- Estadística | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 27/05/27 | Sep: 06/09/27
+- Derecho Civil I | Dic: 03/12/26 | Feb: 20/01/27 | Jun: 24/05/27 | Sep: 03/09/27
+- Introducción al Derecho Penal | Dic: 04/12/26 | Feb: 26/01/27 | Jun: 02/06/27 | Sep: 08/09/27
+- Derecho Constitucional II | Dic: 30/11/26 | Feb: 02/02/27 | Jun: 07/06/27 | Sep: 10/09/27
+- Habilidades Básicas del Jurista | Jun: 31/05/27 | Sep: 14/09/27
+- Teoría de las Relaciones Laborales | Dic: 09/12/26 | Feb: 01/02/27 | Jun: 28/05/27 | Sep: 02/09/27
+- Sociología del Trabajo y del Empleo | Dic: 09/12/26 | Feb: 22/01/27 | Jun: 08/06/27 | Sep: 14/09/27
+- Administración de Empresas | Dic: 02/12/26 | Feb: 04/02/27 | Jun: 03/06/27 | Sep: 13/09/27
+- Derecho Procesal I (repetidores) | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 04/06/27 | Sep: 01/09/27
+
+2º Curso:
+- Derecho Internacional Público I | Dic: 03/12/26 | Feb: 22/01/27 | Jun: 28/05/27 | Sep: 02/09/27
+- Derecho Civil II | Dic: 04/12/26 | Feb: 26/01/27 | Jun: 31/05/27 | Sep: 14/09/27
+- Derecho Constitucional III | Dic: 02/12/26 | Feb: 01/02/27 | Jun: 25/05/27 | Sep: 09/09/27
+- Derecho Penal I | Dic: 01/12/26 | Feb: 03/02/27 | Jun: 03/06/27 | Sep: 06/09/27
+- Historia Social y Económica | Dic: 30/11/26 | Feb: 29/01/27 | Jun: 08/06/27 | Sep: 08/09/27
+- Derecho del Trabajo I (RRLL) | Dic: 03/12/26 | Feb: 18/01/27 | Jun: 07/06/27 | Sep: 07/09/27
+- Derecho Internacional Público II | Dic: 11/12/26 | Feb: 02/02/27 | Jun: 07/06/27 | Sep: 07/09/27
+- Inst. y Derecho de la Unión Europea | Dic: 03/12/26 | Feb: 25/01/27 | Jun: 04/06/27 | Sep: 08/09/27
+- Derecho Penal II | Dic: 02/12/26 | Feb: 18/01/27 | Jun: 27/05/27 | Sep: 01/09/27
+- Técnicas de Investigación Social | Dic: 10/12/26 | Feb: 20/01/27 | Jun: 31/05/27 | Sep: 10/09/27
+- Derecho del Trabajo II (RRLL) | Dic: 01/12/26 | Feb: 19/01/27 | Jun: 24/05/27 | Sep: 13/09/27
+- Derecho Colectivo del Trabajo | Dic: 30/11/26 | Feb: 26/01/27 | Jun: 31/05/27 | Sep: 03/09/27
+- Economía del Trabajo | Dic: 01/12/26 | Feb: 03/02/27 | Jun: 01/06/27 | Sep: 01/09/27
+
+3º Curso:
+- Derecho Administrativo I | Dic: 10/12/26 | Feb: 19/01/27 | Jun: 10/06/27 | Sep: 03/09/27
+- Derecho Procesal II | Dic: 03/12/26 | Feb: 29/01/27 | Jun: 25/05/27 | Sep: 09/09/27
+- Organización del Trabajo | Dic: 02/12/26 | Feb: 25/01/27 | Jun: 28/05/27 | Sep: 08/09/27
+- Gestión del Conflicto | Dic: 04/12/26 | Feb: 27/01/27 | Jun: 09/06/27 | Sep: 02/09/27
+- Derecho de la Seguridad Social I | Dic: 04/12/26 | Feb: 18/01/27 | Jun: 24/05/27 | Sep: 06/09/27
+- Derecho Administrativo II | Dic: 04/12/26 | Feb: 19/01/27 | Jun: 01/06/27 | Sep: 03/09/27
+- Derecho Financiero y Tributario I | Dic: 09/12/26 | Feb: 20/01/27 | Jun: 09/06/27 | Sep: 10/09/27
+- Derecho Mercantil I | Dic: 30/11/26 | Feb: 21/01/27 | Jun: 24/05/27 | Sep: 13/09/27
+- Dirección y Gestión de Recursos Humanos | Dic: 11/12/26 | Feb: 29/01/27 | Jun: 27/05/27 | Sep: 01/09/27
+- Sistemas de Relaciones Laborales | Dic: 10/12/26 | Feb: 02/02/27 | Jun: 03/06/27 | Sep: 06/09/27
+- Derecho de la Seguridad Social II | Dic: 11/12/26 | Feb: 27/01/27 | Jun: 28/05/27 | Sep: 07/09/27
+- Derecho del Empleo | Dic: 01/12/26 | Feb: 26/01/27 | Jun: 04/06/27 | Sep: 14/09/27
+
+4º Curso:
+- Derecho Administrativo III | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 31/05/27 | Sep: 02/09/27
+- Derecho Civil III | Dic: 02/12/26 | Feb: 27/01/27 | Jun: 01/06/27 | Sep: 08/09/27
+- Derecho Financiero y Tributario II | Dic: 11/12/26 | Feb: 02/02/27 | Jun: 09/06/27 | Sep: 07/09/27
+- Derecho Mercantil II | Dic: 30/11/26 | Feb: 21/01/27 | Jun: 07/06/27 | Sep: 14/09/27
+- RJ de la Prevención de Riesgos Laborales | Dic: 09/12/26 | Feb: 29/01/27 | Jun: 27/05/27 | Sep: 10/09/27
+- Políticas Sociolaborales | Dic: 10/12/26 | Feb: 25/01/27 | Jun: 02/06/27 | Sep: 09/09/27
+- Derecho Eclesiástico | Dic: 10/12/26 | Feb: 01/02/27 | Jun: 08/06/27 | Sep: 13/09/27
+- Derecho Civil IV | Dic: 01/12/26 | Feb: 18/01/27 | Jun: 31/05/27 | Sep: 01/09/27
+- Derecho Financiero y Tributario III | Dic: 09/12/26 | Feb: 29/01/27 | Jun: 04/06/27 | Sep: 10/09/27
+- Derecho Internacional Privado I | Dic: 04/12/26 | Feb: 25/01/27 | Jun: 27/05/27 | Sep: 06/09/27
+- Argumentación Jurídica | Dic: 03/12/26 | Feb: 22/01/27 | Jun: 24/05/27 | Sep: 03/09/27
+- Análisis de la Gestión Empresarial | Dic: 02/12/26 | Feb: 19/01/27 | Jun: 07/06/27 | Sep: 08/09/27
+- Salud Laboral y Técnicas de PRL | Dic: 11/12/26 | Feb: 02/02/27 | Jun: 01/06/27 | Sep: 13/09/27
+- Dirección Estratégica de Recursos Humanos | Dic: 09/12/26 | Feb: 20/01/27 | Jun: 26/05/27 | Sep: 02/09/27
+
+5º Curso:
+- Dirección Estratégica de la Empresa | Dic: 03/12/26 | Feb: 21/01/27 | Jun: 08/06/27 | Sep: 03/09/27
+- Auditoría de Recursos Humanos | Dic: 01/12/26 | Feb: 22/01/27 | Jun: 26/05/27 | Sep: 09/09/27
+- Tutela de los Derechos Laborales I | Dic: 04/12/26 | Feb: 18/01/27 | Jun: 03/06/27 | Sep: 07/09/27
+- Inglés para las Relaciones Laborales | Dic: 30/11/26 | Feb: 02/02/27 | Jun: 02/06/27 | Sep: 14/09/27
+- Derecho Procesal III | Dic: 01/12/26 | Feb: 26/01/27 | Jun: 27/05/27 | Sep: 07/09/27
+- Derecho Mercantil III | Dic: 04/12/26 | Feb: 03/02/27 | Jun: 25/05/27 | Sep: 08/09/27
+- Derecho Internacional Privado II | Dic: 30/11/26 | Feb: 27/01/27 | Jun: 01/06/27 | Sep: 09/09/27
+- Tutela de los Derechos Laborales II | Dic: 09/12/26 | Feb: 01/02/27 | Jun: 31/05/27 | Sep: 03/09/27
+- Trabajo Fin de Grado Derecho / RRLL | Dic: 16-17/12/26 | Feb: 08-09/02/27 | Jun: 14-18/06/27 | Sep: 16-20/09/27
+
+---
+E) GRADO EN ENFERMERÍA (Campus de Algeciras):
+- Deja preparado el catálogo estructurado de 1º a 4º Curso para Enfermería con los períodos oficiales de convocatoria 2026/2027 (Extraordinaria Diciembre: 01/12/26 al 11/12/26; Febrero: 18/01/27 al 12/02/27; Junio: 01/06/27 al 18/06/27; Septiembre: 01/09/27 al 14/09/27) y permite añadir o editar fechas exactas por asignatura fácilmente.

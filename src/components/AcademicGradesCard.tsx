@@ -4,14 +4,33 @@ import {
   BarChart3,
   BookOpen,
   Calculator,
+  Calendar,
+  Check,
+  CheckSquare,
+  GraduationCap,
   Lock,
+  Pencil,
   Plus,
+  Search,
   Trash2,
 } from 'lucide-react';
 import {
+  CONVOCATORIA_LABELS,
+  getCatalogForDegree,
+  getSubjectDisplaySchedules,
+  NURSING_CONVOCATORIA_PERIODS,
+  resolveEnrolledSubjects,
+  type CatalogSubject,
+  type ConvocatoriaKey,
+  type CustomExamDatesMap,
+} from '../lib/examCatalog2627';
+import {
   deleteUserAcademicRecord,
   loadLocalAcademicRecords,
+  loadLocalCustomExamDates,
+  loadLocalEnrolledSubjects,
   saveUserAcademicRecord,
+  saveUserEnrolledSubjects,
   subscribeUserAcademicRecords,
 } from '../services/firestoreService';
 import type {
@@ -20,13 +39,28 @@ import type {
   GradeEvalItem,
   GradeEvalType,
 } from '../types/unilife';
+import { Modal } from './Modal';
 
 interface AcademicGradesCardProps {
   userId: string;
+  userDegree?: string | null;
+  enrolledSubjectIds?: string[];
+  customExamDates?: CustomExamDatesMap;
+  onEnrolledUpdated?: (ids: string[], customDates: CustomExamDatesMap) => void;
+  onOpenCalendar?: () => void;
+  onOpenHabits?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 const COURSE_PRESETS = ['1º Carrera', '2º Carrera', '3º Carrera', '4º Carrera', '2025/2026', '2026/2027'];
+
+function normalizeText(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
 
 function computeSubjectSummary(subject: AcademicSubjectGrades) {
   const totalWeight = subject.items.reduce((acc, item) => acc + (Number(item.weight) || 0), 0);
@@ -58,13 +92,46 @@ function computeCourseAverage(course: AcademicCourseRecord): number | null {
   return Math.round((sum / subjectAverages.length) * 100) / 100;
 }
 
-export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps) {
+export function AcademicGradesCard({
+  userId,
+  userDegree,
+  enrolledSubjectIds,
+  customExamDates,
+  onEnrolledUpdated,
+  onOpenCalendar,
+  onOpenHabits,
+  onNotify,
+}: AcademicGradesCardProps) {
   const [courses, setCourses] = useState<AcademicCourseRecord[]>(() =>
     loadLocalAcademicRecords(userId)
   );
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [newCourseName, setNewCourseName] = useState('');
   const [newSubjectName, setNewSubjectName] = useState('');
+
+  // Enrolled subjects modal state
+  const [localEnrolledIds, setLocalEnrolledIds] = useState<string[]>(() =>
+    enrolledSubjectIds !== undefined ? enrolledSubjectIds : loadLocalEnrolledSubjects(userId)
+  );
+  const [localCustomDates, setLocalCustomDates] = useState<CustomExamDatesMap>(() =>
+    customExamDates !== undefined ? customExamDates : loadLocalCustomExamDates(userId)
+  );
+  const [selectorOpen, setSelectorOpen] = useState(false);
+  const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [savingEnrolled, setSavingEnrolled] = useState(false);
+
+  // Custom exam dates editor modal (for Enfermería / custom overrides)
+  const [editingExamSubject, setEditingExamSubject] = useState<CatalogSubject | null>(null);
+  const [examDrafts, setExamDrafts] = useState<
+    Record<ConvocatoriaKey, { date: string; time: string; aula: string }>
+  >({
+    dic: { date: '', time: '', aula: '' },
+    feb: { date: '', time: '', aula: '' },
+    jun: { date: '', time: '', aula: '' },
+    sep: { date: '', time: '', aula: '' },
+  });
+  const [savingExamDates, setSavingExamDates] = useState(false);
 
   // Per-subject inline add item drafts
   const [itemDrafts, setItemDrafts] = useState<
@@ -74,6 +141,8 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
   useEffect(() => {
     if (!userId) {
       setCourses([]);
+      setLocalEnrolledIds([]);
+      setLocalCustomDates({});
       return;
     }
     setCourses(loadLocalAcademicRecords(userId));
@@ -84,6 +153,18 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
   }, [userId]);
 
   useEffect(() => {
+    if (enrolledSubjectIds !== undefined) {
+      setLocalEnrolledIds(enrolledSubjectIds);
+    }
+  }, [enrolledSubjectIds]);
+
+  useEffect(() => {
+    if (customExamDates !== undefined) {
+      setLocalCustomDates(customExamDates);
+    }
+  }, [customExamDates]);
+
+  useEffect(() => {
     if (courses.length === 0) {
       setSelectedCourseId('');
       return;
@@ -92,6 +173,12 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
       setSelectedCourseId(courses[0].id);
     }
   }, [courses, selectedCourseId]);
+
+  const degreeCatalog = useMemo(() => getCatalogForDegree(userDegree), [userDegree]);
+  const enrolledSubjectsList = useMemo(
+    () => resolveEnrolledSubjects(localEnrolledIds),
+    [localEnrolledIds]
+  );
 
   const activeCourse = useMemo(
     () => courses.find((c) => c.id === selectedCourseId) || null,
@@ -112,6 +199,20 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
     [courses]
   );
 
+  const filteredCatalogCourses = useMemo(() => {
+    if (!degreeCatalog) return [];
+    const q = normalizeText(searchQuery);
+    if (!q) return degreeCatalog.courses;
+    return degreeCatalog.courses
+      .map((group) => ({
+        ...group,
+        subjects: group.subjects.filter(
+          (s) => normalizeText(s.name).includes(q) || normalizeText(group.label).includes(q)
+        ),
+      }))
+      .filter((group) => group.subjects.length > 0);
+  }, [degreeCatalog, searchQuery]);
+
   const persistCourse = async (nextCourse: AcademicCourseRecord) => {
     setCourses((prev) =>
       [...prev.filter((c) => c.id !== nextCourse.id), nextCourse].sort(
@@ -124,6 +225,179 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
       orderIndex: nextCourse.orderIndex,
       subjects: nextCourse.subjects,
     });
+  };
+
+  const openEnrolledModal = () => {
+    setDraftSelectedIds(localEnrolledIds);
+    setSearchQuery('');
+    setSelectorOpen(true);
+  };
+
+  const toggleDraftSubject = (subjectId: string) => {
+    setDraftSelectedIds((prev) =>
+      prev.includes(subjectId) ? prev.filter((id) => id !== subjectId) : [...prev, subjectId]
+    );
+  };
+
+  const toggleDraftCourseGroup = (subjectsInGroup: CatalogSubject[]) => {
+    const idsInGroup = subjectsInGroup.map((s) => s.id);
+    const allSelected = idsInGroup.every((id) => draftSelectedIds.includes(id));
+    if (allSelected) {
+      setDraftSelectedIds((prev) => prev.filter((id) => !idsInGroup.includes(id)));
+    } else {
+      setDraftSelectedIds((prev) => Array.from(new Set([...prev, ...idsInGroup])));
+    }
+  };
+
+  const handleSaveEnrolledSubjects = async () => {
+    if (draftSelectedIds.length > 30) {
+      onNotify('Puedes seleccionar un máximo de 30 asignaturas activas a la vez', 'error');
+      return;
+    }
+
+    setSavingEnrolled(true);
+    try {
+      const saved = await saveUserEnrolledSubjects(userId, draftSelectedIds, localCustomDates);
+      setLocalEnrolledIds(saved.enrolledSubjectIds);
+      onEnrolledUpdated?.(saved.enrolledSubjectIds, localCustomDates);
+
+      // Sync selected subjects into active course ("2026/2027") WITHOUT deleting existing grades/items
+      const selectedCatalogSubjects = resolveEnrolledSubjects(saved.enrolledSubjectIds);
+      const selectedCatIdSet = new Set(selectedCatalogSubjects.map((s) => `cat-${s.id}`));
+
+      const existingTarget =
+        courses.find(
+          (c) =>
+            normalizeText(c.courseName) === '2026/2027' ||
+            normalizeText(c.courseName) === 'curso 2026/2027'
+        ) || null;
+
+      const baseCourse: AcademicCourseRecord = existingTarget
+        ? existingTarget
+        : {
+            id: 'course-2026-2027',
+            userId,
+            courseName: '2026/2027',
+            orderIndex: courses.length,
+            subjects: [],
+          };
+
+      // Keep all manual subjects + any catalog subjects that still remain checked OR already have entered grades
+      const keptSubjects = (baseCourse.subjects || []).filter((subj) => {
+        if (!subj.id.startsWith('cat-')) return true;
+        if (selectedCatIdSet.has(subj.id)) return true;
+        return (subj.items || []).length > 0;
+      });
+
+      const mergedSubjects: AcademicSubjectGrades[] = [...keptSubjects];
+      for (const catSubj of selectedCatalogSubjects) {
+        const expectedId = `cat-${catSubj.id}`;
+        const normName = normalizeText(catSubj.name);
+        const alreadyExists = mergedSubjects.some(
+          (s) => s.id === expectedId || normalizeText(s.name) === normName
+        );
+        if (!alreadyExists && mergedSubjects.length < 30) {
+          mergedSubjects.push({
+            id: expectedId,
+            name: catSubj.name.slice(0, 100),
+            items: [],
+          });
+        }
+      }
+
+      const updatedCourse: AcademicCourseRecord = {
+        ...baseCourse,
+        subjects: mergedSubjects,
+      };
+
+      await persistCourse(updatedCourse);
+      setSelectedCourseId(updatedCourse.id);
+      setSelectorOpen(false);
+      onNotify(
+        `${saved.enrolledSubjectIds.length} ${
+          saved.enrolledSubjectIds.length === 1 ? 'asignatura guardada' : 'asignaturas guardadas'
+        } y sincronizadas con tus notas y Mi calendario`
+      );
+    } catch {
+      onNotify('No se pudieron guardar las asignaturas seleccionadas', 'error');
+    } finally {
+      setSavingEnrolled(false);
+    }
+  };
+
+  const openExamDatesEditor = (subj: CatalogSubject) => {
+    const schedules = getSubjectDisplaySchedules(subj.id, localCustomDates);
+    const nextDrafts: Record<ConvocatoriaKey, { date: string; time: string; aula: string }> = {
+      dic: { date: '', time: '', aula: '' },
+      feb: { date: '', time: '', aula: '' },
+      jun: { date: '', time: '', aula: '' },
+      sep: { date: '', time: '', aula: '' },
+    };
+    for (const key of ['dic', 'feb', 'jun', 'sep'] as const) {
+      const custom = localCustomDates[subj.id]?.[key];
+      const existing = schedules.find((s) => s.convocatoria === key);
+      if (custom) {
+        nextDrafts[key] = {
+          date: custom.date || '',
+          time: custom.time || '',
+          aula: custom.aula || '',
+        };
+      } else if (existing && existing.startDate === existing.endDate) {
+        nextDrafts[key] = {
+          date: existing.startDate,
+          time: existing.time || '',
+          aula: existing.aula || '',
+        };
+      }
+    }
+    setExamDrafts(nextDrafts);
+    setEditingExamSubject(subj);
+  };
+
+  const handleSaveCustomExamDates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingExamSubject) return;
+    setSavingExamDates(true);
+    try {
+      const nextSubjMap: Partial<Record<ConvocatoriaKey, { date: string; time?: string; aula?: string }>> = {};
+      for (const key of ['dic', 'feb', 'jun', 'sep'] as const) {
+        const entry = examDrafts[key];
+        if (entry.date && /^\d{4}-\d{2}-\d{2}$/.test(entry.date)) {
+          nextSubjMap[key] = {
+            date: entry.date,
+            ...(entry.time.trim() ? { time: entry.time.trim() } : {}),
+            ...(entry.aula.trim() ? { aula: entry.aula.trim() } : {}),
+          };
+        }
+      }
+
+      const nextAll: CustomExamDatesMap = { ...localCustomDates };
+      if (Object.keys(nextSubjMap).length > 0) {
+        nextAll[editingExamSubject.id] = nextSubjMap;
+      } else {
+        delete nextAll[editingExamSubject.id];
+      }
+
+      await saveUserEnrolledSubjects(userId, localEnrolledIds, nextAll);
+      setLocalCustomDates(nextAll);
+      onEnrolledUpdated?.(localEnrolledIds, nextAll);
+      setEditingExamSubject(null);
+      onNotify(`Fechas de examen actualizadas para ${editingExamSubject.name}`);
+    } catch {
+      onNotify('No se pudieron guardar las fechas de examen', 'error');
+    } finally {
+      setSavingExamDates(false);
+    }
+  };
+
+  const findMatchingCatalogSubject = (subj: AcademicSubjectGrades): CatalogSubject | null => {
+    if (subj.id.startsWith('cat-')) {
+      const rawId = subj.id.slice(4);
+      const exact = enrolledSubjectsList.find((c) => c.id === rawId);
+      if (exact) return exact;
+    }
+    const norm = normalizeText(subj.name);
+    return enrolledSubjectsList.find((c) => normalizeText(c.name) === norm) || null;
   };
 
   const handleCreateCourse = async (courseLabel: string) => {
@@ -287,6 +561,51 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
         )}
       </div>
 
+      {/* Prominent Enrolled Subjects Selector Banner (Curso 2026/2027) */}
+      <div className="rounded-xl border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800 dark:text-indigo-200">
+              <GraduationCap className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+              <span>Matrícula Curso 2026/2027</span>
+            </span>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-white dark:bg-slate-900/80 border border-indigo-200 dark:border-indigo-500/40 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+              {localEnrolledIds.length}{' '}
+              {localEnrolledIds.length === 1
+                ? 'asignatura seleccionada'
+                : 'asignaturas seleccionadas'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            {userDegree
+              ? `Grado configurado: ${userDegree}. Marca tus asignaturas matriculadas para cargarlas en tu calculadora y sincronizar sus fechas oficiales de examen en Mi calendario.`
+              : 'Configura tu grado universitario en Hábitos y contacto para cargar el catálogo oficial de asignaturas y exámenes 2026/2027.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={openEnrolledModal}
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-xs"
+          >
+            <CheckSquare className="w-4 h-4 shrink-0" />
+            <span>¿Qué asignaturas estás cursando este año?</span>
+          </button>
+
+          {localEnrolledIds.length > 0 && onOpenCalendar && (
+            <button
+              type="button"
+              onClick={onOpenCalendar}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-500/40 bg-white hover:bg-slate-50 text-indigo-700 dark:text-indigo-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Ver exámenes en Mi calendario</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Comparative Bar Chart Across Academic Years */}
       <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -306,11 +625,11 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
             </p>
             <button
               type="button"
-              onClick={() => handleCreateCourse('1º Carrera')}
+              onClick={() => handleCreateCourse('2026/2027')}
               className="px-3.5 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Crear 1º Carrera</span>
+              <span>Crear 2026/2027</span>
             </button>
           </div>
         ) : (
@@ -540,13 +859,18 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
           {activeCourse.subjects.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-6 text-center text-xs text-slate-500">
               <BookOpen className="w-7 h-7 text-slate-300 mx-auto mb-2" />
-              Añade tus asignaturas de <strong>{activeCourse.courseName}</strong> para empezar a calcular exámenes y prácticas.
+              Añade tus asignaturas de <strong>{activeCourse.courseName}</strong> manualmente o usa el botón{' '}
+              <strong>&ldquo;¿Qué asignaturas estás cursando este año?&rdquo;</strong> para cargarlas automáticamente.
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {activeCourse.subjects.map((subj) => {
                 const summary = computeSubjectSummary(subj);
                 const draft = getDraft(subj.id);
+                const matchedCat = findMatchingCatalogSubject(subj);
+                const subjectExams = matchedCat
+                  ? getSubjectDisplaySchedules(matchedCat.id, localCustomDates)
+                  : [];
 
                 return (
                   <div
@@ -593,6 +917,41 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
+
+                      {/* Official / Custom Exam Dates Quick Strip */}
+                      {matchedCat && (
+                        <div className="rounded-lg border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-950/30 px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            {subjectExams.length > 0 ? (
+                              <p className="text-[11px] font-medium text-indigo-800 dark:text-indigo-200 leading-snug">
+                                <span className="font-bold">Exámenes 26/27:</span>{' '}
+                                {subjectExams
+                                  .map(
+                                    (ex) =>
+                                      `${ex.convocatoria.toUpperCase()} ${ex.dateDisplay}${
+                                        ex.time ? ` ${ex.time}` : ''
+                                      }`
+                                  )
+                                  .join(' · ')}
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                                Sin fechas exactas asignadas aún (períodos oficiales 26/27 disponibles).
+                              </p>
+                            )}
+                          </div>
+                          {(matchedCat.isCustomDateDegree || degreeCatalog?.isNursing) && (
+                            <button
+                              type="button"
+                              onClick={() => openExamDatesEditor(matchedCat)}
+                              className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/40 hover:bg-indigo-50 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{subjectExams.length > 0 ? 'Editar fechas' : 'Añadir fechas'}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
 
                       {summary.overWeight && (
                         <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-700 font-semibold flex items-center gap-2">
@@ -707,6 +1066,348 @@ export function AcademicGradesCard({ userId, onNotify }: AcademicGradesCardProps
           )}
         </div>
       )}
+
+      {/* MODAL 1: "¿Qué asignaturas estás cursando este año?" */}
+      <Modal
+        isOpen={selectorOpen}
+        onClose={() => !savingEnrolled && setSelectorOpen(false)}
+        title="¿Qué asignaturas estás cursando este año?"
+        maxWidthClass="max-w-3xl"
+      >
+        <div className="flex flex-col">
+          {!degreeCatalog ? (
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 space-y-2">
+                <p className="text-sm font-bold text-amber-900">
+                  Aún no has seleccionado tu grado universitario
+                </p>
+                <p className="text-xs text-amber-800 leading-relaxed">
+                  Para mostrarte automáticamente todas las asignaturas y fechas oficiales de examen del curso 2026/2027, selecciona tu carrera en la pestaña <strong>Hábitos y contacto</strong>.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectorOpen(false)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Cerrar
+                </button>
+                {onOpenHabits && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectorOpen(false);
+                      onOpenHabits();
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Ir a Hábitos y contacto
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Sticky Search + Info Header */}
+              <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#2563EB] uppercase tracking-wide">
+                      {degreeCatalog.degreeLabel} · Curso 2026/2027
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Puedes combinar asignaturas de distintos cursos si llevas sueltas.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-500/40 text-xs font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                      {draftSelectedIds.length} / 30 seleccionadas
+                    </span>
+                    {draftSelectedIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDraftSelectedIds([])}
+                        className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Limpiar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {degreeCatalog.note && (
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-900 leading-relaxed">
+                    {degreeCatalog.note}
+                  </div>
+                )}
+
+                {degreeCatalog.isNursing && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {NURSING_CONVOCATORIA_PERIODS.map((p) => (
+                      <div
+                        key={p.key}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50/60 dark:bg-emerald-950/35 px-3 py-1.5 text-[11px] flex items-center justify-between gap-2"
+                      >
+                        <span className="font-bold text-emerald-800 dark:text-emerald-200">
+                          {p.label}
+                        </span>
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          {p.rangeLabel}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscador rápido: escribe el nombre de la asignatura o curso..."
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-4 py-2 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+                  />
+                </div>
+              </div>
+
+              {/* Grouped Course Checkboxes */}
+              <div className="p-4 sm:p-5 space-y-5">
+                {filteredCatalogCourses.length === 0 ? (
+                  <p className="text-center text-xs sm:text-sm text-slate-500 py-8">
+                    No hay asignaturas que coincidan con &ldquo;{searchQuery}&rdquo;.
+                  </p>
+                ) : (
+                  filteredCatalogCourses.map((group) => {
+                    const selectedInGroup = group.subjects.filter((s) =>
+                      draftSelectedIds.includes(s.id)
+                    ).length;
+                    const allSelected =
+                      group.subjects.length > 0 && selectedInGroup === group.subjects.length;
+
+                    return (
+                      <div
+                        key={group.label}
+                        className="rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden"
+                      >
+                        <div className="px-3.5 py-2.5 bg-slate-100/80 dark:bg-slate-800/70 border-b border-slate-200 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-display font-bold text-sm text-slate-900">
+                              {group.label}
+                            </h3>
+                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              {selectedInGroup}/{group.subjects.length}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleDraftCourseGroup(group.subjects)}
+                            className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                          >
+                            {allSelected ? 'Desmarcar curso' : 'Marcar todo el curso'}
+                          </button>
+                        </div>
+
+                        <div className="divide-y divide-slate-200/70">
+                          {group.subjects.map((subj) => {
+                            const checked = draftSelectedIds.includes(subj.id);
+                            const displaySchedules = getSubjectDisplaySchedules(
+                              subj.id,
+                              localCustomDates
+                            );
+
+                            return (
+                              <label
+                                key={subj.id}
+                                className={`flex items-start gap-3 px-3.5 py-2.5 min-h-[44px] cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-blue-50/75 dark:bg-blue-950/35'
+                                    : 'bg-white hover:bg-slate-50'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleDraftSubject(subj.id)}
+                                  className="mt-0.5 w-4 h-4 accent-[#2563EB] shrink-0 cursor-pointer"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs sm:text-sm font-semibold text-slate-900 leading-snug">
+                                      {subj.name}
+                                    </span>
+                                    {checked && (
+                                      <Check className="w-4 h-4 text-[#2563EB] shrink-0" />
+                                    )}
+                                  </div>
+                                  {displaySchedules.length > 0 ? (
+                                    <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                                      {displaySchedules
+                                        .map(
+                                          (ex) =>
+                                            `${ex.convocatoria.charAt(0).toUpperCase() + ex.convocatoria.slice(1)}: ${ex.dateDisplay}${
+                                              ex.time ? ` ${ex.time}` : ''
+                                            }${ex.aula ? ` (${ex.aula})` : ''}`
+                                        )
+                                        .join(' · ')}
+                                    </p>
+                                  ) : (
+                                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                                      Períodos oficiales 26/27 · Podrás añadir la fecha exacta tras guardar
+                                    </p>
+                                  )}
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Sticky Footer */}
+              <div className="sticky bottom-0 px-4 py-3 sm:px-5 sm:py-3.5 bg-white border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5">
+                <p className="text-[11px] text-slate-500">
+                  Tus notas ya guardadas nunca se borrarán al actualizar la selección.
+                </p>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={savingEnrolled}
+                    onClick={() => setSelectorOpen(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingEnrolled}
+                    onClick={() => void handleSaveEnrolledSubjects()}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+                  >
+                    {savingEnrolled ? 'Guardando...' : 'Guardar asignaturas'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* MODAL 2: Custom Exam Dates Editor (Enfermería / Asignatura) */}
+      <Modal
+        isOpen={Boolean(editingExamSubject)}
+        onClose={() => !savingExamDates && setEditingExamSubject(null)}
+        title={
+          editingExamSubject
+            ? `Fechas de examen · ${editingExamSubject.name}`
+            : 'Fechas de examen'
+        }
+        maxWidthClass="max-w-xl"
+      >
+        {editingExamSubject && (
+          <form onSubmit={(e) => void handleSaveCustomExamDates(e)} className="p-4 sm:p-5 space-y-4">
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Introduce las fechas exactas de tus convocatorias 2026/2027 para que aparezcan automáticamente en <strong>Mi calendario</strong>.
+            </p>
+
+            <div className="space-y-3">
+              {NURSING_CONVOCATORIA_PERIODS.map((period) => {
+                const entry = examDrafts[period.key];
+                return (
+                  <div
+                    key={period.key}
+                    className="rounded-xl border border-slate-200 bg-slate-50/75 p-3 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-slate-900">
+                        {CONVOCATORIA_LABELS[period.key]}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        Período oficial: {period.rangeLabel}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Fecha exacta
+                        </label>
+                        <input
+                          type="date"
+                          value={entry.date}
+                          onChange={(e) =>
+                            setExamDrafts((prev) => ({
+                              ...prev,
+                              [period.key]: { ...prev[period.key], date: e.target.value },
+                            }))
+                          }
+                          className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Hora (opcional)
+                        </label>
+                        <input
+                          type="time"
+                          value={entry.time}
+                          onChange={(e) =>
+                            setExamDrafts((prev) => ({
+                              ...prev,
+                              [period.key]: { ...prev[period.key], time: e.target.value },
+                            }))
+                          }
+                          className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Aula (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={entry.aula}
+                          placeholder="Ej. Aula 1.2"
+                          onChange={(e) =>
+                            setExamDrafts((prev) => ({
+                              ...prev,
+                              [period.key]: { ...prev[period.key], aula: e.target.value },
+                            }))
+                          }
+                          className="w-full min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={savingExamDates}
+                onClick={() => setEditingExamSubject(null)}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingExamDates}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                {savingExamDates ? 'Guardando...' : 'Guardar fechas'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

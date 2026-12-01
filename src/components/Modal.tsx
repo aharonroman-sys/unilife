@@ -8,6 +8,7 @@ interface ModalProps {
   title: React.ReactNode;
   children: React.ReactNode;
   maxWidthClass?: string;
+  dismissible?: boolean;
 }
 
 export function Modal({
@@ -16,6 +17,7 @@ export function Modal({
   title,
   children,
   maxWidthClass = 'max-w-md',
+  dismissible = true,
 }: ModalProps) {
   useEffect(() => {
     if (!isOpen) return;
@@ -23,7 +25,7 @@ export function Modal({
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (dismissible && e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
 
@@ -31,7 +33,7 @@ export function Modal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, dismissible]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -41,7 +43,7 @@ export function Modal({
       aria-modal="true"
       className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (dismissible && e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -51,14 +53,16 @@ export function Modal({
           <div className="font-display font-bold text-base sm:text-lg text-slate-900 leading-snug min-w-0 truncate">
             {title}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-1.5 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 shrink-0 cursor-pointer"
-            aria-label="Cerrar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {dismissible && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] min-w-[44px] -mr-1.5 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 shrink-0 cursor-pointer"
+              aria-label="Cerrar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         <div className="overflow-y-auto overflow-x-hidden overscroll-contain flex-1">

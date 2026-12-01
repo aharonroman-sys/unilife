@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Ban,
+  Building2,
   CalendarOff,
   CheckCircle2,
   Clock,
@@ -10,8 +11,12 @@ import {
   EyeOff,
   Handshake,
   History,
+  Home,
+  Mail,
+  MapPin,
   MessageSquare,
   Pencil,
+  Phone,
   Power,
   RotateCcw,
   Shield,
@@ -19,6 +24,7 @@ import {
   Skull,
   Trash2,
   UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
@@ -31,6 +37,7 @@ import {
   deleteContentItem,
   deleteNoClassNotice,
   getLocalTodayISODate,
+  moderateBusinessSubmission,
   resolveModerationReport,
   seedCampusDatabase,
   setContentStatus,
@@ -102,7 +109,14 @@ interface ModerationSectionProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'penalty') => void;
 }
 
-type ModTab = 'reports' | 'content' | 'users' | 'suggestions' | 'collaborations' | 'firebase-guide';
+type ModTab =
+  | 'reports'
+  | 'business-requests'
+  | 'content'
+  | 'users'
+  | 'suggestions'
+  | 'collaborations'
+  | 'firebase-guide';
 
 function formatNoticeDateDisplay(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -141,6 +155,7 @@ export function ModerationSection({
   >('all');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejectionReasonsById, setRejectionReasonsById] = useState<Record<string, string>>({});
   const [seeding, setSeeding] = useState(false);
   const [penaltyTargetUser, setPenaltyTargetUser] = useState<UserProfile | null>(null);
   const [penaltyCredits, setPenaltyCredits] = useState<number>(15);
@@ -225,6 +240,7 @@ export function ModerationSection({
   useEffect(() => {
     if (!user || !isModerator || hasSeedPreviewOnly) return;
     for (const u of users) {
+      if (u.role === 'business') continue;
       if (!(u.uid in penaltiesByUid)) continue;
       const effectiveCredits = effectiveCreditsByUid.get(u.uid) ?? 0;
       const lbEntry = leaderboard.find((e) => e.uid === u.uid);
@@ -284,6 +300,50 @@ export function ModerationSection({
     () => collaborations.filter((c) => c.status === 'new').length,
     [collaborations]
   );
+
+  const pendingBusinessRequests = useMemo(() => {
+    const list: Array<
+      | { kind: 'housing'; key: string; item: HousingListing }
+      | { kind: 'spots'; key: string; item: LocalSpot }
+    > = [];
+    for (const h of housing) {
+      if (!h.isSeedPreview && h.status === 'pending') {
+        list.push({ kind: 'housing', key: `housing:${h.id}`, item: h });
+      }
+    }
+    for (const s of spots) {
+      if (!s.isSeedPreview && s.status === 'pending') {
+        list.push({ kind: 'spots', key: `spots:${s.id}`, item: s });
+      }
+    }
+    return list;
+  }, [housing, spots]);
+
+  const reviewedBusinessRequests = useMemo(() => {
+    const list: Array<
+      | { kind: 'housing'; key: string; item: HousingListing }
+      | { kind: 'spots'; key: string; item: LocalSpot }
+    > = [];
+    for (const h of housing) {
+      if (
+        !h.isSeedPreview &&
+        h.authorRole === 'business' &&
+        (h.status === 'approved' || h.status === 'rejected')
+      ) {
+        list.push({ kind: 'housing', key: `housing:${h.id}`, item: h });
+      }
+    }
+    for (const s of spots) {
+      if (
+        !s.isSeedPreview &&
+        s.authorRole === 'business' &&
+        (s.status === 'approved' || s.status === 'rejected')
+      ) {
+        list.push({ kind: 'spots', key: `spots:${s.id}`, item: s });
+      }
+    }
+    return list;
+  }, [housing, spots]);
 
   const unifiedContent = useMemo(() => {
     const rows: {
@@ -437,13 +497,14 @@ export function ModerationSection({
       </div>
 
       {/* KPI Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-5 sm:mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5 sm:mb-6">
         {[
           { label: 'Reportes pendientes', value: pendingReports.length, highlight: pendingReports.length > 0 },
-          { label: 'Clientes registrados', value: users.length, highlight: false },
-          { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && x.status === 'active').length, highlight: false },
+          { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length, highlight: pendingBusinessRequests.length > 0 },
+          { label: 'Usuarios registrados', value: users.length, highlight: false },
+          { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
           { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
-          { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview).length, highlight: false },
+          { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
         ].map((kpi) => (
           <div key={kpi.label} className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4">
             <p className="text-xs text-slate-500">{kpi.label}</p>
@@ -726,24 +787,40 @@ export function ModerationSection({
           {(
             [
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
+              {
+                id: 'business-requests',
+                label: 'Solicitudes de Empresarios',
+                badge: pendingBusinessRequests.length,
+              },
               { id: 'content', label: `Contenido (${unifiedContent.length})` },
               { id: 'users', label: `Usuarios y Roles (${users.length})` },
               { id: 'suggestions', label: `Sugerencias (${newSuggestionsCount})` },
               { id: 'collaborations', label: `Colaboraciones (${newCollaborationsCount})` },
               { id: 'firebase-guide', label: 'Guía Firebase Console' },
-            ] as { id: ModTab; label: string }[]
+            ] as { id: ModTab; label: string; badge?: number }[]
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                 tab === t.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {t.label}
+              <span>{t.label}</span>
+              {typeof t.badge === 'number' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[11px] font-bold tabular-nums ${
+                    t.badge > 0
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -869,6 +946,297 @@ export function ModerationSection({
         </div>
       )}
 
+      {/* TAB 1B: BUSINESS REQUESTS PRE-MODERATION */}
+      {tab === 'business-requests' && (
+        <div className="space-y-5">
+          {pendingBusinessRequests.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <Building2 className="w-9 h-9 text-emerald-500 mx-auto mb-2" />
+              <p className="font-bold text-slate-900">
+                No hay solicitudes de empresarios pendientes
+              </p>
+              <p className="text-sm text-slate-500 mt-1">
+                Cuando un propietario o comercio envíe un piso o local para Guía Estudiantil,
+                aparecerá aquí para revisarlo antes de hacerse público.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {pendingBusinessRequests.map((req) => {
+                const isHousing = req.kind === 'housing';
+                const h = isHousing ? req.item : null;
+                const s = !isHousing ? req.item : null;
+                const photoUrl = h?.photo || s?.photo;
+                const bizName = h?.businessName || s?.businessName || h?.name || s?.author || 'Empresario';
+                const bizEmail = h?.businessEmail || s?.businessEmail;
+                const bizPhone = h?.businessPhone || s?.businessPhone;
+                const reasonVal = rejectionReasonsById[req.key] || '';
+
+                return (
+                  <div
+                    key={req.key}
+                    className="bg-white rounded-2xl border border-amber-200 p-5 space-y-4 shadow-xs"
+                  >
+                    <div className="flex flex-col md:flex-row gap-4 justify-between">
+                      <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                        {photoUrl && (
+                          <img
+                            src={photoUrl}
+                            alt={h ? h.title || h.barrio : s?.name || 'Solicitud'}
+                            className="w-20 h-20 rounded-xl object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md ${
+                                isHousing
+                                  ? 'bg-blue-500/12 text-[#2563EB]'
+                                  : 'bg-amber-500/15 text-amber-700'
+                              }`}
+                            >
+                              {isHousing ? (
+                                <>
+                                  <Home className="w-3.5 h-3.5" />
+                                  <span>Piso en Alquiler</span>
+                                </>
+                              ) : (
+                                <>
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>Local en Guía Estudiantil</span>
+                                </>
+                              )}
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
+                              <Clock className="w-3 h-3" />
+                              Pendiente de revisión
+                            </span>
+                            <span className="text-slate-500 inline-flex items-center gap-1">
+                              <Building2 className="w-3.5 h-3.5" />
+                              {bizName}
+                            </span>
+                          </div>
+
+                          <h3 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                            {h
+                              ? h.title || `Piso en ${h.barrio} (${h.budget}€/mes)`
+                              : s?.name}
+                          </h3>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                            <span>
+                              <strong>Zona:</strong> {h ? h.barrio : s?.barrio}
+                            </span>
+                            {h && (
+                              <span>
+                                <strong>Precio:</strong> {h.budget}€/mes
+                              </span>
+                            )}
+                            {s && (
+                              <>
+                                <span>
+                                  <strong>Categoría:</strong> {s.category}
+                                </span>
+                                <span>
+                                  <strong>Tarifa / Oferta:</strong> {s.price} · {s.badge}
+                                </span>
+                              </>
+                            )}
+                            {(h?.locationName || s?.locationName) && (
+                              <span>
+                                <strong>Ubicación:</strong> {h?.locationName || s?.locationName}
+                              </span>
+                            )}
+                          </div>
+
+                          {(h?.schedule || s?.schedule || h?.conditions || s?.conditions) && (
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                              {(h?.schedule || s?.schedule) && (
+                                <span>
+                                  <strong>Horario:</strong> {h?.schedule || s?.schedule}
+                                </span>
+                              )}
+                              {(h?.conditions || s?.conditions) && (
+                                <span>
+                                  <strong>Condiciones:</strong> {h?.conditions || s?.conditions}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                            {h ? h.bio : s?.description}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-500">
+                            {bizEmail && (
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="w-3.5 h-3.5 text-slate-400" />
+                                {bizEmail}
+                              </span>
+                            )}
+                            {bizPhone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                {bizPhone}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={reasonVal}
+                        onChange={(e) =>
+                          setRejectionReasonsById((prev) => ({
+                            ...prev,
+                            [req.key]: e.target.value,
+                          }))
+                        }
+                        placeholder="Motivo si se rechaza (opcional, lo verá el empresario)..."
+                        className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                      />
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busyId === req.key}
+                          onClick={async () => {
+                            setBusyId(req.key);
+                            try {
+                              await moderateBusinessSubmission(
+                                req.kind,
+                                req.item.id,
+                                'approved'
+                              );
+                              onNotify('Solicitud aprobada y publicada en la web');
+                            } catch {
+                              onNotify('No se pudo aprobar la solicitud', 'error');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Aceptar y publicar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busyId === req.key}
+                          onClick={async () => {
+                            setBusyId(req.key);
+                            try {
+                              await moderateBusinessSubmission(
+                                req.kind,
+                                req.item.id,
+                                'rejected',
+                                reasonVal
+                              );
+                              onNotify('Solicitud rechazada', 'info');
+                            } catch {
+                              onNotify('No se pudo rechazar la solicitud', 'error');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Rechazar</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {reviewedBusinessRequests.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
+              <h3 className="font-display font-bold text-sm text-slate-900">
+                Solicitudes revisadas ({reviewedBusinessRequests.length})
+              </h3>
+              <div className="space-y-2">
+                {reviewedBusinessRequests.map((req) => {
+                  const isApproved = req.item.status === 'approved';
+                  const title =
+                    req.kind === 'housing'
+                      ? req.item.title || `${req.item.barrio} · ${req.item.budget}€/mes`
+                      : req.item.name;
+                  return (
+                    <div
+                      key={`rev-${req.key}`}
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#2563EB]">
+                            {req.kind === 'housing' ? 'Piso' : 'Guía Estudiantil'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md font-bold ${
+                              isApproved
+                                ? 'bg-emerald-500/15 text-emerald-700'
+                                : 'bg-rose-500/15 text-rose-700'
+                            }`}
+                          >
+                            {isApproved ? 'Aprobado' : 'Rechazado'}
+                          </span>
+                          <span className="text-slate-500">
+                            {req.item.businessName ||
+                              (req.kind === 'housing' ? req.item.name : req.item.author)}
+                          </span>
+                        </div>
+                        <p className="font-semibold text-slate-900 truncate">{title}</p>
+                        {req.item.rejectionReason && (
+                          <p className="text-rose-700">Motivo: {req.item.rejectionReason}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await moderateBusinessSubmission(
+                              req.kind,
+                              req.item.id,
+                              isApproved ? 'rejected' : 'approved'
+                            );
+                            onNotify(
+                              isApproved ? 'Publicación rechazada/retirada' : 'Solicitud aprobada y publicada',
+                              'info'
+                            );
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
+                        >
+                          {isApproved ? 'Retirar' : 'Aprobar y publicar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteContentItem(req.kind, req.item.id);
+                            onNotify('Registro eliminado', 'info');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 font-semibold cursor-pointer"
+                        >
+                          Borrar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB 2: GLOBAL CONTENT MANAGEMENT */}
       {tab === 'content' && (
         <div className="space-y-4">
@@ -938,14 +1306,18 @@ export function ModerationSection({
                       <td className="py-3 px-4 text-xs font-semibold">
                         <span
                           className={
-                            row.status === 'active' ? 'text-emerald-600' : 'text-amber-600'
+                            row.status === 'active' || row.status === 'approved'
+                              ? 'text-emerald-600'
+                              : row.status === 'rejected'
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
                           }
                         >
                           {row.status}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                        {row.status === 'active' ? (
+                        {row.status === 'active' || row.status === 'approved' ? (
                           <button
                             type="button"
                             onClick={async () => {
@@ -964,7 +1336,13 @@ export function ModerationSection({
                           <button
                             type="button"
                             onClick={async () => {
-                              await setContentStatus(row.col, row.id, 'active');
+                              await setContentStatus(
+                                row.col,
+                                row.id,
+                                row.status === 'pending' || row.status === 'rejected'
+                                  ? 'approved'
+                                  : 'active'
+                              );
                               onNotify('Publicación restaurada');
                             }}
                             className="text-xs font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1"
@@ -1079,17 +1457,30 @@ export function ModerationSection({
                           <p className="text-xs font-mono text-slate-400">{u.uid.slice(0, 12)}...</p>
                         </td>
                         <td className="py-3 px-4">
-                          {u.careerStartAcademicYear ? (
+                          {u.role === 'business' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 text-xs font-bold">
+                              <Building2 className="w-3 h-3" />
+                              Cuenta Empresarial
+                            </span>
+                          ) : u.careerStartAcademicYear ? (
                             <RankBadge careerStartAcademicYear={u.careerStartAcademicYear} size="sm" />
                           ) : (
                             <span className="text-xs text-slate-400">Sin configurar</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">
-                          {u.faculty} · {u.barrio}
+                          {u.role === 'business'
+                            ? `${
+                                u.businessCategory === 'housing'
+                                  ? 'Inmobiliaria / Pisos'
+                                  : 'Local / Guía Estudiantil'
+                              }${u.businessPhone ? ` · ${u.businessPhone}` : ''}`
+                            : `${u.faculty} · ${u.barrio}`}
                         </td>
-                    <td className="py-3 px-4 text-xs font-bold tabular-nums text-slate-900 whitespace-nowrap">
-                          {effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} cr.
+                        <td className="py-3 px-4 text-xs font-bold tabular-nums text-slate-900 whitespace-nowrap">
+                          {u.role === 'business'
+                            ? '—'
+                            : `${effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} cr.`}
                         </td>
                         <td className="py-3 px-4 text-xs max-w-[250px]">
                           {penaltyCount === 0 ? (
@@ -1124,10 +1515,20 @@ export function ModerationSection({
                         <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
                           <span
                             className={
-                              u.role === 'moderator' ? 'text-[#2563EB]' : 'text-slate-700'
+                              u.role === 'moderator'
+                                ? 'text-[#2563EB]'
+                                : u.role === 'business'
+                                ? 'text-amber-700'
+                                : 'text-slate-700'
                             }
                           >
-                            {u.role === 'moderator' ? 'Moderador' : 'Cliente'}
+                            {u.role === 'moderator'
+                              ? 'Moderador'
+                              : u.role === 'business'
+                              ? 'Empresario'
+                              : u.role === 'student'
+                              ? 'Estudiante'
+                              : 'Cliente'}
                           </span>
                         </td>
                         <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
@@ -1146,35 +1547,39 @@ export function ModerationSection({
                               Historial ({penaltyCount})
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPenaltyTargetUser(u);
-                              setPenaltyCredits(15);
-                              setPenaltyReason('');
-                            }}
-                            className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Skull className="w-3.5 h-3.5" />
-                            Restar créditos
-                          </button>
+                          {u.role !== 'business' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPenaltyTargetUser(u);
+                                setPenaltyCredits(15);
+                                setPenaltyReason('');
+                              }}
+                              className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Skull className="w-3.5 h-3.5" />
+                              Restar créditos
+                            </button>
+                          )}
                           {!isSelf && (
                             <>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await setUserModeratorRole(u.uid, '', u.role !== 'moderator');
-                                  onNotify(
-                                    u.role === 'moderator'
-                                      ? 'Rol cambiado a Cliente'
-                                      : 'Usuario promovido a Moderador'
-                                  );
-                                }}
-                                className="text-xs font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
-                              >
-                                <Shield className="w-3.5 h-3.5" />
-                                {u.role === 'moderator' ? 'Hacer Cliente' : 'Hacer Moderador'}
-                              </button>
+                              {u.role !== 'business' && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await setUserModeratorRole(u.uid, '', u.role !== 'moderator');
+                                    onNotify(
+                                      u.role === 'moderator'
+                                        ? 'Rol cambiado a Cliente'
+                                        : 'Usuario promovido a Moderador'
+                                    );
+                                  }}
+                                  className="text-xs font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
+                                >
+                                  <Shield className="w-3.5 h-3.5" />
+                                  {u.role === 'moderator' ? 'Hacer Cliente' : 'Hacer Moderador'}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={async () => {

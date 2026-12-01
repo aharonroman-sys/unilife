@@ -38,12 +38,16 @@ import type {
   AcademicCourseRecord,
   AcademicSubjectGrades,
   AnonymousSuggestion,
+  BusinessCategory,
   CalendarEventType,
   CarpoolContact,
   CarpoolDestination,
   CarpoolOrigin,
+  CarpoolPassenger,
+  CarpoolRide,
   CenterId,
   CollaborationProposal,
+  CustomExamDatesMap,
   Habits,
   HousingContact,
   HousingListing,
@@ -72,6 +76,15 @@ import type {
 const PENDING_CAREER_YEAR_KEY = 'unilife_pending_career_year';
 const PENDING_FACULTY_KEY = 'unilife_pending_faculty';
 const PENDING_DEGREE_KEY = 'unilife_pending_degree';
+const PENDING_ROLE_KEY = 'unilife_pending_role';
+const PENDING_BUSINESS_INFO_KEY = 'unilife_pending_business_info';
+
+export interface PendingBusinessInfo {
+  businessName: string;
+  businessEmail: string;
+  businessPhone: string;
+  businessCategory: BusinessCategory;
+}
 
 export function setPendingCareerYear(careerYear: number): void {
   try {
@@ -144,6 +157,65 @@ export function consumePendingDegree(): string | undefined {
   }
 }
 
+export function setPendingRole(role: 'student' | 'business'): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PENDING_ROLE_KEY, role);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingRole(): 'student' | 'business' | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_ROLE_KEY);
+    if (!raw) return undefined;
+    sessionStorage.removeItem(PENDING_ROLE_KEY);
+    return raw === 'business' || raw === 'student' ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function setPendingBusinessInfo(info: PendingBusinessInfo): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(PENDING_BUSINESS_INFO_KEY, JSON.stringify(info));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingBusinessInfo(): PendingBusinessInfo | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_BUSINESS_INFO_KEY);
+    if (!raw) return undefined;
+    sessionStorage.removeItem(PENDING_BUSINESS_INFO_KEY);
+    const parsed = JSON.parse(raw) as Partial<PendingBusinessInfo>;
+    if (
+      parsed &&
+      typeof parsed.businessName === 'string' &&
+      typeof parsed.businessEmail === 'string' &&
+      typeof parsed.businessPhone === 'string' &&
+      (parsed.businessCategory === 'housing' || parsed.businessCategory === 'guia')
+    ) {
+      return {
+        businessName: parsed.businessName.trim().slice(0, 120),
+        businessEmail: parsed.businessEmail.trim().slice(0, 160),
+        businessPhone: parsed.businessPhone.trim().slice(0, 24),
+        businessCategory: parsed.businessCategory,
+      };
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function clampAcademicYear(year: number): number {
   return Math.min(2100, Math.max(1980, Math.round(year)));
 }
@@ -158,8 +230,38 @@ export function createDefaultProfile(
   role: UserRole = 'client',
   careerStartAcademicYear?: number,
   faculty?: string,
-  degree?: string
+  degree?: string,
+  businessInfo?: PendingBusinessInfo
 ): UserProfile {
+  if (role === 'business') {
+    const cleanBusinessName = (businessInfo?.businessName || displayName || 'Empresa Colaboradora')
+      .trim()
+      .slice(0, 120);
+    return {
+      uid,
+      name: (cleanBusinessName.length >= 2 ? cleanBusinessName : 'Empresa Colaboradora').slice(0, 80),
+      age: 30,
+      faculty: 'Empresa / Colaborador',
+      barrio: 'Algeciras',
+      credits: 0,
+      favorites: [],
+      habits: {
+        ritmo: 'Horario comercial',
+        ambiente: 'Trato profesional',
+        orden: 'Normal',
+        otros: [],
+      },
+      role: 'business',
+      onboardingCompleted: true,
+      onboardingStep: 'completed',
+      businessName: cleanBusinessName,
+      businessEmail: (businessInfo?.businessEmail || '').trim().slice(0, 160),
+      businessPhone: (businessInfo?.businessPhone || '').trim().slice(0, 24),
+      businessCategory: businessInfo?.businessCategory || 'guia',
+      isBanned: false,
+    };
+  }
+
   const base: UserProfile = {
     uid,
     name: (displayName || 'Estudiante UCA').slice(0, 80),
@@ -182,6 +284,14 @@ export function createDefaultProfile(
   }
   if (typeof careerStartAcademicYear === 'number') {
     base.careerStartAcademicYear = clampAcademicYear(careerStartAcademicYear);
+    base.onboardingCompleted = true;
+    base.onboardingStep = 'completed';
+  } else if (role === 'student') {
+    base.onboardingCompleted = false;
+    base.onboardingStep = 'university_setup';
+  } else if (role === 'client') {
+    base.onboardingCompleted = false;
+    base.onboardingStep = 'role_selection';
   }
   return base;
 }
@@ -207,22 +317,53 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       profile = snap.data() as UserProfile;
+      if (profile.role === 'client' && !profile.onboardingCompleted && !isBootstrapMod) {
+        const pendingRole = consumePendingRole();
+        const pendingBusinessInfo = consumePendingBusinessInfo();
+        if (pendingRole === 'business' && pendingBusinessInfo) {
+          await completeBusinessOnboarding(uid, email, pendingBusinessInfo);
+          const refreshed = await getDoc(userRef);
+          if (refreshed.exists()) {
+            profile = refreshed.data() as UserProfile;
+          }
+        }
+      }
     } else {
-      const initialRole: UserRole = isBootstrapMod ? 'moderator' : 'client';
+      const pendingRole = consumePendingRole();
+      const pendingBusinessInfo = consumePendingBusinessInfo();
       const pendingCareerYear = consumePendingCareerYear();
       const pendingFaculty = consumePendingFaculty();
       const pendingDegree = consumePendingDegree();
+
+      const initialRole: UserRole = isBootstrapMod
+        ? 'moderator'
+        : pendingRole === 'business'
+        ? 'business'
+        : pendingRole === 'student' || typeof pendingCareerYear === 'number'
+        ? 'student'
+        : 'client';
+
       const startAcademicYear =
         typeof pendingCareerYear === 'number'
           ? careerStartYearFromCurrentYear(pendingCareerYear)
           : undefined;
+
       const defaultProf = createDefaultProfile(
         uid,
         displayName,
         initialRole,
         startAcademicYear,
         pendingFaculty,
-        pendingDegree
+        pendingDegree,
+        initialRole === 'business'
+          ? {
+              businessName:
+                pendingBusinessInfo?.businessName || displayName || 'Empresa Colaboradora',
+              businessEmail: pendingBusinessInfo?.businessEmail || email,
+              businessPhone: pendingBusinessInfo?.businessPhone || '',
+              businessCategory: pendingBusinessInfo?.businessCategory || 'guia',
+            }
+          : undefined
       );
       const batch = writeBatch(db);
       batch.set(userRef, {
@@ -232,8 +373,8 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
       });
       batch.set(doc(db, 'users', uid, 'private', 'info'), {
         uid,
-        email: email.slice(0, 160),
-        whatsapp: '',
+        email: (pendingBusinessInfo?.businessEmail || email).slice(0, 160),
+        whatsapp: (pendingBusinessInfo?.businessPhone || '').slice(0, 24),
         instagram: '',
         updatedAt: serverTimestamp(),
       });
@@ -255,12 +396,17 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
   }
 
   const effectiveModerator = isBootstrapMod || isAdminDoc || profile.role === 'moderator';
-  void syncLeaderboardEntryFromProfile(profile);
+  if (
+    profile.role !== 'business' &&
+    (profile.role !== 'client' || profile.onboardingCompleted === true || effectiveModerator)
+  ) {
+    void syncLeaderboardEntryFromProfile(profile);
+  }
   return { profile, privateInfo, isModerator: effectiveModerator };
 }
 
 export async function syncLeaderboardEntryFromProfile(profile: Partial<UserProfile> & { uid: string }): Promise<void> {
-  if (!profile.uid) return;
+  if (!profile.uid || profile.role === 'business') return;
   try {
     const safeName = (profile.name || 'Estudiante UCA').trim().slice(0, 80);
     const safeFaculty = (profile.faculty || 'ETSIA (Ingeniería)').trim().slice(0, 120);
@@ -336,6 +482,33 @@ export async function syncUserCreditsAndLeaderboard(
   }
 }
 
+export async function saveOnboardingRoleChoice(
+  uid: string,
+  choice: 'student' | 'business'
+): Promise<void> {
+  try {
+    const userRef = doc(db, 'users', uid);
+    const currentSnap = await getDoc(userRef);
+    const current = currentSnap.exists() ? (currentSnap.data() as UserProfile) : null;
+    if (current?.onboardingCompleted || current?.careerStartAcademicYear || current?.role === 'moderator') {
+      return;
+    }
+    const patch: Record<string, unknown> = {
+      role: choice,
+      onboardingCompleted: false,
+      onboardingStep: choice === 'student' ? 'university_setup' : 'business_setup',
+      updatedAt: serverTimestamp(),
+    };
+    if (choice === 'business') {
+      patch.faculty = 'Empresa / Colaborador';
+      patch.barrio = 'Algeciras';
+    }
+    await updateDoc(userRef, patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
 export async function completeProfileOnboarding(
   uid: string,
   payload: {
@@ -343,23 +516,134 @@ export async function completeProfileOnboarding(
     faculty: string;
     degree?: string;
     careerStartAcademicYear: number;
+    habits?: Habits;
   }
 ): Promise<void> {
   try {
+    const userRef = doc(db, 'users', uid);
+    const currentSnap = await getDoc(userRef);
+    const currentRole = currentSnap.exists() ? (currentSnap.data() as UserProfile).role : 'client';
     const patch: Record<string, unknown> = {
       name: payload.name.trim().slice(0, 80),
       faculty: payload.faculty.trim().slice(0, 120),
       careerStartAcademicYear: clampAcademicYear(payload.careerStartAcademicYear),
+      onboardingCompleted: true,
+      onboardingStep: 'completed',
       updatedAt: serverTimestamp(),
     };
+    if (currentRole !== 'moderator') {
+      patch.role = 'student';
+    }
     if (typeof payload.degree === 'string') {
       patch.degree = payload.degree.trim().slice(0, 120);
     }
-    await updateDoc(doc(db, 'users', uid), patch);
-    const fresh = await getDoc(doc(db, 'users', uid));
+    if (payload.habits) {
+      patch.habits = {
+        ritmo: String(payload.habits.ritmo || 'Estudio en biblioteca').slice(0, 60),
+        ambiente: String(payload.habits.ambiente || 'Nos gusta hacer planes juntos').slice(0, 60),
+        orden: String(payload.habits.orden || 'Normal').slice(0, 60),
+        otros: Array.isArray(payload.habits.otros)
+          ? payload.habits.otros.slice(0, 6).map((x) => String(x).slice(0, 40))
+          : [],
+      };
+    }
+    await updateDoc(userRef, patch);
+    const fresh = await getDoc(userRef);
     if (fresh.exists()) {
       await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function completeBusinessOnboarding(
+  uid: string,
+  authEmail: string,
+  payload: {
+    businessName: string;
+    businessEmail: string;
+    businessPhone: string;
+    businessCategory: BusinessCategory;
+  }
+): Promise<void> {
+  const cleanName = payload.businessName.trim().slice(0, 120);
+  const cleanEmail = (payload.businessEmail || authEmail).trim().slice(0, 160);
+  const cleanPhone = payload.businessPhone.trim().slice(0, 24);
+  try {
+    const userRef = doc(db, 'users', uid);
+    const currentSnap = await getDoc(userRef);
+    const currentRole = currentSnap.exists() ? (currentSnap.data() as UserProfile).role : 'client';
+
+    const batch = writeBatch(db);
+    const patch: Record<string, unknown> = {
+      name: cleanName.slice(0, 80),
+      faculty: 'Empresa / Colaborador',
+      barrio: 'Algeciras',
+      onboardingCompleted: true,
+      onboardingStep: 'completed',
+      businessName: cleanName,
+      businessEmail: cleanEmail,
+      businessPhone: cleanPhone,
+      businessCategory: payload.businessCategory,
+      updatedAt: serverTimestamp(),
+    };
+    if (currentRole !== 'moderator') {
+      patch.role = 'business';
+    }
+    batch.update(userRef, patch);
+    batch.set(
+      doc(db, 'users', uid, 'private', 'info'),
+      {
+        uid,
+        email: cleanEmail || authEmail.slice(0, 160),
+        whatsapp: cleanPhone,
+        instagram: '',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function saveBusinessProfile(
+  uid: string,
+  authEmail: string,
+  payload: {
+    businessName: string;
+    businessEmail: string;
+    businessPhone: string;
+    businessCategory: BusinessCategory;
+  }
+): Promise<void> {
+  const cleanName = payload.businessName.trim().slice(0, 120);
+  const cleanEmail = (payload.businessEmail || authEmail).trim().slice(0, 160);
+  const cleanPhone = payload.businessPhone.trim().slice(0, 24);
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid), {
+      name: cleanName.slice(0, 80),
+      businessName: cleanName,
+      businessEmail: cleanEmail,
+      businessPhone: cleanPhone,
+      businessCategory: payload.businessCategory,
+      onboardingCompleted: true,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(
+      doc(db, 'users', uid, 'private', 'info'),
+      {
+        uid,
+        email: cleanEmail || authEmail.slice(0, 160),
+        whatsapp: cleanPhone,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
@@ -462,6 +746,123 @@ export async function toggleUserFavorite(
   }
 }
 
+function enrolledSubjectsStorageKey(uid: string): string {
+  return `unilife_enrolled_subjects_${uid}`;
+}
+
+function customExamDatesStorageKey(uid: string): string {
+  return `unilife_custom_exam_dates_${uid}`;
+}
+
+export function loadLocalEnrolledSubjects(uid: string): string[] {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return [];
+    const raw = localStorage.getItem(enrolledSubjectsStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).slice(0, 50);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalEnrolledSubjects(uid: string, ids: string[]): void {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return;
+    localStorage.setItem(enrolledSubjectsStorageKey(uid), JSON.stringify(ids.slice(0, 50)));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadLocalCustomExamDates(uid: string): CustomExamDatesMap {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return {};
+    const raw = localStorage.getItem(customExamDatesStorageKey(uid));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as CustomExamDatesMap;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalCustomExamDates(uid: string, dates: CustomExamDatesMap): void {
+  try {
+    if (typeof localStorage === 'undefined' || !uid) return;
+    localStorage.setItem(customExamDatesStorageKey(uid), JSON.stringify(dates));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function sanitizeCustomExamDates(input?: CustomExamDatesMap): CustomExamDatesMap {
+  const out: CustomExamDatesMap = {};
+  if (!input || typeof input !== 'object') return out;
+  const entries = Object.entries(input).slice(0, 40);
+  for (const [subjId, rawConvMap] of entries) {
+    if (!subjId || !rawConvMap || typeof rawConvMap !== 'object') continue;
+    const convMap = rawConvMap as Record<string, { date?: unknown; time?: unknown; aula?: unknown } | undefined>;
+    const cleanConv: Partial<Record<'dic' | 'feb' | 'jun' | 'sep', { date: string; time?: string; aula?: string }>> = {};
+    for (const key of ['dic', 'feb', 'jun', 'sep'] as const) {
+      const item = convMap[key];
+      if (item && typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)) {
+        const cleanItem: { date: string; time?: string; aula?: string } = {
+          date: item.date,
+        };
+        if (typeof item.time === 'string' && item.time.trim()) {
+          cleanItem.time = item.time.trim().slice(0, 10);
+        }
+        if (typeof item.aula === 'string' && item.aula.trim()) {
+          cleanItem.aula = item.aula.trim().slice(0, 40);
+        }
+        cleanConv[key] = cleanItem;
+      }
+    }
+    if (Object.keys(cleanConv).length > 0) {
+      out[subjId.slice(0, 64)] = cleanConv;
+    }
+  }
+  return out;
+}
+
+export async function saveUserEnrolledSubjects(
+  uid: string,
+  enrolledSubjectIds: string[],
+  customExamDates?: CustomExamDatesMap
+): Promise<{ enrolledSubjectIds: string[]; customExamDates?: CustomExamDatesMap }> {
+  const cleanIds = Array.from(
+    new Set(
+      (enrolledSubjectIds || [])
+        .map((id) => String(id).trim().slice(0, 64))
+        .filter((id) => id.length > 0)
+    )
+  ).slice(0, 50);
+  saveLocalEnrolledSubjects(uid, cleanIds);
+
+  const patch: Record<string, unknown> = {
+    enrolledSubjectIds: cleanIds,
+    updatedAt: serverTimestamp(),
+  };
+
+  let cleanDates: CustomExamDatesMap | undefined;
+  if (customExamDates !== undefined) {
+    cleanDates = sanitizeCustomExamDates(customExamDates);
+    saveLocalCustomExamDates(uid, cleanDates);
+    patch.customExamDates = cleanDates;
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid), patch);
+  } catch {
+    // Kept in localStorage fallback if offline or restricted
+  }
+
+  return { enrolledSubjectIds: cleanIds, customExamDates: cleanDates };
+}
+
 export async function unsubscribeGraduatedAccount(
   currentUser: User
 ): Promise<{ authDeleted: boolean }> {
@@ -500,6 +901,8 @@ export async function unsubscribeGraduatedAccount(
     await Promise.all(calSnap.docs.map((d) => deleteDoc(d.ref)));
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(`unilife_calendar_events_${uid}`);
+      localStorage.removeItem(`unilife_enrolled_subjects_${uid}`);
+      localStorage.removeItem(`unilife_custom_exam_dates_${uid}`);
     }
   } catch {
     // Ignore calendar events cleanup errors
@@ -527,7 +930,28 @@ export function subscribeUserProfile(
   return onSnapshot(
     doc(db, 'users', uid),
     (snapshot) => {
-      onData(snapshot.exists() ? (snapshot.data() as UserProfile) : null);
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snapshot.data() as UserProfile;
+      if (Array.isArray(data.enrolledSubjectIds)) {
+        saveLocalEnrolledSubjects(uid, data.enrolledSubjectIds);
+      } else {
+        const localIds = loadLocalEnrolledSubjects(uid);
+        if (localIds.length > 0) {
+          data.enrolledSubjectIds = localIds;
+        }
+      }
+      if (data.customExamDates && typeof data.customExamDates === 'object') {
+        saveLocalCustomExamDates(uid, data.customExamDates);
+      } else {
+        const localDates = loadLocalCustomExamDates(uid);
+        if (Object.keys(localDates).length > 0) {
+          data.customExamDates = localDates;
+        }
+      }
+      onData(data);
     },
     (error) => {
       handleFirestoreError(error, OperationType.GET, `users/${uid}`);
@@ -606,7 +1030,11 @@ export function subscribePublicCollection<T>(
   onData: (items: T[]) => void
 ): Unsubscribe {
   const colRef = collection(db, colName);
-  const q = isModerator ? colRef : query(colRef, where('status', '==', 'active'));
+  const q = isModerator
+    ? colRef
+    : colName === 'housing' || colName === 'spots'
+    ? query(colRef, where('status', 'in', ['active', 'approved']))
+    : query(colRef, where('status', '==', 'active'));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -616,6 +1044,25 @@ export function subscribePublicCollection<T>(
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, colName);
+    }
+  );
+}
+
+export function subscribeUserOwnCollection<T>(
+  colName: 'housing' | 'spots',
+  uid: string,
+  onData: (items: T[]) => void
+): Unsubscribe {
+  const q = query(collection(db, colName), where('userId', '==', uid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: T[] = [];
+      snapshot.forEach((d) => items.push({ id: d.id, ...d.data() } as T));
+      onData(items);
+    },
+    () => {
+      onData([]);
     }
   );
 }
@@ -684,6 +1131,12 @@ export async function createHousingListing(payload: {
   age: number;
   faculty: string;
   authorFaculty?: string;
+  authorRole?: UserRole;
+  businessName?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  schedule?: string;
+  conditions?: string;
   budget: number;
   barrio: string;
   zoneTags?: string[];
@@ -697,6 +1150,7 @@ export async function createHousingListing(payload: {
   instagram: string;
 }): Promise<void> {
   const id = `h-${Date.now()}`;
+  const isBusiness = payload.authorRole === 'business';
   const batch = writeBatch(db);
   const listingDoc: Record<string, unknown> = {
     id,
@@ -714,12 +1168,28 @@ export async function createHousingListing(payload: {
       orden: payload.habits.orden,
       otros: (payload.habits.otros || []).slice(0, 6),
     },
-    status: 'active',
+    authorRole: payload.authorRole || 'student',
+    status: isBusiness ? 'pending' : 'active',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   if (payload.authorFaculty?.trim()) {
     listingDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  if (payload.businessName?.trim()) {
+    listingDoc.businessName = payload.businessName.trim().slice(0, 120);
+  }
+  if (payload.businessEmail?.trim()) {
+    listingDoc.businessEmail = payload.businessEmail.trim().slice(0, 160);
+  }
+  if (payload.businessPhone?.trim()) {
+    listingDoc.businessPhone = payload.businessPhone.trim().slice(0, 24);
+  }
+  if (payload.schedule?.trim()) {
+    listingDoc.schedule = payload.schedule.trim().slice(0, 200);
+  }
+  if (payload.conditions?.trim()) {
+    listingDoc.conditions = payload.conditions.trim().slice(0, 400);
   }
   if (payload.zoneTags && payload.zoneTags.length > 0) {
     listingDoc.zoneTags = payload.zoneTags.slice(0, 6);
@@ -756,7 +1226,9 @@ export async function createHousingListing(payload: {
 
   try {
     await batch.commit();
-    await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
+    if (!isBusiness) {
+      await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `housing/${id}`);
   }
@@ -1194,13 +1666,18 @@ export async function createMeetup(payload: {
 }): Promise<void> {
   const id = `meet-${Date.now()}`;
   const batch = writeBatch(db);
+  const parsedMax = Number(payload.maxSpots);
+  const safeMaxSpots =
+    Number.isFinite(parsedMax) && parsedMax >= 2
+      ? Math.min(100, Math.round(parsedMax))
+      : 6;
   const meetupDoc: Record<string, unknown> = {
     id,
     title: payload.title.trim().slice(0, 120),
     category: payload.category,
     datetime: payload.datetime.trim().slice(0, 80),
     location: payload.location.trim().slice(0, 120),
-    maxSpots: Math.min(100, Math.max(2, Number(payload.maxSpots))),
+    maxSpots: safeMaxSpots,
     attendeesCount: 1,
     description: payload.description.trim().slice(0, 600),
     userId: payload.userId,
@@ -1271,8 +1748,14 @@ export async function toggleMeetupJoin(
       }
       const attendeeSnap = await tx.get(attendeeRef);
       const meetupData = meetupSnap.data() as Meetup;
-      const currentCount = Math.max(0, Number(meetupData.attendeesCount ?? 0));
-      const maxSpots = Math.max(2, Number(meetupData.maxSpots ?? 2));
+      const currentCount = Number.isFinite(Number(meetupData.attendeesCount))
+        ? Math.max(0, Math.round(Number(meetupData.attendeesCount)))
+        : 0;
+      const rawMax = Number(meetupData.maxSpots);
+      const maxSpots =
+        Number.isFinite(rawMax) && rawMax >= 2
+          ? Math.min(100, Math.round(rawMax))
+          : Math.max(4, currentCount + 1);
 
       if (attendeeSnap.exists()) {
         tx.delete(attendeeRef);
@@ -1321,8 +1804,15 @@ export async function createSpot(payload: {
   userId: string;
   author: string;
   authorFaculty?: string;
+  authorRole?: UserRole;
+  businessName?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  schedule?: string;
+  conditions?: string;
 }): Promise<void> {
   const id = `spot-${Date.now()}`;
+  const isBusiness = payload.authorRole === 'business';
   const spotData: Record<string, unknown> = {
     id,
     name: payload.name.trim().slice(0, 100),
@@ -1333,11 +1823,28 @@ export async function createSpot(payload: {
     description: payload.description.trim().slice(0, 600),
     userId: payload.userId,
     author: payload.author.trim().slice(0, 80),
-    status: 'active',
+    authorRole: payload.authorRole || 'student',
+    status: isBusiness ? 'pending' : 'active',
     createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
   };
   if (payload.authorFaculty?.trim()) {
     spotData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  if (payload.businessName?.trim()) {
+    spotData.businessName = payload.businessName.trim().slice(0, 120);
+  }
+  if (payload.businessEmail?.trim()) {
+    spotData.businessEmail = payload.businessEmail.trim().slice(0, 160);
+  }
+  if (payload.businessPhone?.trim()) {
+    spotData.businessPhone = payload.businessPhone.trim().slice(0, 24);
+  }
+  if (payload.schedule?.trim()) {
+    spotData.schedule = payload.schedule.trim().slice(0, 200);
+  }
+  if (payload.conditions?.trim()) {
+    spotData.conditions = payload.conditions.trim().slice(0, 400);
   }
   if (payload.locationName?.trim()) {
     spotData.locationName = payload.locationName.trim().slice(0, 160);
@@ -1361,7 +1868,9 @@ export async function createSpot(payload: {
   }
   try {
     await setDoc(doc(db, 'spots', id), spotData);
-    await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
+    if (!isBusiness) {
+      await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `spots/${id}`);
   }
@@ -1492,6 +2001,107 @@ export async function getCarpoolContact(carpoolId: string): Promise<CarpoolConta
   }
 }
 
+export async function getCarpoolPassengers(carpoolId: string): Promise<CarpoolPassenger[]> {
+  try {
+    const snap = await getDocs(collection(db, 'carpools', carpoolId, 'passengers'));
+    const list: CarpoolPassenger[] = [];
+    snap.forEach((d) => list.push(d.data() as CarpoolPassenger));
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeCarpoolPassengers(
+  carpoolId: string,
+  onData: (passengers: CarpoolPassenger[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'carpools', carpoolId, 'passengers'),
+    (snapshot) => {
+      const list: CarpoolPassenger[] = [];
+      snapshot.forEach((d) => list.push(d.data() as CarpoolPassenger));
+      onData(list);
+    },
+    () => {
+      // Ignore transient listener errors when carpool changes status or is removed
+    }
+  );
+}
+
+export async function toggleCarpoolJoin(
+  carpoolId: string,
+  uid: string,
+  name: string
+): Promise<{ joined: boolean; passengersCount: number }> {
+  const passengerRef = doc(db, 'carpools', carpoolId, 'passengers', uid);
+  const carpoolRef = doc(db, 'carpools', carpoolId);
+  const safeName = (name || 'Estudiante UCA').trim().slice(0, 80);
+  const finalName = safeName.length >= 2 ? safeName : 'Estudiante UCA';
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const carpoolSnap = await tx.get(carpoolRef);
+      if (!carpoolSnap.exists()) {
+        throw new Error('CARPOOL_NOT_FOUND');
+      }
+      const passengerSnap = await tx.get(passengerRef);
+      const rideData = carpoolSnap.data() as CarpoolRide;
+      const currentCount = Number.isFinite(Number(rideData.passengersCount))
+        ? Math.max(0, Math.round(Number(rideData.passengersCount)))
+        : 0;
+      const rawSeats = Number(rideData.seatsAvailable);
+      const needsRepair = !Number.isFinite(rawSeats) || rawSeats < 1;
+      const totalSeats = needsRepair ? 3 : Math.min(6, Math.round(rawSeats));
+
+      if (passengerSnap.exists()) {
+        tx.delete(passengerRef);
+        if (currentCount > 0) {
+          const nextCount = currentCount - 1;
+          tx.update(carpoolRef, {
+            passengersCount: nextCount,
+            updatedAt: serverTimestamp(),
+          });
+          return { joined: false, passengersCount: nextCount };
+        }
+        return { joined: false, passengersCount: 0 };
+      }
+
+      if (currentCount >= totalSeats) {
+        throw new Error('CARPOOL_FULL');
+      }
+      const nextCount = currentCount + 1;
+      tx.set(passengerRef, {
+        userId: uid,
+        name: finalName,
+        joinedAt: serverTimestamp(),
+      });
+      tx.update(
+        carpoolRef,
+        needsRepair
+          ? {
+              passengersCount: nextCount,
+              seatsAvailable: totalSeats,
+              updatedAt: serverTimestamp(),
+            }
+          : {
+              passengersCount: nextCount,
+              updatedAt: serverTimestamp(),
+            }
+      );
+      return { joined: true, passengersCount: nextCount };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'CARPOOL_FULL' || error.message === 'CARPOOL_NOT_FOUND')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `carpools/${carpoolId}`);
+  }
+}
+
 export async function createCarpoolRide(payload: {
   userId: string;
   driverName: string;
@@ -1508,6 +2118,11 @@ export async function createCarpoolRide(payload: {
   instagram: string;
 }): Promise<void> {
   const id = `car-${Date.now()}`;
+  const parsedSeats = Number(payload.seatsAvailable);
+  const safeSeats =
+    Number.isFinite(parsedSeats) && parsedSeats >= 1
+      ? Math.min(6, Math.round(parsedSeats))
+      : 3;
   const rideDoc: Record<string, unknown> = {
     id,
     userId: payload.userId,
@@ -1517,7 +2132,8 @@ export async function createCarpoolRide(payload: {
     departureTime: payload.departureTime.trim().slice(0, 40),
     returnTime: payload.returnTime.trim().slice(0, 40),
     daysSummary: payload.daysSummary.trim().slice(0, 80),
-    seatsAvailable: Math.min(6, Math.max(0, Math.round(Number(payload.seatsAvailable) || 1))),
+    seatsAvailable: safeSeats,
+    passengersCount: 0,
     fuelContribution: Math.min(30, Math.max(0, Number(payload.fuelContribution) || 0)),
     notes: payload.notes.trim().slice(0, 400),
     status: 'active',
@@ -1596,11 +2212,33 @@ export async function deleteContentItem(colName: string, id: string): Promise<vo
 export async function setContentStatus(
   colName: string,
   id: string,
-  status: 'active' | 'flagged' | 'archived' | 'cancelled'
+  status: 'active' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived' | 'cancelled'
 ): Promise<void> {
   const patch: Record<string, unknown> = { status };
-  if (colName === 'housing') {
+  if (colName === 'housing' || colName === 'spots') {
     patch.updatedAt = serverTimestamp();
+  }
+  try {
+    await updateDoc(doc(db, colName, id), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${colName}/${id}`);
+  }
+}
+
+export async function moderateBusinessSubmission(
+  colName: 'housing' | 'spots',
+  id: string,
+  decision: 'approved' | 'rejected',
+  rejectionReason?: string
+): Promise<void> {
+  const patch: Record<string, unknown> = {
+    status: decision,
+    updatedAt: serverTimestamp(),
+  };
+  if (decision === 'rejected' && rejectionReason?.trim()) {
+    patch.rejectionReason = rejectionReason.trim().slice(0, 300);
+  } else if (decision === 'approved') {
+    patch.rejectionReason = deleteField();
   }
   try {
     await updateDoc(doc(db, colName, id), patch);
@@ -2037,7 +2675,8 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
           departureTime: c.departureTime,
           returnTime: c.returnTime,
           daysSummary: c.daysSummary,
-          seatsAvailable: c.seatsAvailable,
+          seatsAvailable: Math.min(6, Math.max(1, Math.round(Number(c.seatsAvailable) || 3))),
+          passengersCount: 0,
           fuelContribution: c.fuelContribution,
           notes: c.notes,
           status: 'active',

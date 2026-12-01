@@ -36,9 +36,10 @@ import {
   type ManualThemeMode,
 } from './lib/theme';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
-import { getMeetupSpotsMeta } from './lib/meetupUtils';
+import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
 import {
   ensureUserProfile,
+  getCarpoolPassengers,
   getMeetupAttendees,
   isBootstrappedModeratorEmail,
   isFirestoreEmpty,
@@ -47,14 +48,17 @@ import {
   subscribeAllUsers,
   subscribeAnonymousSuggestions,
   subscribeCampusNotices,
+  subscribeCarpoolPassengers,
   subscribeCollaborations,
   subscribeLeaderboard,
   subscribeMeetupAttendees,
   subscribePublicCollection,
   subscribeReports,
   subscribeUserNotifications,
+  subscribeUserOwnCollection,
   subscribeUserProfile,
   syncUserCreditsAndLeaderboard,
+  toggleCarpoolJoin,
   toggleMeetupJoin,
   toggleUserFavorite,
 } from './services/firestoreService';
@@ -62,6 +66,7 @@ import type {
   AcademicAlert,
   AnonymousSuggestion,
   AppFocusMode,
+  CarpoolPassenger,
   CarpoolRide,
   CollaborationProposal,
   DeepLinkFocusTarget,
@@ -103,6 +108,7 @@ export default function App() {
   const [isModerator, setIsModerator] = useState(false);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [onboardingDismissedUid, setOnboardingDismissedUid] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     collection: ReportTargetCollection;
@@ -147,12 +153,14 @@ export default function App() {
 
   // Live Firestore states
   const [liveHousing, setLiveHousing] = useState<HousingListing[]>([]);
+  const [myLiveHousing, setMyLiveHousing] = useState<HousingListing[]>([]);
   const [liveSubjects, setLiveSubjects] = useState<Subject[]>([]);
   const [liveReviews, setLiveReviews] = useState<SubjectReview[]>([]);
   const [liveNotes, setLiveNotes] = useState<StudyNote[]>([]);
   const [liveTutors, setLiveTutors] = useState<TutorOffer[]>([]);
   const [liveMeetups, setLiveMeetups] = useState<Meetup[]>([]);
   const [liveSpots, setLiveSpots] = useState<LocalSpot[]>([]);
+  const [myLiveSpots, setMyLiveSpots] = useState<LocalSpot[]>([]);
   const [liveCarpools, setLiveCarpools] = useState<CarpoolRide[]>([]);
   const [liveAcademicAlerts, setLiveAcademicAlerts] = useState<AcademicAlert[]>([]);
   const [liveLeaderboard, setLiveLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -165,9 +173,18 @@ export default function App() {
   const [selfPenaltiesCount, setSelfPenaltiesCount] = useState(0);
   const [meetupAttendeesMap, setMeetupAttendeesMap] = useState<Record<string, MeetupAttendee[]>>({});
   const [joiningMeetupId, setJoiningMeetupId] = useState<string | null>(null);
+  const [carpoolPassengersMap, setCarpoolPassengersMap] = useState<
+    Record<string, CarpoolPassenger[]>
+  >({});
+  const [joiningCarpoolId, setJoiningCarpoolId] = useState<string | null>(null);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
+
+  const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
+    setAuthInitialMode(mode);
+    setAuthModalOpen(true);
+  }, []);
 
   const notify = useCallback(
     (message: string, type: 'success' | 'error' | 'info' | 'penalty' = 'success') => {
@@ -231,6 +248,7 @@ export default function App() {
         setUserProfile(null);
         setUserPrivate(null);
         setIsModerator(false);
+        setOnboardingDismissedUid(null);
       }
       setAuthReady(true);
     });
@@ -272,6 +290,17 @@ export default function App() {
           if (fresh) setUserProfile(fresh);
         })
       );
+      if (!isModerator) {
+        unsubs.push(
+          subscribeUserOwnCollection<HousingListing>('housing', user.uid, setMyLiveHousing)
+        );
+        unsubs.push(
+          subscribeUserOwnCollection<LocalSpot>('spots', user.uid, setMyLiveSpots)
+        );
+      } else {
+        setMyLiveHousing([]);
+        setMyLiveSpots([]);
+      }
       unsubs.push(
         subscribeUserNotifications(user.uid, (unseenList, totalDeducted, penaltyCount) => {
           setSelfTotalDeducted(totalDeducted);
@@ -293,12 +322,34 @@ export default function App() {
       shownNotifIdsRef.current.clear();
       setSelfTotalDeducted(0);
       setSelfPenaltiesCount(0);
+      setMyLiveHousing([]);
+      setMyLiveSpots([]);
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [authReady, user, isModerator, notify]);
+
+  const isBusinessUser = Boolean(user && userProfile?.role === 'business' && !isModerator);
+
+  useEffect(() => {
+    if (isBusinessUser && activeTab !== 'pisos' && activeTab !== 'guia' && activeTab !== 'perfil') {
+      setActiveTab('pisos');
+    }
+  }, [isBusinessUser, activeTab]);
+
+  const myHousingSubmissions = useMemo(() => {
+    if (!user) return [];
+    const source = isModerator ? liveHousing : myLiveHousing;
+    return source.filter((h) => h.userId === user.uid);
+  }, [user, isModerator, liveHousing, myLiveHousing]);
+
+  const mySpotSubmissions = useMemo(() => {
+    if (!user) return [];
+    const source = isModerator ? liveSpots : myLiveSpots;
+    return source.filter((s) => s.userId === user.uid);
+  }, [user, isModerator, liveSpots, myLiveSpots]);
 
   const hasSeedPreviewOnly = liveSubjects.length === 0;
   const housing = liveHousing.length > 0 ? liveHousing : SEED_HOUSING;
@@ -343,6 +394,35 @@ export default function App() {
     };
   }, [authReady, user, activeLiveMeetupIdsKey]);
 
+  const activeLiveCarpoolIdsKey = useMemo(
+    () =>
+      liveCarpools
+        .filter((c) => !c.isSeedPreview && c.status === 'active')
+        .map((c) => c.id)
+        .sort()
+        .join(','),
+    [liveCarpools]
+  );
+
+  useEffect(() => {
+    if (!authReady || !user || !activeLiveCarpoolIdsKey) {
+      setCarpoolPassengersMap({});
+      return;
+    }
+    const ids = activeLiveCarpoolIdsKey.split(',').filter(Boolean);
+    const unsubs = ids.map((carpoolId) =>
+      subscribeCarpoolPassengers(carpoolId, (list) => {
+        setCarpoolPassengersMap((prev) => ({
+          ...prev,
+          [carpoolId]: list,
+        }));
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, user, activeLiveCarpoolIdsKey]);
+
   const handleToggleMeetupJoin = useCallback(
     async (m: Meetup) => {
       if (!user) {
@@ -377,7 +457,9 @@ export default function App() {
         m.id
       );
       const prevAttendees = meetupAttendeesMap[m.id] || [];
-      const prevCount = m.attendeesCount;
+      const prevCount = Number.isFinite(Number(m.attendeesCount))
+        ? Math.max(0, Math.round(Number(m.attendeesCount)))
+        : meta.takenSpots;
 
       const nextOptimisticAttendees: MeetupAttendee[] = meta.isJoined
         ? prevAttendees.filter((a) => a.userId !== user.uid)
@@ -390,12 +472,10 @@ export default function App() {
         ? nextOptimisticAttendees.length
         : meta.isJoined
         ? Math.max(0, prevCount - 1)
-        : Math.min(m.maxSpots, prevCount + 1);
+        : Math.min(meta.maxSpots, prevCount + 1);
 
       setJoiningMeetupId(m.id);
-      if (hadExistingKey) {
-        setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: nextOptimisticAttendees }));
-      }
+      setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: nextOptimisticAttendees }));
       setLiveMeetups((prev) =>
         prev.map((item) =>
           item.id === m.id ? { ...item, attendeesCount: optimisticCount } : item
@@ -405,7 +485,11 @@ export default function App() {
       try {
         const result = await toggleMeetupJoin(m.id, user.uid, myName);
         const refreshed = await getMeetupAttendees(m.id);
-        setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: refreshed }));
+        const effectiveAttendees =
+          refreshed.length > 0 || result.attendeesCount === 0
+            ? refreshed
+            : nextOptimisticAttendees;
+        setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: effectiveAttendees }));
         setLiveMeetups((prev) =>
           prev.map((item) =>
             item.id === m.id
@@ -426,6 +510,12 @@ export default function App() {
       } catch (err: unknown) {
         if (hadExistingKey) {
           setMeetupAttendeesMap((prev) => ({ ...prev, [m.id]: prevAttendees }));
+        } else {
+          setMeetupAttendeesMap((prev) => {
+            const copy = { ...prev };
+            delete copy[m.id];
+            return copy;
+          });
         }
         setLiveMeetups((prev) =>
           prev.map((item) =>
@@ -449,6 +539,134 @@ export default function App() {
       }
     },
     [user, userProfile, joiningMeetupId, meetupAttendeesMap, notify]
+  );
+
+  const handleToggleCarpoolJoin = useCallback(
+    async (ride: CarpoolRide) => {
+      if (!user) {
+        notify('Inicia sesión para reservar plaza en este trayecto', 'info');
+        setAuthModalOpen(true);
+        return;
+      }
+      if (userProfile?.isBanned) {
+        notify('Tu cuenta está suspendida', 'error');
+        return;
+      }
+      if (ride.isSeedPreview) {
+        notify(
+          'Vista previa: sincroniza el catálogo desde Moderación para apuntarte en vivo',
+          'info'
+        );
+        return;
+      }
+      if (joiningCarpoolId === ride.id) return;
+
+      const meta = getCarpoolSpotsMeta(ride, carpoolPassengersMap, user.uid);
+      if (meta.isDriver) {
+        notify('Eres el conductor de este trayecto', 'info');
+        return;
+      }
+      if (!meta.isJoined && meta.isFull) {
+        notify('Este trayecto ya está completo', 'error');
+        return;
+      }
+
+      const myName = (userProfile?.name || user.displayName || 'Estudiante UCA')
+        .trim()
+        .slice(0, 80);
+      const hadExistingKey = Object.prototype.hasOwnProperty.call(
+        carpoolPassengersMap,
+        ride.id
+      );
+      const prevPassengers = carpoolPassengersMap[ride.id] || [];
+      const prevCount = Number.isFinite(Number(ride.passengersCount))
+        ? Math.max(0, Math.round(Number(ride.passengersCount)))
+        : meta.takenSeats;
+
+      const nextOptimisticPassengers: CarpoolPassenger[] = meta.isJoined
+        ? prevPassengers.filter((p) => p.userId !== user.uid)
+        : [
+            ...prevPassengers.filter((p) => p.userId !== user.uid),
+            { userId: user.uid, name: myName || 'Estudiante UCA' },
+          ];
+
+      const optimisticCount = hadExistingKey
+        ? nextOptimisticPassengers.length
+        : meta.isJoined
+        ? Math.max(0, prevCount - 1)
+        : Math.min(meta.totalSeats, prevCount + 1);
+
+      setJoiningCarpoolId(ride.id);
+      setCarpoolPassengersMap((prev) => ({
+        ...prev,
+        [ride.id]: nextOptimisticPassengers,
+      }));
+      setLiveCarpools((prev) =>
+        prev.map((item) =>
+          item.id === ride.id ? { ...item, passengersCount: optimisticCount } : item
+        )
+      );
+
+      try {
+        const result = await toggleCarpoolJoin(ride.id, user.uid, myName);
+        const refreshed = await getCarpoolPassengers(ride.id);
+        const effectivePassengers =
+          refreshed.length > 0 || result.passengersCount === 0
+            ? refreshed
+            : nextOptimisticPassengers;
+        setCarpoolPassengersMap((prev) => ({
+          ...prev,
+          [ride.id]: effectivePassengers,
+        }));
+        setLiveCarpools((prev) =>
+          prev.map((item) =>
+            item.id === ride.id
+              ? {
+                  ...item,
+                  passengersCount:
+                    refreshed.length > 0 || result.passengersCount === 0
+                      ? refreshed.length
+                      : result.passengersCount,
+                }
+              : item
+          )
+        );
+        notify(
+          result.joined ? 'Plaza reservada en el trayecto' : 'Has salido del trayecto',
+          result.joined ? 'success' : 'info'
+        );
+      } catch (err: unknown) {
+        if (hadExistingKey) {
+          setCarpoolPassengersMap((prev) => ({ ...prev, [ride.id]: prevPassengers }));
+        } else {
+          setCarpoolPassengersMap((prev) => {
+            const copy = { ...prev };
+            delete copy[ride.id];
+            return copy;
+          });
+        }
+        setLiveCarpools((prev) =>
+          prev.map((item) =>
+            item.id === ride.id ? { ...item, passengersCount: prevCount } : item
+          )
+        );
+        let msg = 'No se pudo actualizar tu plaza en el trayecto';
+        if (err instanceof Error && err.message) {
+          if (err.message === 'CARPOOL_FULL') {
+            msg = 'Este trayecto ya está completo';
+          } else if (
+            err.message.includes('permission') ||
+            err.message.includes('PERMISSION_DENIED')
+          ) {
+            msg = 'Sin permisos en Firestore para apuntarte. Comprueba tu sesión.';
+          }
+        }
+        notify(msg, 'error');
+      } finally {
+        setJoiningCarpoolId(null);
+      }
+    },
+    [user, userProfile, joiningCarpoolId, carpoolPassengersMap, notify]
   );
 
   const handleToggleFavorite = async (itemKey: string) => {
@@ -504,7 +722,7 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!authReady || !user || !userProfile || hasSeedPreviewOnly) return;
+    if (!authReady || !user || !userProfile || hasSeedPreviewOnly || isBusinessUser) return;
     const selfLeaderboard = liveLeaderboard.find((e) => e.uid === user.uid);
     const needsSync =
       userProfile.credits !== displayCredits ||
@@ -515,23 +733,44 @@ export default function App() {
     if (syncedSelfCreditsRef.current === syncKey) return;
     syncedSelfCreditsRef.current = syncKey;
     void syncUserCreditsAndLeaderboard(userProfile, displayCredits);
-  }, [authReady, user, userProfile, hasSeedPreviewOnly, displayCredits, liveLeaderboard]);
+  }, [authReady, user, userProfile, hasSeedPreviewOnly, isBusinessUser, displayCredits, liveLeaderboard]);
 
   const pendingReportsCount = useMemo(
-    () => reports.filter((r) => r.status === 'pending').length,
-    [reports]
+    () =>
+      reports.filter((r) => r.status === 'pending').length +
+      liveHousing.filter((h) => h.status === 'pending').length +
+      liveSpots.filter((s) => s.status === 'pending').length,
+    [reports, liveHousing, liveSpots]
   );
 
   const handleNavigate = (tab: NavTab) => {
+    if (isBusinessUser && tab !== 'pisos' && tab !== 'guia' && tab !== 'perfil') {
+      setActiveTab('pisos');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenTarget = useCallback((target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
-    setFocusTarget({ ...target, nonce: Date.now() });
-    setActiveTab(target.tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleOpenTarget = useCallback(
+    (target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
+      if (
+        isBusinessUser &&
+        target.tab !== 'pisos' &&
+        target.tab !== 'guia' &&
+        target.tab !== 'perfil'
+      ) {
+        setActiveTab('pisos');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setFocusTarget({ ...target, nonce: Date.now() });
+      setActiveTab(target.tab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [isBusinessUser]
+  );
 
   const handleConsumeFocusTarget = useCallback(() => {
     setFocusTarget(null);
@@ -569,8 +808,10 @@ export default function App() {
         userProfile={userProfile}
         displayCredits={displayCredits}
         isModerator={isModerator}
+        isBusinessUser={isBusinessUser}
         pendingReportsCount={pendingReportsCount}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={() => openAuthModal('login')}
+        onOpenRegister={() => openAuthModal('register')}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3.5 sm:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12">
@@ -591,7 +832,7 @@ export default function App() {
         )}
 
         <div className="animate-fade-in">
-          {activeTab === 'inicio' && (
+          {!isBusinessUser && activeTab === 'inicio' && (
             <PortadaSection
               focusMode={focusMode}
               onChangeFocusMode={setFocusMode}
@@ -610,6 +851,7 @@ export default function App() {
               meetupAttendeesMap={meetupAttendeesMap}
               spots={spots}
               carpools={carpools}
+              carpoolPassengersMap={carpoolPassengersMap}
               tutors={tutors}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
@@ -623,10 +865,12 @@ export default function App() {
           {activeTab === 'pisos' && (
             <PisosSection
               listings={housing}
+              mySubmissions={myHousingSubmissions}
               user={user}
               userProfile={userProfile}
               userPrivate={userPrivate}
               isModerator={isModerator}
+              isBusinessUser={isBusinessUser}
               favorites={favorites}
               focusTarget={focusTarget}
               onConsumeFocusTarget={handleConsumeFocusTarget}
@@ -637,7 +881,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'academia' && (
+          {!isBusinessUser && activeTab === 'academia' && (
             <AcademiaSection
               subjects={subjects}
               reviews={reviews}
@@ -655,9 +899,12 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'trayectos' && (
+          {!isBusinessUser && activeTab === 'trayectos' && (
             <TrayectosSection
               rides={carpools}
+              carpoolPassengersMap={carpoolPassengersMap}
+              joiningId={joiningCarpoolId}
+              onToggleCarpoolJoin={handleToggleCarpoolJoin}
               user={user}
               userProfile={userProfile}
               userPrivate={userPrivate}
@@ -672,7 +919,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'clases' && (
+          {!isBusinessUser && activeTab === 'clases' && (
             <ClasesSection
               tutors={tutors}
               subjects={subjects}
@@ -686,7 +933,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'quedadas' && (
+          {!isBusinessUser && activeTab === 'quedadas' && (
             <QuedadasSection
               meetups={meetups}
               meetupAttendeesMap={meetupAttendeesMap}
@@ -708,9 +955,11 @@ export default function App() {
           {activeTab === 'guia' && (
             <GuiaSection
               spots={spots}
+              mySubmissions={mySpotSubmissions}
               user={user}
               userProfile={userProfile}
               isModerator={isModerator}
+              isBusinessUser={isBusinessUser}
               focusTarget={focusTarget}
               onConsumeFocusTarget={handleConsumeFocusTarget}
               onRequireAuth={() => setAuthModalOpen(true)}
@@ -729,6 +978,9 @@ export default function App() {
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
               isModerator={isModerator}
+              isBusinessUser={isBusinessUser}
+              myHousingSubmissions={myHousingSubmissions}
+              mySpotSubmissions={mySpotSubmissions}
               housing={housing}
               subjects={subjects}
               notes={notes}
@@ -738,6 +990,8 @@ export default function App() {
               meetupAttendeesMap={meetupAttendeesMap}
               spots={spots}
               carpools={carpools}
+              carpoolPassengersMap={carpoolPassengersMap}
+              noClassNotices={campusNotices}
               onOpenAuth={() => setAuthModalOpen(true)}
               onNavigate={handleNavigate}
               onOpenTarget={handleOpenTarget}
@@ -748,7 +1002,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'moderacion' && (
+          {!isBusinessUser && activeTab === 'moderacion' && (
             <ModerationSection
               user={user}
               isModerator={isModerator}
@@ -773,7 +1027,12 @@ export default function App() {
         </div>
       </main>
 
-      <MobileNav activeTab={activeTab} onNavigate={handleNavigate} isModerator={isModerator} />
+      <MobileNav
+        activeTab={activeTab}
+        onNavigate={handleNavigate}
+        isModerator={isModerator}
+        isBusinessUser={isBusinessUser}
+      />
 
       <ToastContainer
         toasts={toasts}
@@ -782,7 +1041,13 @@ export default function App() {
 
       <AuthModal
         isOpen={authModalOpen}
+        initialMode={authInitialMode}
         onClose={() => setAuthModalOpen(false)}
+        onAuthCompleted={({ role }) => {
+          if (role === 'business') {
+            setActiveTab('pisos');
+          }
+        }}
         onNotify={notify}
       />
 
@@ -790,7 +1055,13 @@ export default function App() {
         isOpen={Boolean(
           user &&
             userProfile &&
-            !userProfile.careerStartAcademicYear &&
+            !isModerator &&
+            !userProfile.onboardingCompleted &&
+            !(
+              userProfile.role !== 'business' &&
+              (userProfile.careerStartAcademicYear ||
+                (userProfile.degree && userProfile.degree.trim().length > 0))
+            ) &&
             onboardingDismissedUid !== user.uid
         )}
         user={user}
@@ -798,8 +1069,14 @@ export default function App() {
         onClose={() => {
           if (user) setOnboardingDismissedUid(user.uid);
         }}
-        onCompleted={() => {
-          if (user) refreshProfile(user);
+        onRoleSaved={() => {
+          if (user) void refreshProfile(user);
+        }}
+        onCompleted={(chosenRole) => {
+          if (user) void refreshProfile(user);
+          if (chosenRole === 'business') {
+            setActiveTab('pisos');
+          }
         }}
         onNotify={notify}
       />

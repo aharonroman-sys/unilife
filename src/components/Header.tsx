@@ -17,8 +17,10 @@ interface HeaderProps {
   userProfile: UserProfile | null;
   displayCredits: number;
   isModerator: boolean;
+  isBusinessUser: boolean;
   pendingReportsCount: number;
   onOpenAuth: () => void;
+  onOpenRegister?: () => void;
 }
 
 export function Header({
@@ -34,19 +36,27 @@ export function Header({
   userProfile,
   displayCredits,
   isModerator,
+  isBusinessUser,
   pendingReportsCount,
   onOpenAuth,
+  onOpenRegister,
 }: HeaderProps) {
-  const navItems: { id: NavTab; label: string }[] = [
-    { id: 'inicio', label: 'Inicio' },
-    { id: 'pisos', label: 'Pisos' },
-    { id: 'academia', label: 'Academia' },
-    { id: 'trayectos', label: 'Trayectos' },
-    { id: 'clases', label: 'Clases' },
-    { id: 'quedadas', label: 'Quedadas' },
-    { id: 'guia', label: 'Guía' },
-    { id: 'perfil', label: 'Mi Perfil' },
-  ];
+  const navItems: { id: NavTab; label: string }[] = isBusinessUser
+    ? [
+        { id: 'pisos', label: 'Pisos' },
+        { id: 'guia', label: 'Guía Estudiantil' },
+        { id: 'perfil', label: 'Mi Cuenta' },
+      ]
+    : [
+        { id: 'inicio', label: 'Inicio' },
+        { id: 'pisos', label: 'Pisos' },
+        { id: 'academia', label: 'Academia' },
+        { id: 'trayectos', label: 'Trayectos' },
+        { id: 'clases', label: 'Clases' },
+        { id: 'quedadas', label: 'Quedadas' },
+        { id: 'guia', label: 'Guía' },
+        { id: 'perfil', label: 'Mi Perfil' },
+      ];
 
   if (isModerator) {
     navItems.push({
@@ -55,8 +65,9 @@ export function Header({
     });
   }
 
-  const displayName =
-    userProfile?.name || user?.displayName || user?.email?.split('@')[0] || 'Estudiante';
+  const displayName = isBusinessUser
+    ? userProfile?.businessName || userProfile?.name || user?.displayName || 'Empresario'
+    : userProfile?.name || user?.displayName || user?.email?.split('@')[0] || 'Estudiante';
   const activityRank = getActivityRankInfo(displayCredits);
 
   return (
@@ -65,7 +76,7 @@ export function Header({
         {/* Adaptive high-contrast UniLife Algeciras logo */}
         <button
           type="button"
-          onClick={() => onNavigate('inicio')}
+          onClick={() => onNavigate(isBusinessUser ? 'pisos' : 'inicio')}
           className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg cursor-pointer min-h-[40px]"
         >
           <span
@@ -95,7 +106,7 @@ export function Header({
               className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase"
               style={{ color: 'var(--text-secondary)' }}
             >
-              Study · Party · Connect
+              {isBusinessUser ? 'Empresas & Alquiler' : 'Study · Party · Connect'}
             </span>
           </span>
         </button>
@@ -132,47 +143,49 @@ export function Header({
 
         {/* Right Controls: Study/Party Toggle + Sun/Moon Theme + User */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
-          {/* Dual Focus Toggle: Modo Study vs Modo Party */}
-          <div
-            role="group"
-            aria-label="Enfoque de portada"
-            className="inline-flex p-0.5 rounded-xl border border-slate-200 bg-slate-50"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                onChangeFocusMode('study');
-                if (activeTab !== 'inicio') onNavigate('inicio');
-              }}
-              className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
-                focusMode === 'study'
-                  ? 'bg-[#2563EB] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+          {/* Dual Focus Toggle: Modo Study vs Modo Party (students/visitors only) */}
+          {!isBusinessUser && (
+            <div
+              role="group"
+              aria-label="Enfoque de portada"
+              className="inline-flex p-0.5 rounded-xl border border-slate-200 bg-slate-50"
             >
-              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                <span className="hidden sm:inline">Modo </span>Study
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onChangeFocusMode('party');
-                if (activeTab !== 'inicio') onNavigate('inicio');
-              }}
-              className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
-                focusMode === 'party'
-                  ? 'bg-amber-500 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <PartyPopper className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                <span className="hidden sm:inline">Modo </span>Party
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeFocusMode('study');
+                  if (activeTab !== 'inicio') onNavigate('inicio');
+                }}
+                className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                  focusMode === 'study'
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  <span className="hidden sm:inline">Modo </span>Study
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeFocusMode('party');
+                  if (activeTab !== 'inicio') onNavigate('inicio');
+                }}
+                className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                  focusMode === 'party'
+                    ? 'bg-amber-500 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <PartyPopper className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  <span className="hidden sm:inline">Modo </span>Party
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Discrete Manual Day/Night Button */}
           <button
@@ -190,7 +203,7 @@ export function Header({
             <button
               type="button"
               onClick={() => onNavigate('perfil')}
-              className="px-2 sm:px-2.5 py-1 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left whitespace-nowrap shrink-0 transition-colors max-w-[96px] sm:max-w-[195px] inline-flex items-center gap-1.5 sm:gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              className="px-2 sm:px-2.5 py-1 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left whitespace-nowrap shrink-0 transition-colors max-w-[116px] sm:max-w-[195px] inline-flex items-center gap-1.5 sm:gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
             >
               {userProfile?.photo && (
                 <img
@@ -203,19 +216,34 @@ export function Header({
                 <span className="block text-[11px] sm:text-xs font-bold text-slate-900 truncate leading-tight">
                   {displayName}
                 </span>
-                <span className={`hidden sm:block text-[10px] font-semibold truncate leading-tight ${activityRank.colorClass}`}>
-                  {activityRank.title} · {activityRank.credits} pts
-                </span>
+                {isBusinessUser ? (
+                  <span className="hidden sm:block text-[10px] font-semibold truncate leading-tight text-amber-600">
+                    Empresario
+                  </span>
+                ) : (
+                  <span className={`hidden sm:block text-[10px] font-semibold truncate leading-tight ${activityRank.colorClass}`}>
+                    {activityRank.title} · {activityRank.credits} pts
+                  </span>
+                )}
               </div>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-2.5 sm:px-3.5 py-2 min-h-[38px] rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
-            >
-              Entrar
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              >
+                Entrar
+              </button>
+              <button
+                type="button"
+                onClick={onOpenRegister || onOpenAuth}
+                className="hidden sm:inline-flex items-center px-3.5 py-2 min-h-[38px] rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              >
+                Registrarse
+              </button>
+            </div>
           )}
         </div>
       </div>

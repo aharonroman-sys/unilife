@@ -38,8 +38,15 @@ import {
   formatDegreeShortLabel,
   resolveItemDegrees,
 } from '../lib/faculty';
+import {
+  addDaysToISODate,
+  formatShortSpanishDayMonth,
+  getNonTeachingDayForDate,
+  getUpcomingNonTeachingDay,
+  resolveAcademicCalendarGroup,
+} from '../lib/academicCalendar2627';
 import { CREDIT_REWARDS, getActivityRankInfo, SEEDED_ITEM_IDS } from '../lib/ranks';
-import { getMeetupSpotsMeta } from '../lib/meetupUtils';
+import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
 import {
   createAnonymousSuggestion,
   createCollaborationProposal,
@@ -49,6 +56,7 @@ import {
 import type {
   AcademicAlert,
   AppFocusMode,
+  CarpoolPassenger,
   CarpoolRide,
   DeepLinkFocusTarget,
   HousingListing,
@@ -90,6 +98,7 @@ interface PortadaSectionProps {
   meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   spots: LocalSpot[];
   carpools: CarpoolRide[];
+  carpoolPassengersMap?: Record<string, CarpoolPassenger[]>;
   tutors: TutorOffer[];
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
@@ -278,6 +287,7 @@ export function PortadaSection({
   meetupAttendeesMap = {},
   spots,
   carpools,
+  carpoolPassengersMap = {},
   tutors,
   favorites,
   onToggleFavorite,
@@ -370,7 +380,9 @@ export function PortadaSection({
       : []
     : activeAcademicAlerts.slice(0, 4);
 
-  const activeHousing = housing.filter((h) => h.status === 'active').slice(0, 3);
+  const activeHousing = housing
+    .filter((h) => h.status === 'active' || h.status === 'approved')
+    .slice(0, 3);
   const activeNotes = (
     user
       ? hasSelectedDegree
@@ -404,7 +416,7 @@ export function PortadaSection({
   const partySpots = spots
     .filter(
       (s) =>
-        s.status === 'active' &&
+        (s.status === 'active' || s.status === 'approved') &&
         (s.category === 'Ocio nocturno' || s.category === 'Bares y tapas baratas')
     )
     .slice(0, 3);
@@ -477,7 +489,7 @@ export function PortadaSection({
     });
   }
 
-  if (user && userProfile && !userProfile.isBanned) {
+  if (user && userProfile && !userProfile.isBanned && userProfile.role !== 'business') {
     const existingSelf = rankingMap.get(user.uid);
     authoritativeUids.add(user.uid);
     rankingMap.set(user.uid, {
@@ -559,12 +571,12 @@ export function PortadaSection({
     }
   }
   for (const h of housing) {
-    if (h.status === 'active') {
+    if ((h.status === 'active' || h.status === 'approved') && h.authorRole !== 'business') {
       addContribution(h.id, h.isSeedPreview, h.userId, h.name, h.authorFaculty || h.faculty, CREDIT_REWARDS.housing);
     }
   }
   for (const s of spots) {
-    if (s.status === 'active') {
+    if ((s.status === 'active' || s.status === 'approved') && s.authorRole !== 'business') {
       addContribution(s.id, s.isSeedPreview, s.userId, s.author, s.authorFaculty, CREDIT_REWARDS.spot);
     }
   }
@@ -734,9 +746,57 @@ export function PortadaSection({
   };
 
   const todayISO = getLocalTodayISODate();
-  const todayNoClassNotice =
+  const manualTodayNotice =
     noClassNotices.find((n) => n.isActive && n.date === todayISO) || null;
-  const formattedTodayNoticeDate = todayNoClassNotice
+  const autoTodayNotice = getNonTeachingDayForDate(todayISO, userProfile?.degree);
+  const userCalendarGroup = resolveAcademicCalendarGroup(userProfile?.degree);
+
+  const next3DaysSet = new Set([
+    addDaysToISODate(todayISO, 1),
+    addDaysToISODate(todayISO, 2),
+    addDaysToISODate(todayISO, 3),
+  ]);
+  const upcomingManualNotice =
+    noClassNotices
+      .filter((n) => n.isActive && next3DaysSet.has(n.date))
+      .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+  const upcomingAutoNotice = getUpcomingNonTeachingDay(todayISO, userProfile?.degree, 3);
+
+  const upcomingNotice = (() => {
+    if (manualTodayNotice || autoTodayNotice) return null;
+    if (upcomingManualNotice && upcomingAutoNotice) {
+      return upcomingManualNotice.date <= upcomingAutoNotice.date
+        ? {
+            date: upcomingManualNotice.date,
+            reason: upcomingManualNotice.reason,
+            scopeLabel: 'Aviso de moderación UCA',
+          }
+        : {
+            date: upcomingAutoNotice.date,
+            reason: upcomingAutoNotice.reason,
+            scopeLabel: upcomingAutoNotice.scopeLabel,
+          };
+    }
+    if (upcomingManualNotice) {
+      return {
+        date: upcomingManualNotice.date,
+        reason: upcomingManualNotice.reason,
+        scopeLabel: 'Aviso de moderación UCA',
+      };
+    }
+    if (upcomingAutoNotice) {
+      return {
+        date: upcomingAutoNotice.date,
+        reason: upcomingAutoNotice.reason,
+        scopeLabel: upcomingAutoNotice.scopeLabel,
+      };
+    }
+    return null;
+  })();
+
+  const hasTodayNoClass = Boolean(manualTodayNotice || autoTodayNotice);
+  const primaryTodayReason = manualTodayNotice?.reason || autoTodayNotice?.reason || '';
+  const formattedTodayNoticeDate = hasTodayNoClass
     ? new Date().toLocaleDateString('es-ES', {
         weekday: 'long',
         day: 'numeric',
@@ -746,7 +806,7 @@ export function PortadaSection({
 
   return (
     <section aria-label="Portada UniLife Algeciras" className="space-y-5 sm:space-y-8">
-      {todayNoClassNotice && (
+      {hasTodayNoClass ? (
         <div
           role="status"
           aria-live="polite"
@@ -755,20 +815,57 @@ export function PortadaSection({
           <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-500/20 border border-rose-200 dark:border-rose-500/35 flex items-center justify-center shrink-0">
             <CalendarOff className="w-5 h-5 text-rose-600 dark:text-rose-300" />
           </div>
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-display font-bold text-sm sm:text-base text-rose-900 dark:text-rose-100">
-                Hoy no hay clases en el campus
+                Hoy no hay clases · {primaryTodayReason}
               </span>
               <span className="text-[11px] font-semibold capitalize px-2 py-0.5 rounded-lg bg-rose-100/90 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200">
                 {formattedTodayNoticeDate}
               </span>
+              {userCalendarGroup ? (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-rose-100/80 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200">
+                  {userCalendarGroup.shortLabel}
+                </span>
+              ) : (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-rose-100/80 dark:bg-rose-500/20 text-rose-700 dark:text-rose-200">
+                  Calendario común UCA
+                </span>
+              )}
             </div>
-            <p className="text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
-              <strong className="font-semibold">Motivo:</strong> {todayNoClassNotice.reason}
-            </p>
+            {manualTodayNotice &&
+              autoTodayNotice &&
+              manualTodayNotice.reason.trim() !== autoTodayNotice.reason.trim() && (
+                <p className="text-xs sm:text-sm text-rose-800 dark:text-rose-200 leading-relaxed">
+                  <strong className="font-semibold">Calendario académico:</strong>{' '}
+                  {autoTodayNotice.reason}
+                </p>
+              )}
           </div>
         </div>
+      ) : (
+        upcomingNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-2xl border border-rose-200/85 dark:border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/35 px-4 sm:px-5 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-fade-in"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-500/20 border border-rose-200 dark:border-rose-500/30 flex items-center justify-center shrink-0">
+                <CalendarOff className="w-4 h-4 text-rose-600 dark:text-rose-300" />
+              </div>
+              <p className="text-xs sm:text-sm font-semibold text-rose-900 dark:text-rose-100 truncate">
+                Próximo día sin clases: {formatShortSpanishDayMonth(upcomingNotice.date)} ·{' '}
+                <span className="font-normal text-rose-800 dark:text-rose-200">
+                  {upcomingNotice.reason}
+                </span>
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 shrink-0 pl-10 sm:pl-0">
+              {userCalendarGroup ? userCalendarGroup.shortLabel : 'Festivos comunes UCA'}
+            </span>
+          </div>
+        )
       )}
 
       {/* Hero Banner */}
@@ -1495,7 +1592,13 @@ export function PortadaSection({
                       {item.title || `${item.name}, ${item.age} años`}
                     </h3>
                     <div className="relative z-10 flex flex-wrap items-center gap-1.5">
-                      <FacultyBadge faculty={item.authorFaculty || item.faculty} compact />
+                      {item.authorRole === 'business' ? (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                          Anunciante
+                        </span>
+                      ) : (
+                        <FacultyBadge faculty={item.authorFaculty || item.faculty} compact />
+                      )}
                       <span className="text-xs font-bold text-[#2563EB] tabular-nums">
                         {item.budget}€/mes
                       </span>
@@ -1667,8 +1770,15 @@ export function PortadaSection({
                     >
                       <PartyCardConfetti burstKey={burstKey} seed={idx + 7} />
                       <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-semibold">
-                        <span className="font-party text-emerald-600">{spot.badge}</span>
-                        <span className="font-mono text-slate-600">{spot.price}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="font-party text-emerald-600">{spot.badge}</span>
+                          {spot.authorRole === 'business' && (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              Local verificado
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-slate-600 shrink-0">{spot.price}</span>
                       </div>
                       <h3 className="relative z-10 font-party font-bold text-base text-slate-900">
                         {spot.name}
@@ -2019,6 +2129,11 @@ export function PortadaSection({
               kind: 'carpool' as const,
               id: ride.id,
             };
+            const { availableSeats, totalSeats, takenSeats, isFull } = getCarpoolSpotsMeta(
+              ride,
+              carpoolPassengersMap,
+              user?.uid
+            );
             return (
               <div
                 key={ride.id}
@@ -2048,11 +2163,19 @@ export function PortadaSection({
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <span className="block text-xs font-bold text-emerald-600 tabular-nums">
-                    {ride.seatsAvailable} plazas
+                  <span
+                    className={`block text-xs font-bold tabular-nums ${
+                      isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
+                    }`}
+                  >
+                    {isFull
+                      ? 'Completo'
+                      : `${availableSeats} ${
+                          availableSeats === 1 ? 'plaza libre' : 'plazas libres'
+                        }`}
                   </span>
                   <span className="block text-[11px] font-semibold text-slate-500 tabular-nums">
-                    {ride.fuelContribution}€ aporte
+                    {takenSeats}/{totalSeats} ocupadas · {ride.fuelContribution}€
                   </span>
                 </div>
               </div>

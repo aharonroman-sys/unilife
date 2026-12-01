@@ -29,8 +29,16 @@
         "credits": { "type": "number" },
         "creditsManuallyAdjusted": { "type": "boolean" },
         "favorites": { "type": "array" },
+        "enrolledSubjectIds": { "type": "array" },
+        "customExamDates": { "type": "object" },
         "habits": { "type": "object" },
-        "role": { "type": "string", "enum": ["client", "moderator"] },
+        "role": { "type": "string", "enum": ["student", "client", "business", "moderator"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "onboardingStep": { "type": "string", "enum": ["role_selection", "university_setup", "business_setup", "completed"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "businessEmail": { "type": "string", "maxLength": 160 },
+        "businessPhone": { "type": "string", "maxLength": 24 },
+        "businessCategory": { "type": "string", "enum": ["housing", "guia"] },
         "isBanned": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -72,7 +80,14 @@
         "photo": { "type": "string", "maxLength": 160000 },
         "bio": { "type": "string", "minLength": 10, "maxLength": 800 },
         "habits": { "type": "object" },
-        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
+        "status": { "type": "string", "enum": ["active", "pending", "approved", "rejected", "flagged", "archived"] },
+        "authorRole": { "type": "string", "enum": ["student", "client", "business", "moderator"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "businessEmail": { "type": "string", "maxLength": 160 },
+        "businessPhone": { "type": "string", "maxLength": 24 },
+        "schedule": { "type": "string", "maxLength": 200 },
+        "conditions": { "type": "string", "maxLength": 400 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -227,8 +242,16 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "author": { "type": "string", "minLength": 2, "maxLength": 80 },
         "authorFaculty": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "authorRole": { "type": "string", "enum": ["student", "client", "business", "moderator"] },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "businessEmail": { "type": "string", "maxLength": 160 },
+        "businessPhone": { "type": "string", "maxLength": 24 },
+        "schedule": { "type": "string", "maxLength": 200 },
+        "conditions": { "type": "string", "maxLength": 400 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "pending", "approved", "rejected", "flagged", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "category", "barrio", "price", "badge", "description", "userId", "author", "status", "createdAt"]
     },
@@ -303,6 +326,7 @@
         "returnTime": { "type": "string", "minLength": 2, "maxLength": 40 },
         "daysSummary": { "type": "string", "minLength": 2, "maxLength": 80 },
         "seatsAvailable": { "type": "number" },
+        "passengersCount": { "type": "number" },
         "fuelContribution": { "type": "number" },
         "notes": { "type": "string", "minLength": 5, "maxLength": 400 },
         "status": { "type": "string", "enum": ["active", "flagged", "archived"] },
@@ -310,6 +334,17 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "driverName", "origin", "destination", "departureTime", "returnTime", "daysSummary", "seatsAvailable", "fuelContribution", "notes", "status", "createdAt", "updatedAt"]
+    },
+    "CarpoolPassenger": {
+      "title": "CarpoolPassenger",
+      "description": "Passenger registration for a shared carpool ride.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "joinedAt"]
     },
     "CarpoolContact": {
       "title": "CarpoolContact",
@@ -534,6 +569,10 @@
     "/carpools/{carpoolId}/contact/details": {
       "schema": { "$ref": "#/entities/CarpoolContact" },
       "description": "Contact handles for carpool rides"
+    },
+    "/carpools/{carpoolId}/passengers/{userId}": {
+      "schema": { "$ref": "#/entities/CarpoolPassenger" },
+      "description": "Confirmed passengers joined on a shared carpool ride"
     },
     "/leaderboard/{userId}": {
       "schema": { "$ref": "#/entities/LeaderboardEntry" },

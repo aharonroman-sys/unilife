@@ -1,4 +1,15 @@
-export type UserRole = 'client' | 'moderator';
+import type { CustomExamDatesMap } from '../lib/examCatalog2627';
+export type { CustomExamDatesMap };
+
+export type UserRole = 'student' | 'client' | 'business' | 'moderator';
+
+export type OnboardingStep =
+  | 'role_selection'
+  | 'university_setup'
+  | 'business_setup'
+  | 'completed';
+
+export type BusinessCategory = 'housing' | 'guia';
 
 export type NavTab =
   | 'inicio'
@@ -33,8 +44,16 @@ export interface UserProfile {
   credits?: number;
   creditsManuallyAdjusted?: boolean;
   favorites?: string[];
+  enrolledSubjectIds?: string[];
+  customExamDates?: CustomExamDatesMap;
   habits: Habits;
   role: UserRole;
+  onboardingCompleted?: boolean;
+  onboardingStep?: OnboardingStep;
+  businessName?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  businessCategory?: BusinessCategory;
   isBanned: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -100,7 +119,14 @@ export interface HousingListing {
   photo?: string;
   bio: string;
   habits: Habits;
-  status: 'active' | 'flagged' | 'archived';
+  status: 'active' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
+  authorRole?: UserRole;
+  businessName?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  schedule?: string;
+  conditions?: string;
+  rejectionReason?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   // Local/preview fallback contact handles (live Firestore stores contact in subcollection)
@@ -226,8 +252,16 @@ export interface LocalSpot {
   userId: string;
   author: string;
   authorFaculty?: string;
-  status: 'active' | 'flagged' | 'archived';
+  authorRole?: UserRole;
+  businessName?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  schedule?: string;
+  conditions?: string;
+  rejectionReason?: string;
+  status: 'active' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
   createdAt?: unknown;
+  updatedAt?: unknown;
   isSeedPreview?: boolean;
 }
 
@@ -281,6 +315,7 @@ export interface CarpoolRide {
   returnTime: string;
   daysSummary: string;
   seatsAvailable: number;
+  passengersCount?: number;
   fuelContribution: number;
   notes: string;
   status: 'active' | 'flagged' | 'archived';
@@ -288,7 +323,14 @@ export interface CarpoolRide {
   updatedAt?: unknown;
   whatsapp?: string;
   instagram?: string;
+  previewPassengers?: string[];
   isSeedPreview?: boolean;
+}
+
+export interface CarpoolPassenger {
+  userId: string;
+  name: string;
+  joinedAt?: unknown;
 }
 
 export interface CarpoolContact {

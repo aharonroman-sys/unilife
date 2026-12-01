@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar as CalendarIcon,
+  CalendarOff,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   ExternalLink,
   FileCheck2,
+  GraduationCap,
   Lock,
   MapPin,
   PartyPopper,
@@ -17,8 +19,21 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  getNonTeachingDayForDate,
+  getNonTeachingDaysInMonth,
+  resolveAcademicCalendarGroup,
+} from '../lib/academicCalendar2627';
+import {
+  getEnrolledExamsForDate,
+  getEnrolledExamsForMonth,
+  getUpcomingEnrolledExams,
+  type CustomExamDatesMap,
+} from '../lib/examCatalog2627';
+import {
   deleteUserCalendarEvent,
   getLocalTodayISODate,
+  loadLocalCustomExamDates,
+  loadLocalEnrolledSubjects,
   loadLocalCalendarEvents,
   saveUserCalendarEvent,
   subscribeUserCalendarEvents,
@@ -29,14 +44,20 @@ import type {
   DeepLinkFocusTarget,
   Meetup,
   MeetupAttendee,
+  NoClassNotice,
   PersonalCalendarEvent,
 } from '../types/unilife';
 
 interface PersonalCalendarCardProps {
   userId: string;
+  userDegree?: string | null;
+  enrolledSubjectIds?: string[];
+  customExamDates?: CustomExamDatesMap;
+  noClassNotices?: NoClassNotice[];
   joinedMeetups: Meetup[];
   meetupAttendeesMap?: Record<string, MeetupAttendee[]>;
   onOpenTarget?: (target: Omit<DeepLinkFocusTarget, 'nonce'>) => void;
+  onOpenSubjectsTab?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -167,12 +188,30 @@ function formatReadableDateES(isoDate: string): string {
 
 export function PersonalCalendarCard({
   userId,
+  userDegree,
+  enrolledSubjectIds,
+  customExamDates,
+  noClassNotices = [],
   joinedMeetups,
   meetupAttendeesMap = {},
   onOpenTarget,
+  onOpenSubjectsTab,
   onNotify,
 }: PersonalCalendarCardProps) {
   const todayISO = getLocalTodayISODate();
+  const calendarGroup = resolveAcademicCalendarGroup(userDegree);
+  const effectiveEnrolledIds = useMemo(
+    () =>
+      enrolledSubjectIds !== undefined
+        ? enrolledSubjectIds
+        : loadLocalEnrolledSubjects(userId),
+    [enrolledSubjectIds, userId]
+  );
+  const effectiveCustomDates = useMemo(
+    () =>
+      customExamDates !== undefined ? customExamDates : loadLocalCustomExamDates(userId),
+    [customExamDates, userId]
+  );
   const [events, setEvents] = useState<PersonalCalendarEvent[]>(() =>
     loadLocalCalendarEvents(userId)
   );
@@ -242,6 +281,32 @@ export function PersonalCalendarCard({
     return map;
   }, [events, mappedMeetups]);
 
+  const monthNonTeachingMap = useMemo(
+    () => getNonTeachingDaysInMonth(currentMonth.year, currentMonth.month, userDegree),
+    [currentMonth.year, currentMonth.month, userDegree]
+  );
+
+  const monthOfficialExamsMap = useMemo(
+    () =>
+      getEnrolledExamsForMonth(
+        currentMonth.year,
+        currentMonth.month,
+        effectiveEnrolledIds,
+        effectiveCustomDates
+      ),
+    [currentMonth.year, currentMonth.month, effectiveEnrolledIds, effectiveCustomDates]
+  );
+
+  const manualNoClassMap = useMemo(() => {
+    const map = new Map<string, NoClassNotice>();
+    for (const notice of noClassNotices) {
+      if (notice.isActive && notice.date) {
+        map.set(notice.date, notice);
+      }
+    }
+    return map;
+  }, [noClassNotices]);
+
   const monthCells = useMemo(() => {
     const firstDay = new Date(currentMonth.year, currentMonth.month, 1);
     const daysInMonth = new Date(currentMonth.year, currentMonth.month + 1, 0).getDate();
@@ -264,10 +329,25 @@ export function PersonalCalendarCard({
   }, [currentMonth]);
 
   const selectedBucket = eventsByDate.get(selectedDate) || { personal: [], meetups: [] };
+  const selectedOfficialExams = useMemo(
+    () => getEnrolledExamsForDate(selectedDate, effectiveEnrolledIds, effectiveCustomDates),
+    [selectedDate, effectiveEnrolledIds, effectiveCustomDates]
+  );
+  const selectedAutoNonTeaching = useMemo(
+    () => getNonTeachingDayForDate(selectedDate, userDegree),
+    [selectedDate, userDegree]
+  );
+  const selectedManualNoClass = manualNoClassMap.get(selectedDate) || null;
+  const hasSelectedNonTeaching = Boolean(selectedAutoNonTeaching || selectedManualNoClass);
 
   const upcomingPersonal = useMemo(
     () => events.filter((e) => !e.completed && e.date >= todayISO).slice(0, 6),
     [events, todayISO]
+  );
+
+  const upcomingOfficialExams = useMemo(
+    () => getUpcomingEnrolledExams(todayISO, effectiveEnrolledIds, effectiveCustomDates, 6),
+    [todayISO, effectiveEnrolledIds, effectiveCustomDates]
   );
 
   const handleSelectDay = (iso: string) => {
@@ -370,16 +450,32 @@ export function PersonalCalendarCard({
                 <Lock className="w-3 h-3" />
                 <span>Solo visible para ti</span>
               </span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-rose-500/12 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                <CalendarOff className="w-3 h-3" />
+                <span>
+                  {calendarGroup
+                    ? calendarGroup.label
+                    : 'Festivos comunes UCA (elige grado en Hábitos)'}
+                </span>
+              </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Organiza tus exámenes, entregas de prácticas y visualiza los planes de UniLife a los que te has apuntado.
+              Organiza tus exámenes, entregas de prácticas, días no lectivos 2026/27 según tu grado y planes de UniLife.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
             <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
+              Día no lectivo
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" />
+              Examen oficial 26/27
+            </span>
+            <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-              Examen
+              Examen personal
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
@@ -457,27 +553,57 @@ export function PersonalCalendarCard({
             <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {monthCells.map((cell, idx) => {
                 if (!cell.day || !cell.iso) {
-                  return <div key={`blank-${idx}`} className="h-12 sm:h-16 rounded-xl bg-slate-50/40" />;
+                  return <div key={`blank-${idx}`} className="h-14 sm:h-20 rounded-xl bg-slate-50/40" />;
                 }
                 const dayData = eventsByDate.get(cell.iso);
+                const dayOfficialExams = monthOfficialExamsMap.get(cell.iso) || [];
+                const hasOfficialExam = dayOfficialExams.length > 0;
                 const hasExam = dayData?.personal.some((e) => e.type === 'Examen');
                 const hasPractice = dayData?.personal.some(
                   (e) => e.type === 'Entrega de práctica'
                 );
                 const hasReminder = dayData?.personal.some((e) => e.type === 'Recordatorio');
                 const hasMeetup = (dayData?.meetups.length || 0) > 0;
+                const autoNonTeaching = monthNonTeachingMap.get(cell.iso);
+                const manualNoClass = manualNoClassMap.get(cell.iso);
+                const isNonTeaching = Boolean(autoNonTeaching || manualNoClass);
+                const nonTeachingReason =
+                  manualNoClass?.reason || autoNonTeaching?.reason || '';
                 const totalCount =
-                  (dayData?.personal.length || 0) + (dayData?.meetups.length || 0);
+                  (dayData?.personal.length || 0) +
+                  (dayData?.meetups.length || 0) +
+                  dayOfficialExams.length;
                 const isSelected = selectedDate === cell.iso;
                 const isToday = cell.iso === todayISO;
+                const cellTooltipParts: string[] = [];
+                if (isNonTeaching) cellTooltipParts.push(`Día no lectivo: ${nonTeachingReason}`);
+                if (hasOfficialExam) {
+                  cellTooltipParts.push(
+                    ...dayOfficialExams.map(
+                      (ex) =>
+                        `Examen: ${ex.subjectName}${ex.time ? ` (${ex.time})` : ''}${
+                          ex.aula ? ` · ${ex.aula}` : ''
+                        }`
+                    )
+                  );
+                }
 
                 return (
                   <button
                     key={cell.iso}
                     type="button"
+                    title={cellTooltipParts.length > 0 ? cellTooltipParts.join('\n') : undefined}
                     onClick={() => handleSelectDay(cell.iso!)}
-                    className={`h-12 sm:h-16 rounded-xl border p-1 sm:p-1.5 flex flex-col items-center justify-between transition-all cursor-pointer ${
-                      isSelected
+                    className={`h-14 sm:h-20 rounded-xl border p-1 sm:p-1.5 flex flex-col items-center justify-between transition-all cursor-pointer overflow-hidden ${
+                      isNonTeaching
+                        ? isSelected
+                          ? 'border-rose-500 bg-rose-500/18 dark:bg-rose-950/60 ring-2 ring-rose-500/35'
+                          : 'border-rose-300 dark:border-rose-500/45 bg-rose-50/90 dark:bg-rose-950/40 hover:bg-rose-100/80 dark:hover:bg-rose-950/55'
+                        : hasOfficialExam
+                        ? isSelected
+                          ? 'border-indigo-600 bg-indigo-500/18 dark:bg-indigo-950/65 ring-2 ring-indigo-500/40'
+                          : 'border-indigo-300 dark:border-indigo-500/45 bg-indigo-50/90 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/55'
+                        : isSelected
                         ? 'border-[#2563EB] bg-blue-500/12 ring-2 ring-[#2563EB]/30'
                         : isToday
                         ? 'border-blue-300 bg-blue-50/70'
@@ -486,22 +612,57 @@ export function PersonalCalendarCard({
                   >
                     <span
                       className={`text-xs font-bold tabular-nums leading-none ${
-                        isSelected || isToday ? 'text-[#2563EB]' : 'text-slate-800'
+                        isNonTeaching
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : hasOfficialExam
+                          ? 'text-indigo-700 dark:text-indigo-300'
+                          : isSelected || isToday
+                          ? 'text-[#2563EB]'
+                          : 'text-slate-800'
                       }`}
                     >
                       {cell.day}
                     </span>
 
-                    <div className="flex flex-wrap items-center justify-center gap-1 min-h-[10px]">
+                    {isNonTeaching && (
+                      <span className="w-full px-0.5 sm:px-1 py-0.5 rounded bg-rose-600 text-white text-[7px] sm:text-[9px] font-bold leading-tight text-center truncate">
+                        Día no lectivo
+                      </span>
+                    )}
+
+                    {hasOfficialExam && !isNonTeaching && (
+                      <>
+                        {/* Desktop (>=1024px): clean badge with icon & subject/count */}
+                        <span className="hidden lg:inline-flex items-center justify-center gap-1 w-full px-1 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-bold leading-tight truncate">
+                          <GraduationCap className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">
+                            {dayOfficialExams.length === 1
+                              ? dayOfficialExams[0].subjectName
+                              : `${dayOfficialExams.length} exámenes`}
+                          </span>
+                        </span>
+                        {/* Mobile & Tablet (<1024px): crisp clean indicator without overflowing */}
+                        <span className="lg:hidden inline-flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[8px] font-bold leading-none tabular-nums">
+                          <GraduationCap className="w-2.5 h-2.5 shrink-0" />
+                          <span>{dayOfficialExams.length > 1 ? dayOfficialExams.length : 'Ex'}</span>
+                        </span>
+                      </>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-center gap-1 min-h-[8px]">
+                      {hasOfficialExam && isNonTeaching && (
+                        <span className="w-2 h-2 rounded-full bg-indigo-600" />
+                      )}
                       {hasExam && <span className="w-2 h-2 rounded-full bg-rose-500" />}
                       {hasPractice && <span className="w-2 h-2 rounded-full bg-amber-500" />}
                       {hasReminder && <span className="w-2 h-2 rounded-full bg-[#2563EB]" />}
                       {hasMeetup && <span className="w-2 h-2 rounded-full bg-emerald-500" />}
+                      {!isNonTeaching && !hasOfficialExam && totalCount > 0 && (
+                        <span className="text-[10px] font-semibold text-slate-400 tabular-nums leading-none">
+                          {totalCount}
+                        </span>
+                      )}
                     </div>
-
-                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums leading-none">
-                      {totalCount > 0 ? `${totalCount}` : ''}
-                    </span>
                   </button>
                 );
               })}
@@ -516,11 +677,88 @@ export function PersonalCalendarCard({
                   Agenda · {formatReadableDateES(selectedDate)}
                 </h3>
                 <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                  {selectedBucket.personal.length + selectedBucket.meetups.length} eventos
+                  {selectedBucket.personal.length +
+                    selectedBucket.meetups.length +
+                    selectedOfficialExams.length +
+                    (hasSelectedNonTeaching ? 1 : 0)}{' '}
+                  eventos
                 </span>
               </div>
 
-              {selectedBucket.personal.length === 0 && selectedBucket.meetups.length === 0 ? (
+              {hasSelectedNonTeaching && (
+                <div className="rounded-xl border border-rose-300 dark:border-rose-500/45 bg-rose-50 dark:bg-rose-950/50 p-3 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                      <CalendarOff className="w-3 h-3" />
+                      Día no lectivo
+                    </span>
+                    <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                      {selectedManualNoClass
+                        ? 'Aviso del Campus'
+                        : selectedAutoNonTeaching?.scopeLabel}
+                    </span>
+                  </div>
+                  {selectedManualNoClass && (
+                    <p className="text-xs sm:text-sm font-bold text-rose-900 dark:text-rose-100 leading-snug">
+                      {selectedManualNoClass.reason}
+                    </p>
+                  )}
+                  {selectedAutoNonTeaching &&
+                    (!selectedManualNoClass ||
+                      selectedManualNoClass.reason.trim() !==
+                        selectedAutoNonTeaching.reason.trim()) && (
+                      <p className="text-xs sm:text-sm font-bold text-rose-900 dark:text-rose-100 leading-snug">
+                        {selectedAutoNonTeaching.allReasons.join(' · ')}
+                      </p>
+                    )}
+                </div>
+              )}
+
+              {selectedOfficialExams.length > 0 && (
+                <div className="space-y-2">
+                  {selectedOfficialExams.map((exam) => (
+                    <div
+                      key={`${exam.subjectId}-${exam.convocatoria}-${exam.startDate}`}
+                      className="rounded-xl border border-indigo-300 dark:border-indigo-500/45 bg-indigo-50/90 dark:bg-indigo-950/50 p-3 space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-600 text-white text-[10px] font-bold inline-flex items-center gap-1">
+                          <GraduationCap className="w-3 h-3" />
+                          <span>Examen oficial · {exam.convocatoriaLabel}</span>
+                        </span>
+                        <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                          {exam.courseLabel}
+                        </span>
+                      </div>
+
+                      <p className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100 leading-snug">
+                        {exam.subjectName}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-indigo-800 dark:text-indigo-200">
+                        <span className="font-mono">{exam.dateDisplay}</span>
+                        {exam.time && (
+                          <span className="inline-flex items-center gap-1 font-mono">
+                            <Clock className="w-3 h-3" />
+                            <span>{exam.time} h</span>
+                          </span>
+                        )}
+                        {exam.aula && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3 h-3" />
+                            <span>{exam.aula}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {selectedBucket.personal.length === 0 &&
+              selectedBucket.meetups.length === 0 &&
+              selectedOfficialExams.length === 0 &&
+              !hasSelectedNonTeaching ? (
                 <p className="text-xs text-slate-500 py-2">
                   No tienes exámenes, entregas ni quedadas apuntadas para este día.
                 </p>
@@ -750,19 +988,79 @@ export function PersonalCalendarCard({
         </div>
       </div>
 
-      {/* Upcoming Deadlines + Joined UniLife Meetups Summary */}
+      {/* Upcoming Deadlines + Official Exams + Joined UniLife Meetups Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
-          <h3 className="font-display font-bold text-base text-slate-900 inline-flex items-center gap-2">
-            <FileCheck2 className="w-4 h-4 text-[#2563EB]" />
-            <span>Próximos exámenes y entregas</span>
-          </h3>
-          {upcomingPersonal.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              Aún no tienes fechas próximas pendientes. Añade tus parciales o entregas arriba.
-            </p>
-          ) : (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display font-bold text-base text-slate-900 inline-flex items-center gap-2">
+              <FileCheck2 className="w-4 h-4 text-[#2563EB]" />
+              <span>Próximos exámenes y entregas</span>
+            </h3>
+            {onOpenSubjectsTab && (
+              <button
+                type="button"
+                onClick={onOpenSubjectsTab}
+                className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:underline cursor-pointer"
+              >
+                {effectiveEnrolledIds.length > 0
+                  ? `${effectiveEnrolledIds.length} asignaturas sincronizadas`
+                  : '+ Elegir asignaturas'}
+              </button>
+            )}
+          </div>
+
+          {upcomingOfficialExams.length > 0 && (
             <div className="space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1.5">
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>Tus exámenes oficiales 2026/2027</span>
+              </p>
+              {upcomingOfficialExams.map((exam) => (
+                <button
+                  key={`${exam.subjectId}-${exam.convocatoria}-${exam.startDate}`}
+                  type="button"
+                  onClick={() => {
+                    handleSelectDay(exam.startDate);
+                    const [yStr, mStr] = exam.startDate.split('-');
+                    setCurrentMonth({ year: Number(yStr), month: Number(mStr) - 1 });
+                  }}
+                  className="w-full text-left rounded-xl border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/35 hover:bg-indigo-100/70 dark:hover:bg-indigo-950/55 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 cursor-pointer transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold shrink-0">
+                        {exam.convocatoriaLabel}
+                      </span>
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {exam.subjectName}
+                      </span>
+                    </div>
+                    {exam.aula && (
+                      <p className="text-[11px] text-indigo-700 dark:text-indigo-300 truncate mt-0.5">
+                        {exam.aula}
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono font-semibold text-indigo-800 dark:text-indigo-200 shrink-0">
+                    {exam.dateDisplay}
+                    {exam.time ? ` · ${exam.time}` : ''}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {upcomingPersonal.length === 0 && upcomingOfficialExams.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Aún no tienes fechas próximas pendientes. Marca tus asignaturas matriculadas en Mis notas o añade parciales arriba.
+            </p>
+          ) : upcomingPersonal.length > 0 ? (
+            <div className="space-y-2">
+              {upcomingOfficialExams.length > 0 && (
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 pt-1">
+                  Recordatorios y entregas personales
+                </p>
+              )}
               {upcomingPersonal.map((ev) => (
                 <button
                   key={ev.id}
@@ -798,7 +1096,7 @@ export function PersonalCalendarCard({
                 </button>
               ))}
             </div>
-          )}
+          ) : null}
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">

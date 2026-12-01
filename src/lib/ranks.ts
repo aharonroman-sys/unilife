@@ -242,11 +242,12 @@ export function computeUserActivityCreditsMap(data: {
 }): Map<string, number> {
   const totals = new Map<string, number>();
   const add = (
-    items: { id: string; userId: string; status: string; isSeedPreview?: boolean }[],
+    items: { id: string; userId: string; status: string; isSeedPreview?: boolean; authorRole?: string }[],
     reward: number
   ) => {
     for (const item of items) {
-      if (item.status !== 'active') continue;
+      if (item.status !== 'active' && item.status !== 'approved') continue;
+      if (item.authorRole === 'business') continue;
       if (item.isSeedPreview || SEEDED_ITEM_IDS.has(item.id)) continue;
       if (!item.userId) continue;
       totals.set(item.userId, (totals.get(item.userId) || 0) + reward);

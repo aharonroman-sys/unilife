@@ -15,19 +15,26 @@ interface MobileNavProps {
   activeTab: NavTab;
   onNavigate: (tab: NavTab) => void;
   isModerator: boolean;
+  isBusinessUser: boolean;
 }
 
-export function MobileNav({ activeTab, onNavigate, isModerator }: MobileNavProps) {
-  const items: { id: NavTab; label: string; icon: typeof Home }[] = [
-    { id: 'inicio', label: 'Inicio', icon: LayoutGrid },
-    { id: 'pisos', label: 'Pisos', icon: Home },
-    { id: 'academia', label: 'Academia', icon: BookOpen },
-    { id: 'trayectos', label: 'Trayectos', icon: Car },
-    { id: 'quedadas', label: 'Quedadas', icon: Users },
-    { id: 'guia', label: 'Guía', icon: MapPin },
-    { id: 'clases', label: 'Clases', icon: GraduationCap },
-    { id: 'perfil', label: 'Perfil', icon: User },
-  ];
+export function MobileNav({ activeTab, onNavigate, isModerator, isBusinessUser }: MobileNavProps) {
+  const items: { id: NavTab; label: string; icon: typeof Home }[] = isBusinessUser
+    ? [
+        { id: 'pisos', label: 'Pisos', icon: Home },
+        { id: 'guia', label: 'Guía', icon: MapPin },
+        { id: 'perfil', label: 'Cuenta', icon: User },
+      ]
+    : [
+        { id: 'inicio', label: 'Inicio', icon: LayoutGrid },
+        { id: 'pisos', label: 'Pisos', icon: Home },
+        { id: 'academia', label: 'Academia', icon: BookOpen },
+        { id: 'trayectos', label: 'Trayectos', icon: Car },
+        { id: 'quedadas', label: 'Quedadas', icon: Users },
+        { id: 'guia', label: 'Guía', icon: MapPin },
+        { id: 'clases', label: 'Clases', icon: GraduationCap },
+        { id: 'perfil', label: 'Perfil', icon: User },
+      ];
 
   if (isModerator) {
     items.push({ id: 'moderacion', label: 'Moderar', icon: ShieldCheck });
