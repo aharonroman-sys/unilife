@@ -96,6 +96,8 @@ export const HABITS_OPTIONS = {
   otros: ['No fumador', 'Acepta mascotas', 'Deporte'],
 };
 
+import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
+
 export const ACADEMIC_CENTERS: AcademicCenter[] = [
   {
     id: 'enfermeria',
@@ -107,11 +109,7 @@ export const ACADEMIC_CENTERS: AcademicCenter[] = [
     id: 'derecho',
     name: 'Facultad de Derecho y Relaciones Laborales',
     shortName: 'Derecho y RRLL',
-    degrees: [
-      'Grado en Derecho',
-      'Grado en Relaciones Laborales y RRHH',
-      'Doble Grado Derecho-RRLL',
-    ],
+    degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'],
   },
   {
     id: 'etsia',
@@ -122,8 +120,6 @@ export const ACADEMIC_CENTERS: AcademicCenter[] = [
       'Ingeniería Eléctrica',
       'Ingeniería Electrónica Industrial',
       'Ingeniería en Tecnologías Industriales',
-      'Ingeniería Civil',
-      'Ingeniería en Energías Renovables',
       'Administración y Dirección de Empresas (ADE)',
     ],
   },
@@ -137,62 +133,7 @@ export const SPOT_CATEGORIES: SpotCategory[] = [
   'Deporte y gimnasios',
 ];
 
-export const INITIAL_SUBJECTS: Subject[] = [
-  // Centro 1: Enfermería (Getares)
-  { id: 'enf-1', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Anatomía Humana', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-2', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Bioquímica y Fisiología Básica', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-3', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Bases Teóricas y Metodológicas de los Cuidados', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-4', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Fisiopatología', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-5', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Bioestadística', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-6', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Alimentación y Nutrición', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-7', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Farmacología', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-8', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Enfermería del Adulto I y II', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-9', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Enfermería Familiar y Comunitaria', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-10', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Enfermería de la Infancia y Adolescencia', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-11', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Atención al Paciente Crítico', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'enf-12', centerId: 'enfermeria', degrees: ['Grado en Enfermería'], name: 'Practicum', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-
-  // Centro 2: Derecho y RRLL
-  { id: 'der-1', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Constitucional I y II', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-2', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Romano', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-3', centerId: 'derecho', degrees: ['Grado en Derecho', 'Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL'], name: 'Teoría del Derecho', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-4', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Civil (I-IV)', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-5', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Penal (I-II)', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-6', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Administrativo', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-7', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Mercantil', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-8', centerId: 'derecho', degrees: ['Grado en Derecho', 'Doble Grado Derecho-RRLL'], name: 'Derecho Procesal', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-9', centerId: 'derecho', degrees: ['Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL', 'Grado en Derecho'], name: 'Derecho del Trabajo I y II', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-10', centerId: 'derecho', degrees: ['Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL'], name: 'Derecho de la Seguridad Social', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-11', centerId: 'derecho', degrees: ['Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL'], name: 'Dirección y Gestión de Recursos Humanos', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-12', centerId: 'derecho', degrees: ['Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL'], name: 'Organización del Trabajo', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'der-13', centerId: 'derecho', degrees: ['Grado en Relaciones Laborales y RRHH', 'Doble Grado Derecho-RRLL'], name: 'Prevención de Riesgos Laborales', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-
-  // Centro 3: ETSIA y ADE
-  { id: 'ets-1', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Cálculo', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-2', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Álgebra y Geometría', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-3', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Ampliación de Matemáticas', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-4', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Física I y II', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-5', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Expresión Gráfica y Dibujo Técnico', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-6', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Fundamentos de Informática', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-7', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería en Tecnologías Industriales', 'Ingeniería en Energías Renovables'], name: 'Termotecnia', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-8', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Mecánica de Fluidos', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-9', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil'], name: 'Elasticidad y Resistencia de Materiales', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-10', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería en Tecnologías Industriales'], name: 'Teoría de Máquinas y Mecanismos', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-11', centerId: 'etsia', degrees: ['Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales', 'Ingeniería en Energías Renovables'], name: 'Electrotecnia', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-12', centerId: 'etsia', degrees: ['Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales'], name: 'Electrónica', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-13', centerId: 'etsia', degrees: ['Ingeniería Eléctrica', 'Ingeniería Electrónica Industrial', 'Ingeniería en Tecnologías Industriales'], name: 'Automática', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-14', centerId: 'etsia', degrees: ['Ingeniería Mecánica', 'Ingeniería en Tecnologías Industriales', 'Ingeniería Civil'], name: 'Ciencia de los Materiales', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-15', centerId: 'etsia', degrees: ['Ingeniería Civil', 'Ingeniería Mecánica'], name: 'Teoría y Cálculo de Estructuras', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-16', centerId: 'etsia', degrees: ['Ingeniería Civil', 'Ingeniería en Energías Renovables'], name: 'Hidráulica', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-17', centerId: 'etsia', degrees: ['Ingeniería en Energías Renovables', 'Ingeniería Eléctrica', 'Ingeniería en Tecnologías Industriales'], name: 'Energías Renovables', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-18', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)', 'Ingeniería en Tecnologías Industriales'], name: 'Economía', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-19', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Fundamentos de Contabilidad', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-20', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Contabilidad Financiera', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-21', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Introducción al Marketing', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-22', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Dirección Estratégica', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-23', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Dirección Financiera', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-  { id: 'ets-24', centerId: 'etsia', degrees: ['Administración y Dirección de Empresas (ADE)'], name: 'Econometría', userId: 'seed-admin', status: 'active', isSeedPreview: true },
-];
+export const INITIAL_SUBJECTS: Subject[] = OFFICIAL_SUBJECTS;
 
 export const SEED_HOUSING: HousingListing[] = [
   {

@@ -151,6 +151,9 @@ export interface Subject {
   name: string;
   userId: string;
   status: 'active' | 'archived';
+  courseYears?: number[];
+  courseByDegree?: Record<string, number>;
+  legacyIds?: string[];
   createdAt?: unknown;
   isSeedPreview?: boolean;
 }

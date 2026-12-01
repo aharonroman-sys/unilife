@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ACADEMIC_CENTERS } from '../data/campusData';
+import { normalizeCatalogText } from '../lib/officialSubjectsCatalog';
 import { createTutorOffer, deleteContentItem, getTutorContact } from '../services/firestoreService';
 import type {
   CenterId,
@@ -87,12 +88,20 @@ export function ClasesSection({
   const [description, setDescription] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [instagram, setInstagram] = useState('');
+  const [subjectModalSearch, setSubjectModalSearch] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const centerSubjects = useMemo(
-    () => subjects.filter((s) => s.status === 'active' && s.centerId === centerId),
-    [subjects, centerId]
-  );
+  const centerSubjects = useMemo(() => {
+    const q = normalizeCatalogText(subjectModalSearch);
+    return subjects
+      .filter(
+        (s) =>
+          s.status === 'active' &&
+          s.centerId === centerId &&
+          (!q || normalizeCatalogText(s.name).includes(q))
+      )
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  }, [subjects, centerId, subjectModalSearch]);
 
   const openPublishModal = () => {
     if (!user) {
@@ -117,6 +126,7 @@ export function ClasesSection({
     setDescription('');
     setWhatsapp(userPrivate?.whatsapp || '');
     setInstagram(userPrivate?.instagram || '');
+    setSubjectModalSearch('');
     setModalOpen(true);
   };
 
@@ -572,32 +582,61 @@ export function ClasesSection({
             onNotify={onNotify}
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Centro UCA</label>
-              <select
-                value={centerId}
-                onChange={(e) => {
-                  const nextCenter = e.target.value as CenterId;
-                  setCenterId(nextCenter);
-                  const first = subjects.find(
-                    (s) => s.status === 'active' && s.centerId === nextCenter
-                  );
-                  setSubjectId(first?.id || '');
-                }}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              >
-                {ACADEMIC_CENTERS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.shortName}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Centro UCA</label>
+                <select
+                  value={centerId}
+                  onChange={(e) => {
+                    const nextCenter = e.target.value as CenterId;
+                    setCenterId(nextCenter);
+                    setSubjectModalSearch('');
+                    const first = subjects
+                      .filter((s) => s.status === 'active' && s.centerId === nextCenter)
+                      .sort((a, b) => a.name.localeCompare(b.name, 'es'))[0];
+                    setSubjectId(first?.id || '');
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                >
+                  {ACADEMIC_CENTERS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.shortName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Filtrar asignatura
+                </label>
+                <input
+                  type="text"
+                  value={subjectModalSearch}
+                  onChange={(e) => {
+                    const nextQ = e.target.value;
+                    setSubjectModalSearch(nextQ);
+                    const norm = normalizeCatalogText(nextQ);
+                    const firstMatch = subjects
+                      .filter(
+                        (s) =>
+                          s.status === 'active' &&
+                          s.centerId === centerId &&
+                          (!norm || normalizeCatalogText(s.name).includes(norm))
+                      )
+                      .sort((a, b) => a.name.localeCompare(b.name, 'es'))[0];
+                    if (firstMatch) setSubjectId(firstMatch.id);
+                  }}
+                  placeholder="Escribe para filtrar..."
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Asignatura que impartes
+                Asignatura que impartes ({centerSubjects.length})
               </label>
               <select
                 required
@@ -605,11 +644,15 @@ export function ClasesSection({
                 onChange={(e) => setSubjectId(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
               >
-                {centerSubjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+                {centerSubjects.length === 0 ? (
+                  <option value="">Sin coincidencias</option>
+                ) : (
+                  centerSubjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           </div>

@@ -31,6 +31,7 @@ import {
 } from '../data/campusData';
 import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage } from '../lib/firebase';
 import { uploadPhotoSmart } from '../lib/imageUtils';
+import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
 import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
 import type {
   AcademicAlert,
@@ -1294,9 +1295,38 @@ export async function createSubject(payload: {
   }
 }
 
+export async function ensureSubjectDocExists(
+  subject: Pick<Subject, 'id' | 'centerId' | 'degrees' | 'name'>,
+  userId: string
+): Promise<void> {
+  if (!subject.id || !userId) return;
+  try {
+    const existingSnap = await getDocs(
+      query(
+        collection(db, 'subjects'),
+        where('id', '==', subject.id),
+        where('status', '==', 'active')
+      )
+    );
+    if (!existingSnap.empty) return;
+    await setDoc(doc(db, 'subjects', subject.id), {
+      id: subject.id,
+      centerId: subject.centerId,
+      degrees: (subject.degrees || []).slice(0, 10),
+      name: subject.name.trim().slice(0, 120),
+      userId,
+      status: 'active',
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // If subject already exists or concurrent write occurred, downstream create validates existence
+  }
+}
+
 export async function createReview(payload: {
   subjectId: string;
   degrees?: string[];
+  subjectMeta?: Pick<Subject, 'id' | 'centerId' | 'degrees' | 'name'>;
   userId: string;
   author: string;
   authorFaculty?: string;
@@ -1308,6 +1338,11 @@ export async function createReview(payload: {
   tags: string[];
   comment: string;
 }): Promise<void> {
+  const catalogMatch =
+    payload.subjectMeta || OFFICIAL_SUBJECTS.find((s) => s.id === payload.subjectId);
+  if (catalogMatch) {
+    await ensureSubjectDocExists(catalogMatch, payload.userId);
+  }
   const id = `rev-${Date.now()}`;
   const docData: Record<string, unknown> = {
     id,
@@ -1402,6 +1437,7 @@ export const MAX_CHUNKED_NOTE_BYTES = 8 * 1024 * 1024; // 8 MB
 export async function createNoteWithFile(payload: {
   subjectId: string;
   degrees?: string[];
+  subjectMeta?: Pick<Subject, 'id' | 'centerId' | 'degrees' | 'name'>;
   title: string;
   type: NoteType;
   author: string;
@@ -1410,7 +1446,11 @@ export async function createNoteWithFile(payload: {
   file: File;
   onProgress?: (pct: number) => void;
 }): Promise<void> {
-  const { subjectId, degrees, title, type, author, authorFaculty, userId, file, onProgress } = payload;
+  const { subjectId, degrees, subjectMeta, title, type, author, authorFaculty, userId, file, onProgress } = payload;
+  const catalogMatch = subjectMeta || OFFICIAL_SUBJECTS.find((s) => s.id === subjectId);
+  if (catalogMatch) {
+    await ensureSubjectDocExists(catalogMatch, userId);
+  }
   const noteId = `note-${Date.now()}`;
   const safeName = (file.name || 'documento.pdf').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 160);
   const mimeType = (file.type || (safeName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream')).slice(0, 120);
@@ -1590,6 +1630,7 @@ export async function fetchChunkedNoteBlob(noteUrl: string): Promise<{
 export async function createNote(payload: {
   subjectId: string;
   degrees?: string[];
+  subjectMeta?: Pick<Subject, 'id' | 'centerId' | 'degrees' | 'name'>;
   title: string;
   type: NoteType;
   author: string;
@@ -1597,6 +1638,11 @@ export async function createNote(payload: {
   userId: string;
   url: string;
 }): Promise<void> {
+  const catalogMatch =
+    payload.subjectMeta || OFFICIAL_SUBJECTS.find((s) => s.id === payload.subjectId);
+  if (catalogMatch) {
+    await ensureSubjectDocExists(catalogMatch, payload.userId);
+  }
   const id = `note-${Date.now()}`;
   const noteDoc: Record<string, unknown> = {
     id,
@@ -2426,10 +2472,15 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
     return ids;
   };
 
-  // 1. Subjects (batch in chunks of 25)
+  // 1. Subjects (batch in chunks of 25: create missing + update modified official catalog names/degrees)
   try {
-    const existingSubj = await getExistingIds('subjects');
-    const missingSubj = INITIAL_SUBJECTS.filter((s) => !existingSubj.has(s.id));
+    const existingSnap = await getDocs(collection(db, 'subjects'));
+    const existingMap = new Map<string, Subject>();
+    existingSnap.forEach((d) => {
+      existingMap.set(d.id, d.data() as Subject);
+    });
+
+    const missingSubj = INITIAL_SUBJECTS.filter((s) => !existingMap.has(s.id));
     for (let i = 0; i < missingSubj.length; i += 25) {
       const chunk = missingSubj.slice(i, i + 25);
       const batch = writeBatch(db);
@@ -2437,11 +2488,35 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
         batch.set(doc(db, 'subjects', subj.id), {
           id: subj.id,
           centerId: subj.centerId,
-          degrees: subj.degrees,
-          name: subj.name,
+          degrees: subj.degrees.slice(0, 10),
+          name: subj.name.trim().slice(0, 120),
           userId: moderatorUid,
           status: 'active',
           createdAt: serverTimestamp(),
+        });
+        count++;
+      }
+      await batch.commit();
+    }
+
+    const updatedSubj = INITIAL_SUBJECTS.filter((subj) => {
+      const prev = existingMap.get(subj.id);
+      if (!prev) return false;
+      const nextDegrees = subj.degrees.slice(0, 10);
+      const prevDegrees = Array.isArray(prev.degrees) ? prev.degrees : [];
+      const degreesChanged =
+        prevDegrees.length !== nextDegrees.length ||
+        nextDegrees.some((d, idx) => prevDegrees[idx] !== d);
+      return prev.name !== subj.name || prev.centerId !== subj.centerId || degreesChanged;
+    });
+    for (let i = 0; i < updatedSubj.length; i += 25) {
+      const chunk = updatedSubj.slice(i, i + 25);
+      const batch = writeBatch(db);
+      for (const subj of chunk) {
+        batch.update(doc(db, 'subjects', subj.id), {
+          centerId: subj.centerId,
+          degrees: subj.degrees.slice(0, 10),
+          name: subj.name.trim().slice(0, 120),
         });
         count++;
       }

@@ -47,6 +47,7 @@ import {
 } from '../lib/academicCalendar2627';
 import { CREDIT_REWARDS, getActivityRankInfo, SEEDED_ITEM_IDS } from '../lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
+import { findSubjectByIdOrLegacy } from '../lib/officialSubjectsCatalog';
 import {
   createAnonymousSuggestion,
   createCollaborationProposal,
@@ -423,7 +424,7 @@ export function PortadaSection({
   const activeCarpools = carpools.filter((c) => c.status === 'active').slice(0, 2);
 
   const findSubjectName = (subjectId: string) =>
-    subjects.find((s) => s.id === subjectId)?.name || 'Asignatura UCA';
+    findSubjectByIdOrLegacy(subjects, subjectId)?.name || 'Asignatura UCA';
 
   const isParty = focusMode === 'party';
   const studyHeroClass =

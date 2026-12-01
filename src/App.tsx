@@ -17,7 +17,6 @@ import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
 import {
-  INITIAL_SUBJECTS,
   SEED_ACADEMIC_ALERTS,
   SEED_CARPOOLS,
   SEED_HOUSING,
@@ -37,6 +36,7 @@ import {
 } from './lib/theme';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
+import { mergeWithOfficialCatalog } from './lib/officialSubjectsCatalog';
 import {
   ensureUserProfile,
   getCarpoolPassengers,
@@ -353,7 +353,7 @@ export default function App() {
 
   const hasSeedPreviewOnly = liveSubjects.length === 0;
   const housing = liveHousing.length > 0 ? liveHousing : SEED_HOUSING;
-  const subjects = liveSubjects.length > 0 ? liveSubjects : INITIAL_SUBJECTS;
+  const subjects = useMemo(() => mergeWithOfficialCatalog(liveSubjects), [liveSubjects]);
   const reviews = liveReviews.length > 0 ? liveReviews : SEED_REVIEWS;
   const notes = liveNotes.length > 0 ? liveNotes : SEED_NOTES;
   const tutors = liveTutors.length > 0 ? liveTutors : SEED_TUTORS;

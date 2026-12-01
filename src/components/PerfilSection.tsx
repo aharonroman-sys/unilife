@@ -39,6 +39,7 @@ import {
 } from '../lib/faculty';
 import { auth } from '../lib/firebase';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
+import { findSubjectByIdOrLegacy } from '../lib/officialSubjectsCatalog';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -688,7 +689,7 @@ export function PerfilSection({
   const myCarpools = carpools.filter((c) => !c.isSeedPreview && c.userId === user.uid);
 
   const findSubjectName = (subjectId: string) =>
-    subjects.find((s) => s.id === subjectId)?.name || 'Asignatura UCA';
+    findSubjectByIdOrLegacy(subjects, subjectId)?.name || 'Asignatura UCA';
 
   type FavoriteEntry = {
     key: string;
