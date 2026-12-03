@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.unilife_rosy.twa",
+      "sha256_cert_fingerprints": [
+        "C6:F4:81:9B:CC:49:E6:B8:59:78:89:F4:03:EF:15:DD:F7:60:54:5A:C1:EE:2C:2C:E2:E7:79:FF:D0:90:EF:53"
+      ]
+    }
+  }
+]
