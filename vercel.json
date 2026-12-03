@@ -29,7 +29,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "/((?!\\.well-known/).*)",
+      "src": "/((?!\\.well-known/|api/).*)",
       "dest": "/index.html"
     }
   ]

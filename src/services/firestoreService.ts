@@ -3804,28 +3804,134 @@ export interface ConfirmedPublicationPaymentResult {
   gatewayTransactionId: string;
 }
 
+export class PaymentApiError extends Error {
+  status?: number;
+  stage: 'server_validation' | 'network';
+  technicalDetail: string;
+
+  constructor(
+    message: string,
+    options: {
+      status?: number;
+      stage?: 'server_validation' | 'network';
+      technicalDetail: string;
+    }
+  ) {
+    super(message);
+    this.name = 'PaymentApiError';
+    this.status = options.status;
+    this.stage = options.stage || 'server_validation';
+    this.technicalDetail = options.technicalDetail;
+  }
+}
+
+async function postPaymentJson<T extends Record<string, unknown>>(
+  endpoint: string,
+  payload: unknown,
+  fallbackError: string
+): Promise<T> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new PaymentApiError('Debes iniciar sesión para continuar con el pago.', {
+      status: 401,
+      stage: 'server_validation',
+      technicalDetail: 'auth.currentUser is null (sesión Firebase no iniciada)',
+    });
+  }
+
+  let idToken = '';
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch (tokenErr) {
+    const msg = tokenErr instanceof Error ? tokenErr.message : String(tokenErr);
+    console.error(`[Payment] Error obteniendo token Firebase para ${endpoint}:`, tokenErr);
+    throw new PaymentApiError('No se pudo verificar tu sesión Firebase.', {
+      status: 401,
+      stage: 'server_validation',
+      technicalDetail: `getIdToken() falló: ${msg}`,
+    });
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (netErr) {
+    const msg = netErr instanceof Error ? netErr.message : String(netErr);
+    console.error(`[Payment] Error de red llamando a ${endpoint}:`, netErr);
+    throw new PaymentApiError(
+      'Error de conexión con el servidor de pagos. Comprueba tu red e inténtalo de nuevo.',
+      {
+        stage: 'network',
+        technicalDetail: `Fetch fallido hacia ${endpoint}: ${msg}`,
+      }
+    );
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  const rawText = await res.text().catch(() => '');
+  let parsed: Record<string, unknown> | null = null;
+  if (rawText.trim()) {
+    try {
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!parsed) {
+    const isHtml = /^\s*</.test(rawText) || contentType.includes('text/html');
+    const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    const technicalDetail = isHtml
+      ? `HTTP ${res.status} (${contentType || 'text/html'}): ${endpoint} devolvió HTML en lugar de JSON. Verifica las Serverless Functions /api en Vercel. Fragmento: "${preview}"`
+      : `HTTP ${res.status} (${contentType || 'sin content-type'}): Respuesta no JSON desde ${endpoint}: "${preview || 'vacía'}"`;
+    console.error(`[Payment] Respuesta no JSON desde ${endpoint}:`, technicalDetail);
+    throw new PaymentApiError(fallbackError, {
+      status: res.status,
+      stage: 'server_validation',
+      technicalDetail,
+    });
+  }
+
+  if (!res.ok) {
+    const serverError =
+      typeof parsed.error === 'string' && parsed.error.trim() ? parsed.error : fallbackError;
+    const serverDetails =
+      typeof parsed.details === 'string' && parsed.details.trim() ? parsed.details : '';
+    const technicalDetail = `HTTP ${res.status} en ${endpoint}: ${serverError}${
+      serverDetails ? ` (${serverDetails})` : ''
+    }`;
+    console.error(`[Payment] Error HTTP ${res.status} desde ${endpoint}:`, parsed);
+    throw new PaymentApiError(serverError, {
+      status: res.status,
+      stage: 'server_validation',
+      technicalDetail,
+    });
+  }
+
+  return parsed as T;
+}
+
 export async function fetchStripeTaxPreview(payload: {
   section: PaidPublicationSection;
   billingDetails?: StripeBillingDetails;
 }): Promise<StripeTaxBreakdown> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Debes iniciar sesión para calcular el desglose fiscal.');
-  }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/payments/stripe/tax-preview', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<StripeTaxBreakdown> & {
-    error?: string;
-  };
-  if (!res.ok || typeof data.amountEur !== 'number') {
-    throw new Error(data.error || 'No se pudo calcular el desglose de IVA.');
+  const data = await postPaymentJson<Partial<StripeTaxBreakdown>>(
+    '/api/payments/stripe/tax-preview',
+    payload,
+    'No se pudo calcular el desglose de IVA.'
+  );
+  if (typeof data.amountEur !== 'number') {
+    throw new PaymentApiError('Respuesta de cálculo fiscal incompleta.', {
+      stage: 'server_validation',
+      technicalDetail: 'amountEur ausente en /api/payments/stripe/tax-preview',
+    });
   }
   return {
     currency: 'EUR',
@@ -3852,28 +3958,17 @@ export async function createStripePublicationIntent(payload: {
     paymentIntentId?: string;
   }
 > {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Debes iniciar sesión para iniciar el pago.');
-  }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/payments/stripe/create-payment-intent', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<StripeTaxBreakdown> & {
-    error?: string;
-    freeTariff?: boolean;
-    clientSecret?: string | null;
-    paymentIntentId?: string;
-  };
-  if (!res.ok) {
-    throw new Error(data.error || 'No se pudo inicializar el pago seguro con Stripe.');
-  }
+  const data = await postPaymentJson<
+    Partial<StripeTaxBreakdown> & {
+      freeTariff?: boolean;
+      clientSecret?: string | null;
+      paymentIntentId?: string;
+    }
+  >(
+    '/api/payments/stripe/create-payment-intent',
+    payload,
+    'No se pudo inicializar el pago seguro con Stripe.'
+  );
   return {
     freeTariff: Boolean(data.freeTariff),
     clientSecret: data.clientSecret ?? null,
@@ -3895,26 +3990,16 @@ export async function confirmStripePublicationPayment(payload: {
   listingId: string;
   paymentIntentId: string;
 }): Promise<ConfirmedPublicationPaymentResult> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Debes iniciar sesión para confirmar la publicación.');
-  }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/payments/stripe/confirm-listing', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as Partial<ConfirmedPublicationPaymentResult> & {
-    error?: string;
-  };
-  if (!res.ok || !data.success) {
-    throw new Error(
-      data.error || 'El pago se procesó pero no se pudo activar la publicación. Reintenta confirmar.'
-    );
+  const data = await postPaymentJson<Partial<ConfirmedPublicationPaymentResult>>(
+    '/api/payments/stripe/confirm-listing',
+    payload,
+    'El pago se procesó pero no se pudo activar la publicación. Reintenta confirmar.'
+  );
+  if (!data.success) {
+    throw new PaymentApiError('El servidor no confirmó la activación de la publicación.', {
+      stage: 'server_validation',
+      technicalDetail: 'success=false en /api/payments/stripe/confirm-listing',
+    });
   }
   return {
     success: true,
@@ -3941,43 +4026,22 @@ export async function processPublicationGooglePay(payload: {
   paymentMethod: 'google_pay' | 'card_fallback';
   paymentData?: unknown;
   fallbackCardLast4?: string;
+  expectedAmountCents?: number;
   billingDetails?: StripeBillingDetails;
 }): Promise<ConfirmedPublicationPaymentResult> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Debes iniciar sesión para completar el pago.');
-  }
-  const idToken = await currentUser.getIdToken();
-  const res = await fetch('/api/payments/google-pay', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  const data = await postPaymentJson<Partial<ConfirmedPublicationPaymentResult>>(
+    '/api/payments/google-pay',
+    payload,
+    'No se pudo procesar el pago en este momento. Tus datos siguen guardados.'
+  );
 
-  const data = (await res.json().catch(() => ({}))) as {
-    error?: string;
-    success?: boolean;
-    transactionId?: string;
-    listingId?: string;
-    section?: PaidPublicationSection;
-    status?: 'active';
-    amountEur?: number;
-    subtotalEur?: number;
-    taxAmountEur?: number;
-    taxRatePercent?: number;
-    taxCountry?: string;
-    currency?: 'EUR';
-    environment?: 'TEST' | 'PRODUCTION';
-    gateway?: string;
-    gatewayTransactionId?: string;
-  };
-
-  if (!res.ok || !data.success || !data.transactionId) {
-    throw new Error(
-      data.error || 'No se pudo procesar el pago en este momento. Tus datos siguen guardados.'
+  if (!data.success || !data.transactionId) {
+    throw new PaymentApiError(
+      'El servidor respondió sin confirmación completa de la transacción.',
+      {
+        stage: 'server_validation',
+        technicalDetail: `Respuesta incompleta en /api/payments/google-pay: ${JSON.stringify(data)}`,
+      }
     );
   }
 
