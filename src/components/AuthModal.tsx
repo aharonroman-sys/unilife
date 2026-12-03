@@ -31,6 +31,7 @@ interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'login' | 'register';
   onClose: () => void;
+  onOpenLegal?: (route: '/privacidad' | '/eliminar-cuenta') => void;
   onAuthCompleted?: (info: {
     role?: 'student' | 'business';
     businessCategory?: BusinessCategory;
@@ -42,6 +43,7 @@ export function AuthModal({
   isOpen,
   initialMode = 'login',
   onClose,
+  onOpenLegal,
   onAuthCompleted,
   onNotify,
 }: AuthModalProps) {
@@ -719,6 +721,36 @@ export function AuthModal({
             </form>
           </div>
         )}
+
+        <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+          <a
+            href="/privacidad"
+            onClick={(e) => {
+              if (onOpenLegal) {
+                e.preventDefault();
+                onClose();
+                onOpenLegal('/privacidad');
+              }
+            }}
+            className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
+          >
+            Política de Privacidad
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/eliminar-cuenta"
+            onClick={(e) => {
+              if (onOpenLegal) {
+                e.preventDefault();
+                onClose();
+                onOpenLegal('/eliminar-cuenta');
+              }
+            }}
+            className="hover:text-rose-600 underline-offset-2 hover:underline transition-colors"
+          >
+            Eliminar cuenta
+          </a>
+        </div>
       </div>
     </Modal>
   );

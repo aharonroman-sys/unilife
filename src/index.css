@@ -26,6 +26,8 @@
     width: 100%;
     min-height: 100dvh;
     overflow-x: clip;
+    overscroll-behavior-y: none;
+    touch-action: manipulation;
     font-family: var(--font-sans);
     background-color: var(--bg-page);
     color: var(--text-primary);
@@ -33,9 +35,48 @@
     transition: background-color 1s ease, color 1s ease, border-color 1s ease;
   }
 
+  button,
+  button *,
+  a,
+  nav,
+  nav *,
+  header,
+  [role="button"],
+  [role="button"] *,
+  [role="menu"],
+  [role="menuitem"],
+  [role="tablist"],
+  [role="tab"],
+  svg {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
     text-wrap: balance;
+  }
+
+  input,
+  textarea,
+  select,
+  p,
+  h1,
+  h2,
+  h3,
+  h4,
+  li,
+  article,
+  blockquote,
+  pre,
+  code,
+  dd,
+  dt,
+  td,
+  th {
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),

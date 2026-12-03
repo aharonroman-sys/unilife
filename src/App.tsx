@@ -6,6 +6,12 @@ import { AuthModal } from './components/AuthModal';
 import { ClasesSection } from './components/ClasesSection';
 import { GuiaSection } from './components/GuiaSection';
 import { Header } from './components/Header';
+import { IosInstallBanner } from './components/IosInstallBanner';
+import {
+  DeleteAccountPage,
+  PrivacyPolicyPage,
+  type LegalRoute,
+} from './components/LegalPages';
 import { MobileNav } from './components/MobileNav';
 import { ModerationSection } from './components/ModerationSection';
 import { PerfilSection } from './components/PerfilSection';
@@ -93,7 +99,17 @@ function getDefaultFocusModeByDay(): AppFocusMode {
   return day === 0 || day >= 5 ? 'party' : 'study';
 }
 
+function resolveLegalRouteFromPath(pathname: string): LegalRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/privacidad') return '/privacidad';
+  if (clean === '/eliminar-cuenta') return '/eliminar-cuenta';
+  return null;
+}
+
 export default function App() {
+  const [legalRoute, setLegalRoute] = useState<LegalRoute>(() =>
+    resolveLegalRouteFromPath(window.location.pathname)
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('inicio');
   const [focusMode, setFocusMode] = useState<AppFocusMode>(getDefaultFocusModeByDay);
   const [manualThemeMode, setManualThemeMode] = useState<ManualThemeMode>(getStoredThemeMode);
@@ -148,6 +164,16 @@ export default function App() {
     window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
     return () => {
       window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncFromUrl = () => {
+      setLegalRoute(resolveLegalRouteFromPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl);
     };
   }, []);
 
@@ -743,7 +769,22 @@ export default function App() {
     [reports, liveHousing, liveSpots]
   );
 
+  const navigateLegalRoute = useCallback((route: LegalRoute) => {
+    const nextPath = route ?? '/';
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setLegalRoute(route);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleNavigate = (tab: NavTab) => {
+    if (legalRoute !== null) {
+      if (window.location.pathname !== '/') {
+        window.history.pushState({}, '', '/');
+      }
+      setLegalRoute(null);
+    }
     if (isBusinessUser && tab !== 'pisos' && tab !== 'guia' && tab !== 'perfil') {
       setActiveTab('pisos');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -755,6 +796,12 @@ export default function App() {
 
   const handleOpenTarget = useCallback(
     (target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
+      if (legalRoute !== null) {
+        if (window.location.pathname !== '/') {
+          window.history.pushState({}, '', '/');
+        }
+        setLegalRoute(null);
+      }
       if (
         isBusinessUser &&
         target.tab !== 'pisos' &&
@@ -769,7 +816,7 @@ export default function App() {
       setActiveTab(target.tab);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [isBusinessUser]
+    [isBusinessUser, legalRoute]
   );
 
   const handleConsumeFocusTarget = useCallback(() => {
@@ -815,24 +862,38 @@ export default function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3.5 sm:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12">
-        {isModerator && hasSeedPreviewOnly && activeTab !== 'moderacion' && (
-          <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <span className="text-slate-700">
-              Estás viendo la vista previa local. Publica el catálogo inicial en Firestore para que
-              los clientes interactúen en tiempo real.
-            </span>
-            <button
-              type="button"
-              onClick={() => handleNavigate('moderacion')}
-              className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer"
-            >
-              Ir a Moderación
-            </button>
-          </div>
-        )}
+        {legalRoute === '/privacidad' ? (
+          <PrivacyPolicyPage
+            onGoHome={() => navigateLegalRoute(null)}
+            onNavigateLegal={(route) => navigateLegalRoute(route)}
+          />
+        ) : legalRoute === '/eliminar-cuenta' ? (
+          <DeleteAccountPage
+            user={user}
+            onGoHome={() => navigateLegalRoute(null)}
+            onNavigateLegal={(route) => navigateLegalRoute(route)}
+            onNotify={notify}
+          />
+        ) : (
+          <>
+            {isModerator && hasSeedPreviewOnly && activeTab !== 'moderacion' && (
+              <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <span className="text-slate-700">
+                  Estás viendo la vista previa local. Publica el catálogo inicial en Firestore para
+                  que los clientes interactúen en tiempo real.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('moderacion')}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer"
+                >
+                  Ir a Moderación
+                </button>
+              </div>
+            )}
 
-        <div className="animate-fade-in">
-          {!isBusinessUser && activeTab === 'inicio' && (
+            <div className="animate-fade-in">
+              {!isBusinessUser && activeTab === 'inicio' && (
             <PortadaSection
               focusMode={focusMode}
               onChangeFocusMode={setFocusMode}
@@ -1024,7 +1085,35 @@ export default function App() {
               onNotify={notify}
             />
           )}
-        </div>
+            </div>
+          </>
+        )}
+
+        <footer className="mt-10 pt-5 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-500">
+          <span>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</span>
+          <nav aria-label="Enlaces legales" className="flex items-center gap-4">
+            <a
+              href="/privacidad"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateLegalRoute('/privacidad');
+              }}
+              className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
+            >
+              Política de Privacidad
+            </a>
+            <a
+              href="/eliminar-cuenta"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateLegalRoute('/eliminar-cuenta');
+              }}
+              className="hover:text-rose-600 underline-offset-2 hover:underline transition-colors"
+            >
+              Eliminar cuenta
+            </a>
+          </nav>
+        </footer>
       </main>
 
       <MobileNav
@@ -1033,6 +1122,8 @@ export default function App() {
         isModerator={isModerator}
         isBusinessUser={isBusinessUser}
       />
+
+      <IosInstallBanner />
 
       <ToastContainer
         toasts={toasts}
@@ -1043,6 +1134,7 @@ export default function App() {
         isOpen={authModalOpen}
         initialMode={authInitialMode}
         onClose={() => setAuthModalOpen(false)}
+        onOpenLegal={(route) => navigateLegalRoute(route)}
         onAuthCompleted={({ role }) => {
           if (role === 'business') {
             setActiveTab('pisos');
