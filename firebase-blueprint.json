@@ -80,7 +80,7 @@
         "photo": { "type": "string", "maxLength": 160000 },
         "bio": { "type": "string", "minLength": 10, "maxLength": 800 },
         "habits": { "type": "object" },
-        "status": { "type": "string", "enum": ["active", "pending", "approved", "rejected", "flagged", "archived"] },
+        "status": { "type": "string", "enum": ["active", "pendiente_pago", "pending", "approved", "rejected", "flagged", "archived"] },
         "authorRole": { "type": "string", "enum": ["student", "client", "business", "moderator"] },
         "businessName": { "type": "string", "maxLength": 120 },
         "businessEmail": { "type": "string", "maxLength": 160 },
@@ -88,6 +88,9 @@
         "schedule": { "type": "string", "maxLength": 200 },
         "conditions": { "type": "string", "maxLength": 400 },
         "rejectionReason": { "type": "string", "maxLength": 300 },
+        "paymentTransactionId": { "type": "string", "maxLength": 128 },
+        "paidAmountEur": { "type": "number" },
+        "paidAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -249,7 +252,10 @@
         "schedule": { "type": "string", "maxLength": 200 },
         "conditions": { "type": "string", "maxLength": 400 },
         "rejectionReason": { "type": "string", "maxLength": 300 },
-        "status": { "type": "string", "enum": ["active", "pending", "approved", "rejected", "flagged", "archived"] },
+        "status": { "type": "string", "enum": ["active", "pendiente_pago", "pending", "approved", "rejected", "flagged", "archived"] },
+        "paymentTransactionId": { "type": "string", "maxLength": 128 },
+        "paidAmountEur": { "type": "number" },
+        "paidAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -483,6 +489,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "message", "status", "createdAt"]
+    },
+    "PublicationFeesConfig": {
+      "title": "PublicationFeesConfig",
+      "description": "Global publication fee settings in EUR configurable by moderators for business listings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "precio_publicacion_pisos": { "type": "number" },
+        "precio_publicacion_guia": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EUR"] },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "precio_publicacion_pisos", "precio_publicacion_guia", "currency", "updatedBy", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Verified Google Pay publication payment record linked to a business listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "section": { "type": "string", "enum": ["pisos", "guia"] },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "listingTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "amountEur": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EUR"] },
+        "paymentStatus": { "type": "string", "enum": ["succeeded", "failed"] },
+        "paymentMethod": { "type": "string", "enum": ["google_pay", "card_fallback", "free_tariff"] },
+        "environment": { "type": "string", "enum": ["TEST", "PRODUCTION"] },
+        "gateway": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "gatewayTransactionId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "tokenDigest": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "section", "listingId", "listingTitle", "amountEur", "currency", "paymentStatus", "paymentMethod", "environment", "gateway", "gatewayTransactionId", "tokenDigest", "createdAt"]
     }
   },
   "firestore": {
@@ -593,6 +636,14 @@
     "/collaborations/{collaborationId}": {
       "schema": { "$ref": "#/entities/CollaborationProposal" },
       "description": "Student, organizer, and local collaboration proposals readable by moderators"
+    },
+    "/appSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PublicationFeesConfig" },
+      "description": "Global application settings including moderator-configured EUR publication fees"
+    },
+    "/paymentTransactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Payment receipts for business publication charges in Pisos and Guía"
     }
   }
 }

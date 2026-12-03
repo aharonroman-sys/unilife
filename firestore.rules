@@ -229,7 +229,7 @@ service cloud.firestore {
 
     function isValidHousing(data) {
       return data.keys().hasAll(['id', 'type', 'userId', 'name', 'age', 'faculty', 'budget', 'barrio', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'authorRole', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'rejectionReason', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'authorRole', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'rejectionReason', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.type in ['seeking', 'offering']
         && isValidId(data.userId)
@@ -245,6 +245,9 @@ service cloud.firestore {
         && (!('schedule' in data) || (data.schedule is string && data.schedule.size() <= 200))
         && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 400))
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && (!('paymentTransactionId' in data) || isValidId(data.paymentTransactionId))
+        && (!('paidAmountEur' in data) || (data.paidAmountEur is number && data.paidAmountEur >= 0 && data.paidAmountEur <= 9999))
+        && (!('paidAt' in data) || data.paidAt is timestamp)
         && data.budget is number && data.budget >= 50 && data.budget <= 2000
         && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
         && (!('zoneTags' in data) || (data.zoneTags is list && data.zoneTags.size() <= 6 && (data.zoneTags.size() == 0 || data.zoneTags[0] is string)))
@@ -253,7 +256,7 @@ service cloud.firestore {
         && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
         && data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 800
         && isValidHabits(data.habits)
-        && data.status in ['active', 'pending', 'approved', 'rejected', 'flagged', 'archived']
+        && data.status in ['active', 'pendiente_pago', 'pending', 'approved', 'rejected', 'flagged', 'archived']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -353,7 +356,7 @@ service cloud.firestore {
 
     function isValidSpot(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'barrio', 'price', 'badge', 'description', 'userId', 'author', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'userId', 'author', 'authorFaculty', 'authorRole', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'rejectionReason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'userId', 'author', 'authorFaculty', 'authorRole', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'rejectionReason', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
         && data.category in ['Bares y tapas baratas', 'Cafeterías para estudiar', 'Ocio nocturno', 'Copisterías', 'Deporte y gimnasios']
@@ -374,7 +377,10 @@ service cloud.firestore {
         && (!('schedule' in data) || (data.schedule is string && data.schedule.size() <= 200))
         && (!('conditions' in data) || (data.conditions is string && data.conditions.size() <= 400))
         && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
-        && data.status in ['active', 'pending', 'approved', 'rejected', 'flagged', 'archived']
+        && (!('paymentTransactionId' in data) || isValidId(data.paymentTransactionId))
+        && (!('paidAmountEur' in data) || (data.paidAmountEur is number && data.paidAmountEur >= 0 && data.paidAmountEur <= 9999))
+        && (!('paidAt' in data) || data.paidAt is timestamp)
+        && data.status in ['active', 'pendiente_pago', 'pending', 'approved', 'rejected', 'flagged', 'archived']
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -454,6 +460,45 @@ service cloud.firestore {
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 24))
         && (!('instagram' in data) || (data.instagram is string && data.instagram.size() <= 60))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicationFees(data) {
+      return data.keys().hasAll(['id', 'precio_publicacion_pisos', 'precio_publicacion_guia', 'currency', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'precio_publicacion_pisos', 'precio_publicacion_guia', 'currency', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.precio_publicacion_pisos is number && data.precio_publicacion_pisos >= 0 && data.precio_publicacion_pisos <= 9999
+        && data.precio_publicacion_guia is number && data.precio_publicacion_guia >= 0 && data.precio_publicacion_guia <= 9999
+        && data.currency == 'EUR'
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentTransaction(data) {
+      return data.keys().hasAll(['id', 'userId', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'businessName', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && data.section in ['pisos', 'guia']
+        && isValidId(data.listingId)
+        && data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 160
+        && data.amountEur is number && data.amountEur >= 0 && data.amountEur <= 9999
+        && data.currency == 'EUR'
+        && data.paymentStatus in ['succeeded', 'failed']
+        && data.paymentMethod in ['google_pay', 'card_fallback', 'free_tariff']
+        && data.environment in ['TEST', 'PRODUCTION']
+        && data.gateway is string && data.gateway.size() >= 2 && data.gateway.size() <= 60
+        && data.gatewayTransactionId is string && data.gatewayTransactionId.size() >= 4 && data.gatewayTransactionId.size() <= 128
+        && data.tokenDigest is string && data.tokenDigest.size() >= 16 && data.tokenDigest.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function expectedPublicationFee(section) {
+      return exists(/databases/$(database)/documents/appSettings/publicationFees)
+        ? (section == 'pisos'
+            ? get(/databases/$(database)/documents/appSettings/publicationFees).data.precio_publicacion_pisos
+            : get(/databases/$(database)/documents/appSettings/publicationFees).data.precio_publicacion_guia)
+        : (section == 'pisos' ? 9.99 : 14.99);
     }
 
     // =========================================================================
@@ -608,8 +653,11 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && (
           (isBusinessAccount()
-            && incoming().status == 'pending'
-            && incoming().get('authorRole', 'business') == 'business')
+            && incoming().status == 'pendiente_pago'
+            && incoming().get('authorRole', 'business') == 'business'
+            && !('paymentTransactionId' in incoming())
+            && !('paidAmountEur' in incoming())
+            && !('paidAt' in incoming()))
           || (!isBusinessAccount()
             && incoming().status == 'active'
             && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator'])
@@ -627,6 +675,20 @@ service cloud.firestore {
             && incoming().status == existing().status
             && incoming().get('authorRole', '') == existing().get('authorRole', '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
+          || (isOwner(existing().userId) && isNotBanned()
+            && existing().status == 'pendiente_pago'
+            && existing().get('authorRole', '') == 'business'
+            && incoming().status == 'active'
+            && incoming().get('authorRole', '') == 'business'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'updatedAt'])
+            && incoming().paymentTransactionId is string
+            && incoming().paidAmountEur == expectedPublicationFee('pisos')
+            && incoming().paidAt == request.time
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.listingId == housingId
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.section == 'pisos'
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.paymentStatus == 'succeeded'
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.amountEur == expectedPublicationFee('pisos'))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt']))
         );
@@ -856,8 +918,11 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && (
           (isBusinessAccount()
-            && incoming().status == 'pending'
-            && incoming().get('authorRole', 'business') == 'business')
+            && incoming().status == 'pendiente_pago'
+            && incoming().get('authorRole', 'business') == 'business'
+            && !('paymentTransactionId' in incoming())
+            && !('paidAmountEur' in incoming())
+            && !('paidAt' in incoming()))
           || (!isBusinessAccount()
             && incoming().status == 'active'
             && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator'])
@@ -873,6 +938,20 @@ service cloud.firestore {
             && incoming().status == existing().status
             && incoming().get('authorRole', '') == existing().get('authorRole', '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'barrio', 'locationName', 'lat', 'lng', 'photo', 'price', 'badge', 'description', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'updatedAt']))
+          || (isOwner(existing().userId) && isNotBanned()
+            && existing().status == 'pendiente_pago'
+            && existing().get('authorRole', '') == 'business'
+            && incoming().status == 'active'
+            && incoming().get('authorRole', '') == 'business'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'updatedAt'])
+            && incoming().paymentTransactionId is string
+            && incoming().paidAmountEur == expectedPublicationFee('guia')
+            && incoming().paidAt == request.time
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.listingId == spotId
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.section == 'guia'
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.paymentStatus == 'succeeded'
+            && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.amountEur == expectedPublicationFee('guia'))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt']))
         );
@@ -1160,6 +1239,48 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if isValidId(collaborationId) && isModerator();
+    }
+
+    // =========================================================================
+    // GLOBAL PUBLICATION FEES SETTINGS (MODERATOR CONFIGURABLE)
+    // =========================================================================
+    match /appSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'publicationFees';
+      allow list: if isBootstrappedModerator();
+      allow create, update: if isValidId(settingId)
+        && settingId == 'publicationFees'
+        && isModerator()
+        && isValidPublicationFees(incoming())
+        && incoming().id == settingId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PAYMENT TRANSACTIONS (GOOGLE PAY / WALLET RECEIPTS)
+    // =========================================================================
+    match /paymentTransactions/{transactionId} {
+      allow get: if isValidId(transactionId) && (isOwner(existing().userId) || isModerator());
+      allow list: if isModerator() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(transactionId)
+        && isNotBanned()
+        && isValidPaymentTransaction(incoming())
+        && incoming().id == transactionId
+        && incoming().userId == request.auth.uid
+        && incoming().paymentStatus == 'succeeded'
+        && incoming().amountEur == expectedPublicationFee(incoming().section)
+        && incoming().createdAt == request.time
+        && (
+          (incoming().section == 'pisos'
+            && getAfter(/databases/$(database)/documents/housing/$(incoming().listingId)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/housing/$(incoming().listingId)).data.paymentTransactionId == transactionId)
+          || (incoming().section == 'guia'
+            && getAfter(/databases/$(database)/documents/spots/$(incoming().listingId)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/spots/$(incoming().listingId)).data.paymentTransactionId == transactionId)
+        );
+      allow update: if false;
+      allow delete: if isValidId(transactionId) && isModerator();
     }
   }
 }

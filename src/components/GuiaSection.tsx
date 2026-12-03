@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Building2, Clock, Flag, Map as MapIcon, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, Clock, Flag, Map as MapIcon, MapPin, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
 import { FacultyBadge } from './FacultyBadge';
+import { formatEur, GooglePayCheckoutModal } from './GooglePayCheckoutModal';
 import { GuiaRouteBanner } from './GuiaRouteBanner';
 import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import { Modal } from './Modal';
@@ -9,10 +10,16 @@ import { PhotoPicker } from './PhotoPicker';
 import { SpotsMap } from './SpotsMap';
 import { BARRIOS, SPOT_CATEGORIES } from '../data/campusData';
 import { isValidCoordinates } from '../lib/maps';
-import { createSpot, deleteContentItem, updateSpotLocation } from '../services/firestoreService';
+import {
+  createSpot,
+  DEFAULT_PUBLICATION_FEES,
+  deleteContentItem,
+  updateSpotLocation,
+} from '../services/firestoreService';
 import type {
   DeepLinkFocusTarget,
   LocalSpot,
+  PublicationFeesConfig,
   ReportTargetCollection,
   SpotCategory,
   UserProfile,
@@ -25,6 +32,7 @@ interface GuiaSectionProps {
   userProfile: UserProfile | null;
   isModerator: boolean;
   isBusinessUser?: boolean;
+  publicationFees?: PublicationFeesConfig;
   focusTarget?: DeepLinkFocusTarget | null;
   onConsumeFocusTarget?: () => void;
   onRequireAuth: () => void;
@@ -39,6 +47,7 @@ export function GuiaSection({
   userProfile,
   isModerator,
   isBusinessUser = false,
+  publicationFees = DEFAULT_PUBLICATION_FEES,
   focusTarget,
   onConsumeFocusTarget,
   onRequireAuth,
@@ -65,6 +74,10 @@ export function GuiaSection({
   const [businessEmail, setBusinessEmail] = useState('');
   const [businessPhone, setBusinessPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<{ id: string; title: string } | null>(null);
+
+  const guiaFeeEur = publicationFees.precio_publicacion_guia;
 
   const [editingLocationSpot, setEditingLocationSpot] = useState<LocalSpot | null>(null);
   const [editLocationValue, setEditLocationValue] = useState<PickedLocation | null>(null);
@@ -81,6 +94,16 @@ export function GuiaSection({
     [spots, catFilter, barrioFilter]
   );
 
+  const resetFormFields = () => {
+    setName('');
+    setSpotLocation(null);
+    setPhoto('');
+    setBadge('');
+    setDescription('');
+    setSchedule('');
+    setConditions('');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -92,7 +115,8 @@ export function GuiaSection({
         user.displayName ||
         name
       ).trim();
-      await createSpot({
+      const createdOrUpdatedId = await createSpot({
+        existingDraftId: isBusinessUser ? pendingDraftId || undefined : undefined,
         name,
         category,
         barrio,
@@ -119,22 +143,24 @@ export function GuiaSection({
             }
           : {}),
       });
-      setModalOpen(false);
-      setName('');
-      setSpotLocation(null);
-      setPhoto('');
-      setBadge('');
-      setDescription('');
-      setSchedule('');
-      setConditions('');
-      onNotify(
-        isBusinessUser
-          ? 'Solicitud enviada. Un moderador revisará tu local/piso antes de publicarlo'
-          : 'Sitio añadido a la guía de Algeciras'
-      );
+
+      if (isBusinessUser) {
+        // Keep form state & photo untouched while Google Pay is in progress!
+        setPendingDraftId(createdOrUpdatedId);
+        setCheckoutTarget({
+          id: createdOrUpdatedId,
+          title: name.trim() || 'Local en Guía Estudiantil',
+        });
+      } else {
+        setModalOpen(false);
+        resetFormFields();
+        onNotify('Sitio añadido a la guía de Algeciras');
+      }
     } catch {
       onNotify(
-        isBusinessUser ? 'Error al enviar la solicitud' : 'Error al publicar recomendación',
+        isBusinessUser
+          ? 'No se pudo preparar el local para el pago. Tus datos siguen guardados.'
+          : 'Error al publicar recomendación',
         'error'
       );
     } finally {
@@ -225,6 +251,7 @@ export function GuiaSection({
               onNotify('Tu cuenta está suspendida', 'error');
               return;
             }
+            setPendingDraftId(null);
             setSpotLocation(null);
             if (isBusinessUser) {
               setBusinessEmail(userProfile?.businessEmail || user.email || '');
@@ -235,7 +262,7 @@ export function GuiaSection({
           className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{isBusinessUser ? 'Proponer mi local' : 'Recomendar sitio'}</span>
+          <span>{isBusinessUser ? 'Publicar mi local' : 'Recomendar sitio'}</span>
         </button>
       </div>
 
@@ -244,43 +271,69 @@ export function GuiaSection({
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Building2 className="w-4 h-4 text-[#2563EB]" />
-              <span>Tus solicitudes enviadas en Guía Estudiantil ({mySubmissions.length})</span>
+              <span>Tus locales en Guía Estudiantil ({mySubmissions.length})</span>
             </h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {mySubmissions.map((sub) => (
-              <div
-                key={sub.id}
-                className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-slate-900 truncate">{sub.name}</p>
-                  <p className="text-xs text-slate-500 truncate">
-                    {sub.category} · {sub.barrio} · {sub.price}
-                  </p>
-                  {sub.status === 'rejected' && sub.rejectionReason && (
-                    <p className="text-xs text-rose-600 mt-1">
-                      Motivo: {sub.rejectionReason}
-                    </p>
-                  )}
-                </div>
-                <span
-                  className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                    sub.status === 'approved' || sub.status === 'active'
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : sub.status === 'rejected'
-                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
-                  }`}
+            {mySubmissions.map((sub) => {
+              const isUnpaid = sub.status === 'pendiente_pago';
+              const isPublished = sub.status === 'approved' || sub.status === 'active';
+              return (
+                <div
+                  key={sub.id}
+                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3"
                 >
-                  {sub.status === 'approved' || sub.status === 'active'
-                    ? 'Aprobado'
-                    : sub.status === 'rejected'
-                    ? 'Rechazado'
-                    : 'Pendiente de revisión'}
-                </span>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900 truncate">{sub.name}</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      {sub.category} · {sub.barrio} · {sub.price}
+                      {typeof sub.paidAmountEur === 'number'
+                        ? ` · Pagado ${formatEur(sub.paidAmountEur)}`
+                        : ''}
+                    </p>
+                    {sub.status === 'rejected' && sub.rejectionReason && (
+                      <p className="text-xs text-rose-600 mt-1">
+                        Motivo: {sub.rejectionReason}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                        isPublished
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : sub.status === 'rejected'
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}
+                    >
+                      {isPublished
+                        ? 'Publicado'
+                        : isUnpaid
+                        ? 'Pendiente de pago'
+                        : sub.status === 'rejected'
+                        ? 'Rechazado'
+                        : 'Pendiente de revisión'}
+                    </span>
+                    {isUnpaid && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheckoutTarget({
+                            id: sub.id,
+                            title: sub.name,
+                          })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Wallet className="w-3 h-3" />
+                        <span>Pagar {formatEur(guiaFeeEur)}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -473,17 +526,30 @@ export function GuiaSection({
       {/* Add Spot Modal */}
       <Modal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          if (!checkoutTarget) {
+            setModalOpen(false);
+            setPendingDraftId(null);
+          }
+        }}
         title={
           isBusinessUser
-            ? 'Solicitar publicación en Guía Estudiantil'
+            ? 'Publicar local en Guía Estudiantil (Empresario)'
             : 'Recomendar sitio en Algeciras'
         }
       >
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
           {isBusinessUser && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              Tu solicitud será revisada por un moderador antes de aparecer en la Guía Estudiantil.
+            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <p className="font-bold text-[#2563EB]">Tarifa de publicación en Guía Estudiantil</p>
+                <p className="text-slate-600 mt-0.5">
+                  Pago único mediante Google Pay / Google Wallet tras completar este formulario.
+                </p>
+              </div>
+              <span className="shrink-0 font-display text-base font-extrabold text-slate-900 tabular-nums">
+                {formatEur(guiaFeeEur)}
+              </span>
             </div>
           )}
           <div>
@@ -661,15 +727,20 @@ export function GuiaSection({
           <button
             type="submit"
             disabled={busy}
-            className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+            className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            {busy
-              ? isBusinessUser
-                ? 'Enviando solicitud...'
-                : 'Publicando...'
-              : isBusinessUser
-              ? 'Enviar solicitud'
-              : 'Publicar recomendación'}
+            {isBusinessUser && <Wallet className="w-4 h-4" />}
+            <span>
+              {busy
+                ? isBusinessUser
+                  ? 'Preparando pago...'
+                  : 'Publicando...'
+                : isBusinessUser
+                ? guiaFeeEur > 0
+                  ? `Continuar al pago (${formatEur(guiaFeeEur)})`
+                  : 'Publicar gratis (0,00 €)'
+                : 'Publicar recomendación'}
+            </span>
           </button>
         </form>
       </Modal>
@@ -827,6 +898,22 @@ export function GuiaSection({
           </div>
         )}
       </Modal>
+
+      <GooglePayCheckoutModal
+        isOpen={Boolean(checkoutTarget)}
+        section="guia"
+        listingId={checkoutTarget?.id || ''}
+        listingTitle={checkoutTarget?.title || ''}
+        amountEur={guiaFeeEur}
+        onClose={() => setCheckoutTarget(null)}
+        onSuccess={() => {
+          setCheckoutTarget(null);
+          setPendingDraftId(null);
+          resetFormFields();
+          setModalOpen(false);
+        }}
+        onNotify={onNotify}
+      />
     </section>
   );
 }

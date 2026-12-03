@@ -576,6 +576,7 @@ export function PerfilSection({
           ) : (
             <div className="space-y-3">
               {combinedSubmissions.map((item) => {
+                const isAwaitingPayment = item.status === 'pendiente_pago';
                 const isPending = item.status === 'pending';
                 const isApproved = item.status === 'approved' || item.status === 'active';
                 const isRejected = item.status === 'rejected';
@@ -591,7 +592,7 @@ export function PerfilSection({
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-bold ${
-                            isPending
+                            isAwaitingPayment || isPending
                               ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                               : isApproved
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
@@ -600,14 +601,16 @@ export function PerfilSection({
                               : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {isPending && <Clock className="w-3 h-3" />}
+                          {(isAwaitingPayment || isPending) && <Clock className="w-3 h-3" />}
                           {isApproved && <CheckCircle2 className="w-3 h-3" />}
                           {isRejected && <XCircle className="w-3 h-3" />}
                           <span>
-                            {isPending
+                            {isAwaitingPayment
+                              ? 'Pendiente de pago'
+                              : isPending
                               ? 'Pendiente de revisión'
                               : isApproved
-                              ? 'Aprobado'
+                              ? 'Publicado'
                               : isRejected
                               ? 'Rechazado'
                               : 'Ocultado'}

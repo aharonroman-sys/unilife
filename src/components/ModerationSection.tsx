@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Database,
+  Euro,
   ExternalLink,
   EyeOff,
   Handshake,
@@ -18,7 +19,9 @@ import {
   Pencil,
   Phone,
   Power,
+  Receipt,
   RotateCcw,
+  Save,
   Shield,
   ShieldAlert,
   Skull,
@@ -31,6 +34,7 @@ import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ra
 import { Modal } from './Modal';
 import { RankBadge } from './RankBadge';
 import {
+  DEFAULT_PUBLICATION_FEES,
   deductUserCreditsWithPenalty,
   deleteAnonymousSuggestion,
   deleteCollaborationProposal,
@@ -39,6 +43,7 @@ import {
   getLocalTodayISODate,
   moderateBusinessSubmission,
   resolveModerationReport,
+  savePublicationFees,
   seedCampusDatabase,
   setContentStatus,
   setUserBanStatus,
@@ -60,6 +65,8 @@ import type {
   Meetup,
   ModerationReport,
   NoClassNotice,
+  PaymentTransaction,
+  PublicationFeesConfig,
   StudyNote,
   Subject,
   SubjectReview,
@@ -95,6 +102,8 @@ interface ModerationSectionProps {
   suggestions?: AnonymousSuggestion[];
   collaborations?: CollaborationProposal[];
   noClassNotices?: NoClassNotice[];
+  publicationFees?: PublicationFeesConfig;
+  paymentTransactions?: PaymentTransaction[];
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
@@ -136,6 +145,8 @@ export function ModerationSection({
   suggestions = [],
   collaborations = [],
   noClassNotices = [],
+  publicationFees = DEFAULT_PUBLICATION_FEES,
+  paymentTransactions = [],
   users,
   leaderboard,
   housing,
@@ -165,6 +176,20 @@ export function ModerationSection({
   const [historyTargetUser, setHistoryTargetUser] = useState<UserProfile | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [onlyPenalizedUsers, setOnlyPenalizedUsers] = useState(false);
+
+  // Publication fees config state
+  const [feePisosInput, setFeePisosInput] = useState<string>(
+    String(publicationFees.precio_publicacion_pisos)
+  );
+  const [feeGuiaInput, setFeeGuiaInput] = useState<string>(
+    String(publicationFees.precio_publicacion_guia)
+  );
+  const [savingFees, setSavingFees] = useState(false);
+
+  useEffect(() => {
+    setFeePisosInput(String(publicationFees.precio_publicacion_pisos));
+    setFeeGuiaInput(String(publicationFees.precio_publicacion_guia));
+  }, [publicationFees.precio_publicacion_pisos, publicationFees.precio_publicacion_guia]);
 
   // No-class notice state
   const [noticeDate, setNoticeDate] = useState<string>(() => getLocalTodayISODate());
@@ -517,6 +542,159 @@ export function ModerationSection({
             </p>
           </div>
         ))}
+      </div>
+
+      {/* Configuración de Tarifas de Publicación (Empresarios · Google Pay) */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 mb-5 sm:mb-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+              <Euro className="w-5 h-5 text-[#2563EB]" />
+            </div>
+            <div>
+              <h2 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                Configuración de Tarifas de Publicación
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Define el importe en euros (EUR) que abonarán las cuentas de empresario mediante
+                Google Pay al publicar un piso o local. Los cambios surten efecto inmediato.
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold shrink-0 self-start sm:self-auto">
+            Estudiantes: 0,00 € (gratis)
+          </span>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!user) return;
+            const parsedPisos = Number(feePisosInput.replace(',', '.'));
+            const parsedGuia = Number(feeGuiaInput.replace(',', '.'));
+            if (
+              !Number.isFinite(parsedPisos) ||
+              parsedPisos < 0 ||
+              parsedPisos > 9999 ||
+              !Number.isFinite(parsedGuia) ||
+              parsedGuia < 0 ||
+              parsedGuia > 9999
+            ) {
+              onNotify('Introduce importes válidos en euros entre 0 y 9.999 €', 'error');
+              return;
+            }
+            setSavingFees(true);
+            try {
+              const saved = await savePublicationFees(user.uid, {
+                precio_publicacion_pisos: parsedPisos,
+                precio_publicacion_guia: parsedGuia,
+              });
+              onNotify(
+                `Tarifas actualizadas: Pisos ${saved.precio_publicacion_pisos.toFixed(
+                  2
+                )} € · Guía ${saved.precio_publicacion_guia.toFixed(2)} €`
+              );
+            } catch (err) {
+              onNotify(
+                err instanceof Error ? err.message : 'No se pudieron guardar las tarifas',
+                'error'
+              );
+            } finally {
+              setSavingFees(false);
+            }
+          }}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+        >
+          <div className="sm:col-span-4">
+            <label
+              htmlFor="fee-pisos-input"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Tarifa publicar en Pisos (EUR)
+            </label>
+            <div className="relative">
+              <input
+                id="fee-pisos-input"
+                type="number"
+                step="0.01"
+                min={0}
+                max={9999}
+                required
+                value={feePisosInput}
+                onChange={(e) => setFeePisosInput(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-9 py-2 text-sm font-bold tabular-nums"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                €
+              </span>
+            </div>
+          </div>
+
+          <div className="sm:col-span-4">
+            <label
+              htmlFor="fee-guia-input"
+              className="block text-xs font-semibold text-slate-700 mb-1"
+            >
+              Tarifa publicar en Guía (EUR)
+            </label>
+            <div className="relative">
+              <input
+                id="fee-guia-input"
+                type="number"
+                step="0.01"
+                min={0}
+                max={9999}
+                required
+                value={feeGuiaInput}
+                onChange={(e) => setFeeGuiaInput(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-9 py-2 text-sm font-bold tabular-nums"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                €
+              </span>
+            </div>
+          </div>
+
+          <div className="sm:col-span-4">
+            <button
+              type="submit"
+              disabled={savingFees}
+              className="w-full min-h-[40px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingFees ? 'Guardando tarifas...' : 'Guardar tarifas'}</span>
+            </button>
+          </div>
+        </form>
+
+        {paymentTransactions.length > 0 && (
+          <div className="pt-3 border-t border-slate-100 space-y-2">
+            <p className="text-[11px] font-bold text-slate-500 flex items-center gap-1.5">
+              <Receipt className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span>Últimos cobros de publicación ({paymentTransactions.length})</span>
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {paymentTransactions.slice(0, 6).map((tx) => (
+                <div
+                  key={tx.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{tx.listingTitle}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {tx.businessName || tx.userId.slice(0, 10)} ·{' '}
+                      {tx.section === 'pisos' ? 'Pisos' : 'Guía'} · {tx.environment}
+                    </p>
+                  </div>
+                  <span className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold tabular-nums">
+                    +{Number(tx.amountEur).toFixed(2)} €
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Gestionar Aviso: Día sin Clases */}

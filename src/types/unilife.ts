@@ -119,7 +119,7 @@ export interface HousingListing {
   photo?: string;
   bio: string;
   habits: Habits;
-  status: 'active' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
+  status: 'active' | 'pendiente_pago' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
   authorRole?: UserRole;
   businessName?: string;
   businessEmail?: string;
@@ -127,6 +127,9 @@ export interface HousingListing {
   schedule?: string;
   conditions?: string;
   rejectionReason?: string;
+  paymentTransactionId?: string;
+  paidAmountEur?: number;
+  paidAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
   // Local/preview fallback contact handles (live Firestore stores contact in subcollection)
@@ -262,7 +265,10 @@ export interface LocalSpot {
   schedule?: string;
   conditions?: string;
   rejectionReason?: string;
-  status: 'active' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
+  status: 'active' | 'pendiente_pago' | 'pending' | 'approved' | 'rejected' | 'flagged' | 'archived';
+  paymentTransactionId?: string;
+  paidAmountEur?: number;
+  paidAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
   isSeedPreview?: boolean;
@@ -469,3 +475,31 @@ export interface CollaborationProposal {
   isLocalOnly?: boolean;
 }
 
+export type PaidPublicationSection = 'pisos' | 'guia';
+
+export interface PublicationFeesConfig {
+  id: string;
+  precio_publicacion_pisos: number;
+  precio_publicacion_guia: number;
+  currency: 'EUR';
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface PaymentTransaction {
+  id: string;
+  userId: string;
+  businessName?: string;
+  section: PaidPublicationSection;
+  listingId: string;
+  listingTitle: string;
+  amountEur: number;
+  currency: 'EUR';
+  paymentStatus: 'succeeded' | 'failed';
+  paymentMethod: 'google_pay' | 'card_fallback' | 'free_tariff';
+  environment: 'TEST' | 'PRODUCTION';
+  gateway: string;
+  gatewayTransactionId: string;
+  tokenDigest: string;
+  createdAt?: unknown;
+}

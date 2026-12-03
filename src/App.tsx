@@ -44,6 +44,7 @@ import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ran
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
 import { mergeWithOfficialCatalog } from './lib/officialSubjectsCatalog';
 import {
+  DEFAULT_PUBLICATION_FEES,
   ensureUserProfile,
   getCarpoolPassengers,
   getMeetupAttendees,
@@ -58,7 +59,9 @@ import {
   subscribeCollaborations,
   subscribeLeaderboard,
   subscribeMeetupAttendees,
+  subscribePaymentTransactions,
   subscribePublicCollection,
+  subscribePublicationFees,
   subscribeReports,
   subscribeUserNotifications,
   subscribeUserOwnCollection,
@@ -84,6 +87,8 @@ import type {
   ModerationReport,
   NavTab,
   NoClassNotice,
+  PaymentTransaction,
+  PublicationFeesConfig,
   ReportTargetCollection,
   StudyNote,
   Subject,
@@ -203,6 +208,10 @@ export default function App() {
     Record<string, CarpoolPassenger[]>
   >({});
   const [joiningCarpoolId, setJoiningCarpoolId] = useState<string | null>(null);
+  const [publicationFees, setPublicationFees] = useState<PublicationFeesConfig>(
+    DEFAULT_PUBLICATION_FEES
+  );
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
@@ -296,6 +305,7 @@ export default function App() {
       subscribePublicCollection<AcademicAlert>('academicAlerts', isModerator, setLiveAcademicAlerts),
       subscribeLeaderboard(isModerator, setLiveLeaderboard),
       subscribeCampusNotices(isModerator, setCampusNotices),
+      subscribePublicationFees(setPublicationFees),
     ];
 
     if (user && isModerator) {
@@ -311,6 +321,7 @@ export default function App() {
     }
 
     if (user) {
+      unsubs.push(subscribePaymentTransactions(user.uid, isModerator, setPaymentTransactions));
       unsubs.push(
         subscribeUserProfile(user.uid, (fresh) => {
           if (fresh) setUserProfile(fresh);
@@ -350,6 +361,7 @@ export default function App() {
       setSelfPenaltiesCount(0);
       setMyLiveHousing([]);
       setMyLiveSpots([]);
+      setPaymentTransactions([]);
     }
 
     return () => {
@@ -932,6 +944,7 @@ export default function App() {
               userPrivate={userPrivate}
               isModerator={isModerator}
               isBusinessUser={isBusinessUser}
+              publicationFees={publicationFees}
               favorites={favorites}
               focusTarget={focusTarget}
               onConsumeFocusTarget={handleConsumeFocusTarget}
@@ -1021,6 +1034,7 @@ export default function App() {
               userProfile={userProfile}
               isModerator={isModerator}
               isBusinessUser={isBusinessUser}
+              publicationFees={publicationFees}
               focusTarget={focusTarget}
               onConsumeFocusTarget={handleConsumeFocusTarget}
               onRequireAuth={() => setAuthModalOpen(true)}
@@ -1071,6 +1085,8 @@ export default function App() {
               suggestions={anonymousSuggestions}
               collaborations={collaborations}
               noClassNotices={campusNotices}
+              publicationFees={publicationFees}
+              paymentTransactions={paymentTransactions}
               users={allUsers}
               leaderboard={liveLeaderboard}
               housing={housing}

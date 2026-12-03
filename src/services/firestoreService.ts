@@ -60,7 +60,10 @@ import type {
   ModerationReport,
   NoClassNotice,
   NoteType,
+  PaidPublicationSection,
+  PaymentTransaction,
   PersonalCalendarEvent,
+  PublicationFeesConfig,
   ReportTargetCollection,
   SpotCategory,
   StudyNote,
@@ -1125,6 +1128,7 @@ export async function getHousingContact(housingId: string): Promise<HousingConta
 }
 
 export async function createHousingListing(payload: {
+  existingDraftId?: string;
   type: 'seeking' | 'offering';
   userId: string;
   title?: string;
@@ -1149,14 +1153,13 @@ export async function createHousingListing(payload: {
   habits: Habits;
   whatsapp: string;
   instagram: string;
-}): Promise<void> {
-  const id = `h-${Date.now()}`;
+}): Promise<string> {
+  const isUpdate = Boolean(payload.existingDraftId);
+  const id = payload.existingDraftId || `h-${Date.now()}`;
   const isBusiness = payload.authorRole === 'business';
   const batch = writeBatch(db);
-  const listingDoc: Record<string, unknown> = {
-    id,
+  const commonFields: Record<string, unknown> = {
     type: payload.type,
-    userId: payload.userId,
     name: payload.name.trim().slice(0, 80),
     age: Math.min(99, Math.max(16, Number(payload.age) || 20)),
     faculty: payload.faculty.trim().slice(0, 120),
@@ -1169,35 +1172,32 @@ export async function createHousingListing(payload: {
       orden: payload.habits.orden,
       otros: (payload.habits.otros || []).slice(0, 6),
     },
-    authorRole: payload.authorRole || 'student',
-    status: isBusiness ? 'pending' : 'active',
-    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   if (payload.authorFaculty?.trim()) {
-    listingDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+    commonFields.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
   }
   if (payload.businessName?.trim()) {
-    listingDoc.businessName = payload.businessName.trim().slice(0, 120);
+    commonFields.businessName = payload.businessName.trim().slice(0, 120);
   }
   if (payload.businessEmail?.trim()) {
-    listingDoc.businessEmail = payload.businessEmail.trim().slice(0, 160);
+    commonFields.businessEmail = payload.businessEmail.trim().slice(0, 160);
   }
   if (payload.businessPhone?.trim()) {
-    listingDoc.businessPhone = payload.businessPhone.trim().slice(0, 24);
+    commonFields.businessPhone = payload.businessPhone.trim().slice(0, 24);
   }
   if (payload.schedule?.trim()) {
-    listingDoc.schedule = payload.schedule.trim().slice(0, 200);
+    commonFields.schedule = payload.schedule.trim().slice(0, 200);
   }
   if (payload.conditions?.trim()) {
-    listingDoc.conditions = payload.conditions.trim().slice(0, 400);
+    commonFields.conditions = payload.conditions.trim().slice(0, 400);
   }
   if (payload.zoneTags && payload.zoneTags.length > 0) {
-    listingDoc.zoneTags = payload.zoneTags.slice(0, 6);
+    commonFields.zoneTags = payload.zoneTags.slice(0, 6);
   }
-  if (payload.title?.trim()) listingDoc.title = payload.title.trim().slice(0, 120);
+  if (payload.title?.trim()) commonFields.title = payload.title.trim().slice(0, 120);
   if (payload.locationName?.trim()) {
-    listingDoc.locationName = payload.locationName.trim().slice(0, 160);
+    commonFields.locationName = payload.locationName.trim().slice(0, 160);
   }
   const hasValidCoords =
     typeof payload.lat === 'number' &&
@@ -1209,29 +1209,51 @@ export async function createHousingListing(payload: {
     payload.lng >= -180 &&
     payload.lng <= 180;
   if (hasValidCoords) {
-    listingDoc.lat = payload.lat;
-    listingDoc.lng = payload.lng;
+    commonFields.lat = payload.lat;
+    commonFields.lng = payload.lng;
   }
   if (payload.photo?.trim()) {
     const resolvedPhoto = await uploadPhotoSmart('housing', payload.userId, payload.photo);
-    if (resolvedPhoto) listingDoc.photo = resolvedPhoto.slice(0, 160000);
+    if (resolvedPhoto) commonFields.photo = resolvedPhoto.slice(0, 160000);
   }
 
-  batch.set(doc(db, 'housing', id), listingDoc);
-  batch.set(doc(db, 'housing', id, 'contact', 'details'), {
-    userId: payload.userId,
-    whatsapp: payload.whatsapp.trim().slice(0, 24),
-    instagram: payload.instagram.trim().replace(/^@/, '').slice(0, 60),
-    updatedAt: serverTimestamp(),
-  });
+  if (isUpdate) {
+    batch.update(doc(db, 'housing', id), commonFields);
+    batch.update(doc(db, 'housing', id, 'contact', 'details'), {
+      whatsapp: payload.whatsapp.trim().slice(0, 24),
+      instagram: payload.instagram.trim().replace(/^@/, '').slice(0, 60),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const listingDoc: Record<string, unknown> = {
+      ...commonFields,
+      id,
+      userId: payload.userId,
+      authorRole: payload.authorRole || 'student',
+      status: isBusiness ? 'pendiente_pago' : 'active',
+      createdAt: serverTimestamp(),
+    };
+    batch.set(doc(db, 'housing', id), listingDoc);
+    batch.set(doc(db, 'housing', id, 'contact', 'details'), {
+      userId: payload.userId,
+      whatsapp: payload.whatsapp.trim().slice(0, 24),
+      instagram: payload.instagram.trim().replace(/^@/, '').slice(0, 60),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   try {
     await batch.commit();
-    if (!isBusiness) {
+    if (!isBusiness && !isUpdate) {
       await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
     }
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `housing/${id}`);
+    handleFirestoreError(
+      error,
+      isUpdate ? OperationType.UPDATE : OperationType.CREATE,
+      `housing/${id}`
+    );
   }
 }
 
@@ -1837,6 +1859,7 @@ export async function toggleMeetupJoin(
 }
 
 export async function createSpot(payload: {
+  existingDraftId?: string;
   name: string;
   category: SpotCategory;
   barrio: string;
@@ -1856,44 +1879,36 @@ export async function createSpot(payload: {
   businessPhone?: string;
   schedule?: string;
   conditions?: string;
-}): Promise<void> {
-  const id = `spot-${Date.now()}`;
+}): Promise<string> {
+  const isUpdate = Boolean(payload.existingDraftId);
+  const id = payload.existingDraftId || `spot-${Date.now()}`;
   const isBusiness = payload.authorRole === 'business';
-  const spotData: Record<string, unknown> = {
-    id,
+  const commonFields: Record<string, unknown> = {
     name: payload.name.trim().slice(0, 100),
     category: payload.category,
     barrio: payload.barrio.slice(0, 80),
     price: payload.price,
     badge: payload.badge.trim().slice(0, 60),
     description: payload.description.trim().slice(0, 600),
-    userId: payload.userId,
-    author: payload.author.trim().slice(0, 80),
-    authorRole: payload.authorRole || 'student',
-    status: isBusiness ? 'pending' : 'active',
-    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (payload.authorFaculty?.trim()) {
-    spotData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
-  }
   if (payload.businessName?.trim()) {
-    spotData.businessName = payload.businessName.trim().slice(0, 120);
+    commonFields.businessName = payload.businessName.trim().slice(0, 120);
   }
   if (payload.businessEmail?.trim()) {
-    spotData.businessEmail = payload.businessEmail.trim().slice(0, 160);
+    commonFields.businessEmail = payload.businessEmail.trim().slice(0, 160);
   }
   if (payload.businessPhone?.trim()) {
-    spotData.businessPhone = payload.businessPhone.trim().slice(0, 24);
+    commonFields.businessPhone = payload.businessPhone.trim().slice(0, 24);
   }
   if (payload.schedule?.trim()) {
-    spotData.schedule = payload.schedule.trim().slice(0, 200);
+    commonFields.schedule = payload.schedule.trim().slice(0, 200);
   }
   if (payload.conditions?.trim()) {
-    spotData.conditions = payload.conditions.trim().slice(0, 400);
+    commonFields.conditions = payload.conditions.trim().slice(0, 400);
   }
   if (payload.locationName?.trim()) {
-    spotData.locationName = payload.locationName.trim().slice(0, 160);
+    commonFields.locationName = payload.locationName.trim().slice(0, 160);
   }
   const hasValidCoords =
     typeof payload.lat === 'number' &&
@@ -1905,20 +1920,41 @@ export async function createSpot(payload: {
     payload.lng >= -180 &&
     payload.lng <= 180;
   if (hasValidCoords) {
-    spotData.lat = payload.lat;
-    spotData.lng = payload.lng;
+    commonFields.lat = payload.lat;
+    commonFields.lng = payload.lng;
   }
   if (payload.photo?.trim()) {
     const resolvedPhoto = await uploadPhotoSmart('spots', payload.userId, payload.photo);
-    if (resolvedPhoto) spotData.photo = resolvedPhoto.slice(0, 160000);
+    if (resolvedPhoto) commonFields.photo = resolvedPhoto.slice(0, 160000);
   }
   try {
-    await setDoc(doc(db, 'spots', id), spotData);
-    if (!isBusiness) {
-      await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
+    if (isUpdate) {
+      await updateDoc(doc(db, 'spots', id), commonFields);
+    } else {
+      const spotData: Record<string, unknown> = {
+        ...commonFields,
+        id,
+        userId: payload.userId,
+        author: payload.author.trim().slice(0, 80),
+        authorRole: payload.authorRole || 'student',
+        status: isBusiness ? 'pendiente_pago' : 'active',
+        createdAt: serverTimestamp(),
+      };
+      if (payload.authorFaculty?.trim()) {
+        spotData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+      }
+      await setDoc(doc(db, 'spots', id), spotData);
+      if (!isBusiness) {
+        await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
+      }
     }
+    return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `spots/${id}`);
+    handleFirestoreError(
+      error,
+      isUpdate ? OperationType.UPDATE : OperationType.CREATE,
+      `spots/${id}`
+    );
   }
 }
 
@@ -3612,4 +3648,188 @@ export async function deleteCollaborationProposal(
     handleFirestoreError(error, OperationType.DELETE, `collaborations/${collaborationId}`);
   }
 }
+
+// =========================================================================
+// PUBLICATION FEES & GOOGLE PAY TRANSACTIONS
+// =========================================================================
+export const DEFAULT_PUBLICATION_FEES: PublicationFeesConfig = {
+  id: 'publicationFees',
+  precio_publicacion_pisos: 9.99,
+  precio_publicacion_guia: 14.99,
+  currency: 'EUR',
+};
+
+function sanitizeEurFee(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 9999) {
+    return fallback;
+  }
+  return Math.round(parsed * 100) / 100;
+}
+
+export function subscribePublicationFees(
+  onData: (fees: PublicationFeesConfig) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'appSettings', 'publicationFees'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData({ ...DEFAULT_PUBLICATION_FEES });
+        return;
+      }
+      const data = snap.data() as Partial<PublicationFeesConfig>;
+      onData({
+        id: 'publicationFees',
+        precio_publicacion_pisos: sanitizeEurFee(
+          data.precio_publicacion_pisos,
+          DEFAULT_PUBLICATION_FEES.precio_publicacion_pisos
+        ),
+        precio_publicacion_guia: sanitizeEurFee(
+          data.precio_publicacion_guia,
+          DEFAULT_PUBLICATION_FEES.precio_publicacion_guia
+        ),
+        currency: 'EUR',
+        updatedBy: data.updatedBy,
+        updatedAt: data.updatedAt,
+      });
+    },
+    () => {
+      onData({ ...DEFAULT_PUBLICATION_FEES });
+    }
+  );
+}
+
+export async function savePublicationFees(
+  moderatorUid: string,
+  fees: {
+    precio_publicacion_pisos: number;
+    precio_publicacion_guia: number;
+  }
+): Promise<PublicationFeesConfig> {
+  const cleanPisos = sanitizeEurFee(fees.precio_publicacion_pisos, -1);
+  const cleanGuia = sanitizeEurFee(fees.precio_publicacion_guia, -1);
+  if (cleanPisos < 0 || cleanGuia < 0) {
+    throw new Error('Introduce importes válidos en euros (entre 0 € y 9.999 €)');
+  }
+  const payload = {
+    id: 'publicationFees',
+    precio_publicacion_pisos: cleanPisos,
+    precio_publicacion_guia: cleanGuia,
+    currency: 'EUR' as const,
+    updatedBy: moderatorUid,
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'appSettings', 'publicationFees'), payload);
+    return {
+      id: 'publicationFees',
+      precio_publicacion_pisos: cleanPisos,
+      precio_publicacion_guia: cleanGuia,
+      currency: 'EUR',
+      updatedBy: moderatorUid,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'appSettings/publicationFees');
+  }
+}
+
+export function subscribePaymentTransactions(
+  userId: string,
+  isModerator: boolean,
+  onData: (txs: PaymentTransaction[]) => void
+): Unsubscribe {
+  const colRef = collection(db, 'paymentTransactions');
+  const q = isModerator ? colRef : query(colRef, where('userId', '==', userId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PaymentTransaction[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as PaymentTransaction;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      list.sort((a, b) => {
+        const getMs = (tx: PaymentTransaction): number => {
+          const ts = tx.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+          if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+          if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+          const m = /^tx_(\d+)_/.exec(tx.id);
+          return m ? Number(m[1]) : 0;
+        };
+        return getMs(b) - getMs(a);
+      });
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function processPublicationGooglePay(payload: {
+  section: PaidPublicationSection;
+  listingId: string;
+  paymentMethod: 'google_pay' | 'card_fallback';
+  paymentData?: unknown;
+  fallbackCardLast4?: string;
+}): Promise<{
+  success: true;
+  transactionId: string;
+  listingId: string;
+  section: PaidPublicationSection;
+  status: 'active';
+  amountEur: number;
+  currency: 'EUR';
+  environment: 'TEST' | 'PRODUCTION';
+  gateway: string;
+  gatewayTransactionId: string;
+}> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Debes iniciar sesión para completar el pago.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/payments/google-pay', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    success?: boolean;
+    transactionId?: string;
+    listingId?: string;
+    section?: PaidPublicationSection;
+    status?: 'active';
+    amountEur?: number;
+    currency?: 'EUR';
+    environment?: 'TEST' | 'PRODUCTION';
+    gateway?: string;
+    gatewayTransactionId?: string;
+  };
+
+  if (!res.ok || !data.success || !data.transactionId) {
+    throw new Error(
+      data.error || 'No se pudo procesar el pago en este momento. Tus datos siguen guardados.'
+    );
+  }
+
+  return {
+    success: true,
+    transactionId: data.transactionId,
+    listingId: data.listingId || payload.listingId,
+    section: data.section || payload.section,
+    status: 'active',
+    amountEur: Number(data.amountEur ?? 0),
+    currency: 'EUR',
+    environment: data.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+    gateway: data.gateway || 'google-pay',
+    gatewayTransactionId: data.gatewayTransactionId || '',
+  };
+}
+
 
