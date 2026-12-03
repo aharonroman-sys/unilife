@@ -9,7 +9,7 @@ import {
   handleStripeCreateIntent,
   handleStripeTaxPreview,
   handleStripeWebhook,
-} from './api/_lib/paymentCore';
+} from './api/_lib/paymentCore.ts';
 
 dotenv.config();
 

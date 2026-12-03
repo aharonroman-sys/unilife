@@ -1,4 +1,4 @@
-import { handleStripeTaxPreview, type ApiRequest, type ApiResponse } from '../../_lib/paymentCore';
+import { handleStripeTaxPreview, type ApiRequest, type ApiResponse } from '../../_lib/paymentCore.ts';
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') {

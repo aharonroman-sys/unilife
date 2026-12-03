@@ -3,7 +3,7 @@ import {
   readRawBuffer,
   type ApiRequest,
   type ApiResponse,
-} from '../_lib/paymentCore';
+} from '../_lib/paymentCore.ts';
 
 export const config = {
   api: {
