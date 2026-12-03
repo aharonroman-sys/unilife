@@ -494,9 +494,15 @@ export interface PaymentTransaction {
   listingId: string;
   listingTitle: string;
   amountEur: number;
+  subtotalEur?: number;
+  taxAmountEur?: number;
+  taxBehavior?: 'inclusive' | 'exclusive';
+  taxRatePercent?: number;
+  taxCountry?: string;
+  stripeCalculationId?: string;
   currency: 'EUR';
   paymentStatus: 'succeeded' | 'failed';
-  paymentMethod: 'google_pay' | 'card_fallback' | 'free_tariff';
+  paymentMethod: 'google_pay' | 'stripe_element' | 'card_fallback' | 'free_tariff';
   environment: 'TEST' | 'PRODUCTION';
   gateway: string;
   gatewayTransactionId: string;

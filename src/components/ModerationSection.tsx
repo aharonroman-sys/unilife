@@ -556,8 +556,9 @@ export function ModerationSection({
                 Configuración de Tarifas de Publicación
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Define el importe en euros (EUR) que abonarán las cuentas de empresario mediante
-                Google Pay al publicar un piso o local. Los cambios surten efecto inmediato.
+                Define el importe final en euros (EUR, IVA incluido) que abonarán las cuentas de
+                empresario con Stripe o Google Pay al publicar un piso o local. Los cambios surten
+                efecto inmediato.
               </p>
             </div>
           </div>
@@ -685,6 +686,9 @@ export function ModerationSection({
                     <p className="text-[11px] text-slate-500 truncate">
                       {tx.businessName || tx.userId.slice(0, 10)} ·{' '}
                       {tx.section === 'pisos' ? 'Pisos' : 'Guía'} · {tx.environment}
+                      {typeof tx.taxAmountEur === 'number'
+                        ? ` · IVA ${tx.taxAmountEur.toFixed(2)} € incl.`
+                        : ' · IVA incl.'}
                     </p>
                   </div>
                   <span className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold tabular-nums">

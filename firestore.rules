@@ -475,7 +475,7 @@ service cloud.firestore {
 
     function isValidPaymentTransaction(data) {
       return data.keys().hasAll(['id', 'userId', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'businessName', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'businessName', 'section', 'listingId', 'listingTitle', 'amountEur', 'subtotalEur', 'taxAmountEur', 'taxBehavior', 'taxRatePercent', 'taxCountry', 'stripeCalculationId', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
@@ -483,9 +483,15 @@ service cloud.firestore {
         && isValidId(data.listingId)
         && data.listingTitle is string && data.listingTitle.size() >= 1 && data.listingTitle.size() <= 160
         && data.amountEur is number && data.amountEur >= 0 && data.amountEur <= 9999
+        && (!('subtotalEur' in data) || (data.subtotalEur is number && data.subtotalEur >= 0 && data.subtotalEur <= 9999))
+        && (!('taxAmountEur' in data) || (data.taxAmountEur is number && data.taxAmountEur >= 0 && data.taxAmountEur <= 9999))
+        && (!('taxBehavior' in data) || data.taxBehavior in ['inclusive', 'exclusive'])
+        && (!('taxRatePercent' in data) || (data.taxRatePercent is number && data.taxRatePercent >= 0 && data.taxRatePercent <= 100))
+        && (!('taxCountry' in data) || (data.taxCountry is string && data.taxCountry.size() >= 2 && data.taxCountry.size() <= 8))
+        && (!('stripeCalculationId' in data) || (data.stripeCalculationId is string && data.stripeCalculationId.size() <= 128))
         && data.currency == 'EUR'
         && data.paymentStatus in ['succeeded', 'failed']
-        && data.paymentMethod in ['google_pay', 'card_fallback', 'free_tariff']
+        && data.paymentMethod in ['google_pay', 'stripe_element', 'card_fallback', 'free_tariff']
         && data.environment in ['TEST', 'PRODUCTION']
         && data.gateway is string && data.gateway.size() >= 2 && data.gateway.size() <= 60
         && data.gatewayTransactionId is string && data.gatewayTransactionId.size() >= 4 && data.gatewayTransactionId.size() <= 128

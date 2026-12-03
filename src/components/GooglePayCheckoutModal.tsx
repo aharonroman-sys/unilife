@@ -1,14 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Elements,
+  PaymentElement,
+  useElements,
+  useStripe,
+} from '@stripe/react-stripe-js';
+import { loadStripe, type Stripe as StripeJs } from '@stripe/stripe-js';
+import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CreditCard,
   Lock,
+  Receipt,
   ShieldCheck,
   Wallet,
 } from 'lucide-react';
 import { Modal } from './Modal';
-import { processPublicationGooglePay } from '../services/firestoreService';
+import {
+  confirmStripePublicationPayment,
+  createStripePublicationIntent,
+  fetchStripeTaxPreview,
+  processPublicationGooglePay,
+  type StripeBillingDetails,
+  type StripeTaxBreakdown,
+} from '../services/firestoreService';
 import type { PaidPublicationSection } from '../types/unilife';
 
 interface GooglePayPaymentsClient {
@@ -39,6 +56,19 @@ declare global {
 
 const GOOGLE_PAY_SCRIPT_SRC = 'https://pay.google.com/gp/p/js/pay.js';
 let googlePayScriptPromise: Promise<void> | null = null;
+let cachedStripeJsPromise: Promise<StripeJs | null> | null = null;
+let cachedStripePubKey = '';
+
+function getStripeJsPromise(): Promise<StripeJs | null> | null {
+  const pubKey = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '').trim();
+  if (!pubKey) return null;
+  if (cachedStripeJsPromise && cachedStripePubKey === pubKey) {
+    return cachedStripeJsPromise;
+  }
+  cachedStripePubKey = pubKey;
+  cachedStripeJsPromise = loadStripe(pubKey);
+  return cachedStripeJsPromise;
+}
 
 function loadGooglePayScript(): Promise<void> {
   if (typeof window === 'undefined') {
@@ -85,6 +115,152 @@ export function formatEur(amount: number): string {
   }).format(amount);
 }
 
+function computeLocalInclusiveFallback(amountEur: number): StripeTaxBreakdown {
+  const total = Math.max(0, Math.round(amountEur * 100) / 100);
+  if (total === 0) {
+    return {
+      currency: 'EUR',
+      amountEur: 0,
+      subtotalEur: 0,
+      taxAmountEur: 0,
+      taxRatePercent: 0,
+      taxBehavior: 'inclusive',
+      taxCountry: 'ES',
+      stripeCalculationId: null,
+      taxSource: 'zero_fee',
+    };
+  }
+  const subtotal = Math.round((total / 1.21) * 100) / 100;
+  const tax = Math.round((total - subtotal) * 100) / 100;
+  return {
+    currency: 'EUR',
+    amountEur: total,
+    subtotalEur: subtotal,
+    taxAmountEur: tax,
+    taxRatePercent: 21,
+    taxBehavior: 'inclusive',
+    taxCountry: 'ES',
+    stripeCalculationId: null,
+    taxSource: 'es_iva_inclusive',
+  };
+}
+
+interface StripePaymentFormProps {
+  section: PaidPublicationSection;
+  listingId: string;
+  paymentIntentId: string;
+  amountEur: number;
+  processing: boolean;
+  setProcessing: (value: boolean) => void;
+  setErrorMsg: (msg: string | null) => void;
+  onSuccess: (result: {
+    transactionId: string;
+    listingId: string;
+    amountEur: number;
+  }) => void;
+  onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+function StripePaymentForm({
+  section,
+  listingId,
+  paymentIntentId,
+  amountEur,
+  processing,
+  setProcessing,
+  setErrorMsg,
+  onSuccess,
+  onNotify,
+}: StripePaymentFormProps) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [elementReady, setElementReady] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stripe || !elements || processing || !listingId) return;
+
+    setErrorMsg(null);
+    setProcessing(true);
+
+    try {
+      const { error, paymentIntent } = await stripe.confirmPayment({
+        elements,
+        redirect: 'if_required',
+        confirmParams: {
+          return_url: window.location.href,
+        },
+      });
+
+      if (error) {
+        const msg =
+          error.message ||
+          'No se pudo completar el cobro. Verifica tus datos o prueba otro método de pago.';
+        setErrorMsg(msg);
+        onNotify(msg, 'error');
+        return;
+      }
+
+      const resolvedIntentId = paymentIntent?.id || paymentIntentId;
+      if (paymentIntent && paymentIntent.status !== 'succeeded' && paymentIntent.status !== 'processing') {
+        const msg = `El pago requiere confirmación adicional (${paymentIntent.status}).`;
+        setErrorMsg(msg);
+        onNotify(msg, 'info');
+        return;
+      }
+
+      const confirmed = await confirmStripePublicationPayment({
+        section,
+        listingId,
+        paymentIntentId: resolvedIntentId,
+      });
+
+      onNotify(
+        `Pago confirmado (${formatEur(confirmed.amountEur)}, IVA incl.). Tu anuncio ya está publicado.`
+      );
+      onSuccess({
+        transactionId: confirmed.transactionId || resolvedIntentId,
+        listingId: confirmed.listingId,
+        amountEur: confirmed.amountEur,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Error confirmando el pago con Stripe. Tus datos del anuncio siguen guardados.';
+      setErrorMsg(msg);
+      onNotify(msg, 'error');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <div className="rounded-xl border border-slate-200 bg-white p-3">
+        <PaymentElement
+          onReady={() => setElementReady(true)}
+          options={{
+            layout: 'tabs',
+          }}
+        />
+      </div>
+      <button
+        type="submit"
+        disabled={!stripe || !elements || !elementReady || processing}
+        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+      >
+        <Lock className="w-4 h-4" />
+        <span>
+          {processing
+            ? 'Verificando pago y activando anuncio...'
+            : `Pagar ${formatEur(amountEur)} (IVA incluido)`}
+        </span>
+      </button>
+    </form>
+  );
+}
+
 interface GooglePayCheckoutModalProps {
   isOpen: boolean;
   section: PaidPublicationSection;
@@ -117,15 +293,36 @@ export function GooglePayCheckoutModal({
     import.meta.env.VITE_GOOGLE_PAY_ENVIRONMENT === 'PRODUCTION' ? 'PRODUCTION' : 'TEST';
 
   const [serverEnv, setServerEnv] = useState<'TEST' | 'PRODUCTION'>(clientEnv);
+  const [stripeElementsReady, setStripeElementsReady] = useState(false);
+  const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
+  const [stripePaymentIntentId, setStripePaymentIntentId] = useState<string>('');
+  const [loadingStripeIntent, setLoadingStripeIntent] = useState(false);
+
   const [sdkState, setSdkState] = useState<'loading' | 'ready' | 'unsupported'>('loading');
   const [processing, setProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showFallbackForm, setShowFallbackForm] = useState(false);
   const [fallbackDigits, setFallbackDigits] = useState('4242');
 
+  const [showBillingForm, setShowBillingForm] = useState(false);
+  const [billingDetails, setBillingDetails] = useState<StripeBillingDetails>({
+    country: 'ES',
+    postalCode: '11201',
+    city: 'Algeciras',
+    line1: '',
+    taxId: '',
+  });
+  const [taxBreakdown, setTaxBreakdown] = useState<StripeTaxBreakdown>(() =>
+    computeLocalInclusiveFallback(amountEur)
+  );
+  const [updatingTax, setUpdatingTax] = useState(false);
+
+  const stripePromise = useMemo(() => getStripeJsPromise(), []);
+
   const conceptLabel =
     section === 'pisos' ? 'Publicación en Pisos' : 'Publicación en Guía Estudiantil';
-  const isFreeTariff = amountEur <= 0;
+  const effectiveAmountEur = taxBreakdown.amountEur;
+  const isFreeTariff = effectiveAmountEur <= 0;
 
   const basePaymentRequest = useMemo(() => {
     const allowedAuthMethods = ['PAN_ONLY', 'CRYPTOGRAM_3DS'];
@@ -171,11 +368,63 @@ export function GooglePayCheckoutModal({
     };
   }, []);
 
+  const initStripePaymentSession = useCallback(
+    async (billing: StripeBillingDetails) => {
+      if (!listingId || amountEur <= 0) return;
+      setLoadingStripeIntent(true);
+      setErrorMsg(null);
+      try {
+        const attemptId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const res = await createStripePublicationIntent({
+          section,
+          listingId,
+          billingDetails: billing,
+          attemptId,
+        });
+        setTaxBreakdown({
+          currency: 'EUR',
+          amountEur: res.amountEur,
+          subtotalEur: res.subtotalEur,
+          taxAmountEur: res.taxAmountEur,
+          taxRatePercent: res.taxRatePercent,
+          taxBehavior: res.taxBehavior,
+          taxCountry: res.taxCountry,
+          stripeCalculationId: res.stripeCalculationId,
+          taxSource: res.taxSource,
+        });
+        if (!res.freeTariff && res.clientSecret && res.paymentIntentId) {
+          setStripeClientSecret(res.clientSecret);
+          setStripePaymentIntentId(res.paymentIntentId);
+        } else {
+          setStripeClientSecret(null);
+          setStripePaymentIntentId('');
+        }
+      } catch (err) {
+        setStripeClientSecret(null);
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo inicializar el formulario de pago con Stripe.'
+        );
+      } finally {
+        setLoadingStripeIntent(false);
+      }
+    },
+    [amountEur, listingId, section]
+  );
+
+  useEffect(() => {
+    setTaxBreakdown(computeLocalInclusiveFallback(amountEur));
+  }, [amountEur]);
+
   useEffect(() => {
     if (!isOpen) {
       setErrorMsg(null);
       setProcessing(false);
       setShowFallbackForm(false);
+      setStripeClientSecret(null);
+      setStripePaymentIntentId('');
+      setLoadingStripeIntent(false);
       return;
     }
 
@@ -183,18 +432,44 @@ export function GooglePayCheckoutModal({
 
     fetch('/api/payments/config')
       .then((r) => (r.ok ? r.json() : null))
-      .then((cfg: { environment?: string } | null) => {
-        if (!cancelled && cfg?.environment === 'PRODUCTION') {
-          setServerEnv('PRODUCTION');
-        } else if (!cancelled && cfg?.environment === 'TEST') {
-          setServerEnv('TEST');
+      .then(
+        (
+          cfg: {
+            environment?: string;
+            stripeElementsReady?: boolean;
+          } | null
+        ) => {
+          if (cancelled) return;
+          if (cfg?.environment === 'PRODUCTION') {
+            setServerEnv('PRODUCTION');
+          } else if (cfg?.environment === 'TEST') {
+            setServerEnv('TEST');
+          }
+
+          const canUseStripeElements = Boolean(cfg?.stripeElementsReady && stripePromise);
+          setStripeElementsReady(canUseStripeElements);
+
+          if (canUseStripeElements && listingId && amountEur > 0) {
+            void initStripePaymentSession(billingDetails);
+          } else if (amountEur > 0) {
+            void fetchStripeTaxPreview({
+              section,
+              billingDetails,
+            })
+              .then((preview) => {
+                if (!cancelled) setTaxBreakdown(preview);
+              })
+              .catch(() => undefined);
+          }
         }
-      })
+      )
       .catch(() => undefined);
 
-    if (isFreeTariff) {
+    if (amountEur <= 0) {
       setSdkState('ready');
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
 
     setSdkState('loading');
@@ -224,11 +499,7 @@ export function GooglePayCheckoutModal({
         });
 
         if (cancelled) return;
-        if (isReadyRes.result) {
-          setSdkState('ready');
-        } else {
-          setSdkState('unsupported');
-        }
+        setSdkState(isReadyRes.result ? 'ready' : 'unsupported');
       })
       .catch(() => {
         if (!cancelled) {
@@ -239,7 +510,32 @@ export function GooglePayCheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, isFreeTariff, serverEnv]);
+  }, [isOpen, amountEur, listingId, section, serverEnv, stripePromise]);
+
+  const handleRecalculateTax = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (processing || updatingTax) return;
+    setUpdatingTax(true);
+    setErrorMsg(null);
+    try {
+      if (stripeElementsReady && stripePromise && !isFreeTariff) {
+        await initStripePaymentSession(billingDetails);
+      } else {
+        const preview = await fetchStripeTaxPreview({
+          section,
+          billingDetails,
+        });
+        setTaxBreakdown(preview);
+      }
+      onNotify('Desglose fiscal actualizado.', 'info');
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'No se pudo recalcular el IVA con los datos fiscales.';
+      setErrorMsg(msg);
+    } finally {
+      setUpdatingTax(false);
+    }
+  };
 
   const handleGooglePayClick = useCallback(async () => {
     if (!clientRef.current || processing || !listingId) return;
@@ -249,8 +545,8 @@ export function GooglePayCheckoutModal({
       ...basePaymentRequest,
       transactionInfo: {
         totalPriceStatus: 'FINAL',
-        totalPriceLabel: conceptLabel,
-        totalPrice: amountEur.toFixed(2),
+        totalPriceLabel: `${conceptLabel} (IVA incl.)`,
+        totalPrice: effectiveAmountEur.toFixed(2),
         currencyCode: 'EUR',
         countryCode: 'ES',
       },
@@ -264,12 +560,13 @@ export function GooglePayCheckoutModal({
         listingId,
         paymentMethod: 'google_pay',
         paymentData,
+        billingDetails,
       });
       onNotify(
-        `Pago confirmado (${formatEur(result.amountEur)}). Tu anuncio ya está publicado.`
+        `Pago confirmado (${formatEur(result.amountEur)}, IVA incl.). Tu anuncio ya está publicado.`
       );
       onSuccess({
-        transactionId: result.transactionId,
+        transactionId: result.transactionId || result.gatewayTransactionId,
         listingId: result.listingId,
         amountEur: result.amountEur,
       });
@@ -277,7 +574,7 @@ export function GooglePayCheckoutModal({
       const gpayErr = err as { statusCode?: string; statusMessage?: string; message?: string };
       if (gpayErr?.statusCode === 'CANCELED') {
         const cancelMsg =
-          'Has cerrado la ventana de Google Pay. Todos los datos y fotos de tu anuncio siguen guardados.';
+          'Has cerrado la ventana de pago. Todos los datos y fotos de tu anuncio siguen guardados.';
         setErrorMsg(cancelMsg);
         onNotify(cancelMsg, 'info');
         return;
@@ -292,9 +589,10 @@ export function GooglePayCheckoutModal({
       setProcessing(false);
     }
   }, [
-    amountEur,
     basePaymentRequest,
+    billingDetails,
     conceptLabel,
+    effectiveAmountEur,
     listingId,
     onNotify,
     onSuccess,
@@ -304,7 +602,14 @@ export function GooglePayCheckoutModal({
 
   useEffect(() => {
     const container = buttonContainerRef.current;
-    if (!isOpen || isFreeTariff || sdkState !== 'ready' || !container || !clientRef.current) {
+    if (
+      !isOpen ||
+      isFreeTariff ||
+      stripeElementsReady ||
+      sdkState !== 'ready' ||
+      !container ||
+      !clientRef.current
+    ) {
       return;
     }
     container.innerHTML = '';
@@ -322,7 +627,7 @@ export function GooglePayCheckoutModal({
     return () => {
       container.innerHTML = '';
     };
-  }, [isOpen, isFreeTariff, sdkState, handleGooglePayClick]);
+  }, [isOpen, isFreeTariff, stripeElementsReady, sdkState, handleGooglePayClick]);
 
   const handleFreeConfirm = async () => {
     if (processing || !listingId) return;
@@ -333,10 +638,11 @@ export function GooglePayCheckoutModal({
         section,
         listingId,
         paymentMethod: 'google_pay',
+        billingDetails,
       });
       onNotify('Publicación activada sin coste (tarifa actual: 0,00 €).');
       onSuccess({
-        transactionId: result.transactionId,
+        transactionId: result.transactionId || result.gatewayTransactionId,
         listingId: result.listingId,
         amountEur: result.amountEur,
       });
@@ -365,12 +671,13 @@ export function GooglePayCheckoutModal({
         listingId,
         paymentMethod: 'card_fallback',
         fallbackCardLast4: cleanDigits,
+        billingDetails,
       });
       onNotify(
-        `Pago confirmado (${formatEur(result.amountEur)}). Tu anuncio ya está publicado.`
+        `Pago confirmado (${formatEur(result.amountEur)}, IVA incl.). Tu anuncio ya está publicado.`
       );
       onSuccess({
-        transactionId: result.transactionId,
+        transactionId: result.transactionId || result.gatewayTransactionId,
         listingId: result.listingId,
         amountEur: result.amountEur,
       });
@@ -409,7 +716,11 @@ export function GooglePayCheckoutModal({
                   : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              {serverEnv === 'PRODUCTION' ? 'Google Pay Live' : 'Google Pay · Modo Pruebas (TEST)'}
+              {serverEnv === 'PRODUCTION'
+                ? 'Stripe Live · EUR'
+                : stripeElementsReady
+                  ? 'Stripe · Modo Pruebas'
+                  : 'Google Pay · Pruebas (TEST)'}
             </span>
           </div>
 
@@ -418,13 +729,147 @@ export function GooglePayCheckoutModal({
             <p className="text-sm font-bold text-slate-900 mt-0.5 line-clamp-2">{listingTitle}</p>
           </div>
 
+          {!isFreeTariff && (
+            <div className="pt-2 border-t border-slate-200/70 space-y-1 text-xs text-slate-600">
+              <div className="flex items-center justify-between">
+                <span>Base imponible</span>
+                <span className="tabular-nums font-medium">
+                  {formatEur(taxBreakdown.subtotalEur)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>
+                  IVA ({taxBreakdown.taxRatePercent}% {taxBreakdown.taxCountry})
+                </span>
+                <span className="tabular-nums font-medium">
+                  {formatEur(taxBreakdown.taxAmountEur)}
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="pt-2.5 border-t border-slate-200/80 flex items-baseline justify-between gap-3">
-            <span className="text-xs font-semibold text-slate-600">Total a pagar (EUR)</span>
+            <div>
+              <span className="text-xs font-semibold text-slate-700 block">
+                Total a pagar (EUR)
+              </span>
+              {!isFreeTariff && (
+                <span className="text-[11px] text-slate-500">
+                  IVA incluido · {taxBreakdown.taxSource === 'stripe_tax' ? 'Stripe Tax' : 'España (ES)'}
+                </span>
+              )}
+            </div>
             <span className="font-display text-2xl font-extrabold text-slate-900 tabular-nums">
-              {formatEur(amountEur)}
+              {formatEur(effectiveAmountEur)}
             </span>
           </div>
         </div>
+
+        {!isFreeTariff && (
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              disabled={processing}
+              onClick={() => setShowBillingForm((prev) => !prev)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Receipt className="w-3.5 h-3.5 text-[#2563EB]" />
+                <span>Datos fiscales / NIF-CIF (opcional)</span>
+              </span>
+              {showBillingForm ? (
+                <ChevronUp className="w-4 h-4 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-slate-400" />
+              )}
+            </button>
+
+            {showBillingForm && (
+              <form
+                onSubmit={handleRecalculateTax}
+                className="px-3.5 pb-3.5 pt-1 border-t border-slate-100 space-y-2.5 bg-slate-50/50"
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      País fiscal
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={2}
+                      value={billingDetails.country}
+                      onChange={(e) =>
+                        setBillingDetails((prev) => ({
+                          ...prev,
+                          country: e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2),
+                        }))
+                      }
+                      placeholder="ES"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Código postal
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={12}
+                      value={billingDetails.postalCode || ''}
+                      onChange={(e) =>
+                        setBillingDetails((prev) => ({ ...prev, postalCode: e.target.value }))
+                      }
+                      placeholder="11201"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Ciudad
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={billingDetails.city || ''}
+                      onChange={(e) =>
+                        setBillingDetails((prev) => ({ ...prev, city: e.target.value }))
+                      }
+                      placeholder="Algeciras"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      NIF / CIF / VAT EU
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={20}
+                      value={billingDetails.taxId || ''}
+                      onChange={(e) =>
+                        setBillingDetails((prev) => ({
+                          ...prev,
+                          taxId: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      placeholder="ESB12345678"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs uppercase"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={updatingTax || processing}
+                  className="w-full min-h-[34px] px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {updatingTax ? 'Actualizando IVA...' : 'Aplicar datos fiscales'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         {errorMsg && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 flex items-start gap-2">
@@ -443,6 +888,47 @@ export function GooglePayCheckoutModal({
             <CheckCircle2 className="w-4 h-4" />
             <span>{processing ? 'Activando publicación...' : 'Activar publicación gratuita'}</span>
           </button>
+        ) : stripeElementsReady && stripePromise ? (
+          loadingStripeIntent ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 py-5 px-3 text-center text-xs text-slate-600">
+              Preparando pasarela segura de Stripe (Tarjeta, Google Pay, Apple Pay)...
+            </div>
+          ) : stripeClientSecret ? (
+            <Elements
+              stripe={stripePromise}
+              options={{
+                clientSecret: stripeClientSecret,
+                locale: 'es',
+                appearance: {
+                  theme: 'stripe',
+                  variables: {
+                    colorPrimary: '#2563EB',
+                    borderRadius: '12px',
+                  },
+                },
+              }}
+            >
+              <StripePaymentForm
+                section={section}
+                listingId={listingId}
+                paymentIntentId={stripePaymentIntentId}
+                amountEur={effectiveAmountEur}
+                processing={processing}
+                setProcessing={setProcessing}
+                setErrorMsg={setErrorMsg}
+                onSuccess={onSuccess}
+                onNotify={onNotify}
+              />
+            </Elements>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void initStripePaymentSession(billingDetails)}
+              className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Reintentar cargar pasarela de pago
+            </button>
+          )
         ) : sdkState === 'loading' ? (
           <div className="rounded-xl border border-slate-200 bg-slate-50 py-4 px-3 text-center text-xs text-slate-600">
             Cargando pasarela oficial de Google Pay / Google Wallet...
@@ -466,10 +952,11 @@ export function GooglePayCheckoutModal({
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <div>
-                <p className="font-bold">Google Pay no está disponible en este navegador o dispositivo</p>
+                <p className="font-bold">Google Pay no está disponible en este navegador</p>
                 <p className="text-amber-800 mt-0.5 leading-relaxed">
-                  Para pagar con Google Wallet usa Google Chrome o un dispositivo Android compatible con
-                  sesión iniciada en Google. Tu borrador se conserva intacto.
+                  Configura las claves de Stripe para habilitar pagos con tarjeta, Apple Pay y
+                  Google Pay en cualquier navegador, o usa Google Chrome compatible. Tu borrador se
+                  conserva intacto.
                 </p>
               </div>
             </div>
@@ -487,55 +974,61 @@ export function GooglePayCheckoutModal({
           </div>
         )}
 
-        {serverEnv === 'TEST' && showFallbackForm && sdkState === 'unsupported' && !isFreeTariff && (
-          <form
-            onSubmit={handleFallbackCardSubmit}
-            className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
-                <CreditCard className="w-3.5 h-3.5 text-[#2563EB]" />
-                <span>Tarjeta de prueba (solo entorno TEST)</span>
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500">4242 · TEST</span>
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Últimos 4 dígitos de tarjeta de prueba
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                required
-                value={fallbackDigits}
-                onChange={(e) => setFallbackDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="4242"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono font-bold"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={processing}
-              className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+        {!stripeElementsReady &&
+          serverEnv === 'TEST' &&
+          showFallbackForm &&
+          sdkState === 'unsupported' &&
+          !isFreeTariff && (
+            <form
+              onSubmit={handleFallbackCardSubmit}
+              className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-3"
             >
-              {processing ? 'Procesando pago...' : `Pagar ${formatEur(amountEur)} (Prueba)`}
-            </button>
-          </form>
-        )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <span>Tarjeta de prueba (solo entorno TEST)</span>
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500">4242 · TEST</span>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Últimos 4 dígitos de tarjeta de prueba
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  required
+                  value={fallbackDigits}
+                  onChange={(e) => setFallbackDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  placeholder="4242"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono font-bold"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={processing}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+              >
+                {processing
+                  ? 'Procesando pago...'
+                  : `Pagar ${formatEur(effectiveAmountEur)} (Prueba · IVA incl.)`}
+              </button>
+            </form>
+          )}
 
         <div className="flex items-start gap-2 text-[11px] text-slate-500 pt-1">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
-            El importe se verifica directamente en el servidor antes de activar el anuncio. Si cancelas
-            o falla el cobro, no perderás ningún dato ni fotografía.
+            El importe (IVA incluido) se verifica directamente en el servidor antes de activar el
+            anuncio. Si cancelas o falla el cobro, no perderás ningún dato ni fotografía.
           </span>
         </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-slate-100">
           <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
             <Lock className="w-3 h-3" />
-            Pago cifrado · EUR (ES)
+            Pago cifrado · EUR (IVA incl.)
           </span>
           <button
             type="button"

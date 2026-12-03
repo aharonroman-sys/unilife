@@ -3766,24 +3766,183 @@ export function subscribePaymentTransactions(
   );
 }
 
+export interface StripeBillingDetails {
+  country: string;
+  postalCode?: string;
+  city?: string;
+  line1?: string;
+  taxId?: string;
+}
+
+export interface StripeTaxBreakdown {
+  currency: 'EUR';
+  amountEur: number;
+  subtotalEur: number;
+  taxAmountEur: number;
+  taxRatePercent: number;
+  taxBehavior: 'inclusive';
+  taxCountry: string;
+  stripeCalculationId: string | null;
+  taxSource: 'stripe_tax' | 'es_iva_inclusive' | 'zero_fee';
+}
+
+export interface ConfirmedPublicationPaymentResult {
+  success: true;
+  transactionId?: string;
+  alreadyActive?: boolean;
+  listingId: string;
+  section: PaidPublicationSection;
+  status: 'active';
+  amountEur: number;
+  subtotalEur?: number;
+  taxAmountEur?: number;
+  taxRatePercent?: number;
+  taxCountry?: string;
+  currency: 'EUR';
+  environment: 'TEST' | 'PRODUCTION';
+  gateway: string;
+  gatewayTransactionId: string;
+}
+
+export async function fetchStripeTaxPreview(payload: {
+  section: PaidPublicationSection;
+  billingDetails?: StripeBillingDetails;
+}): Promise<StripeTaxBreakdown> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Debes iniciar sesión para calcular el desglose fiscal.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/payments/stripe/tax-preview', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<StripeTaxBreakdown> & {
+    error?: string;
+  };
+  if (!res.ok || typeof data.amountEur !== 'number') {
+    throw new Error(data.error || 'No se pudo calcular el desglose de IVA.');
+  }
+  return {
+    currency: 'EUR',
+    amountEur: data.amountEur,
+    subtotalEur: Number(data.subtotalEur ?? data.amountEur),
+    taxAmountEur: Number(data.taxAmountEur ?? 0),
+    taxRatePercent: Number(data.taxRatePercent ?? 21),
+    taxBehavior: 'inclusive',
+    taxCountry: data.taxCountry || 'ES',
+    stripeCalculationId: data.stripeCalculationId ?? null,
+    taxSource: data.taxSource || 'es_iva_inclusive',
+  };
+}
+
+export async function createStripePublicationIntent(payload: {
+  section: PaidPublicationSection;
+  listingId: string;
+  billingDetails?: StripeBillingDetails;
+  attemptId?: string;
+}): Promise<
+  StripeTaxBreakdown & {
+    freeTariff: boolean;
+    clientSecret?: string | null;
+    paymentIntentId?: string;
+  }
+> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Debes iniciar sesión para iniciar el pago.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/payments/stripe/create-payment-intent', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<StripeTaxBreakdown> & {
+    error?: string;
+    freeTariff?: boolean;
+    clientSecret?: string | null;
+    paymentIntentId?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'No se pudo inicializar el pago seguro con Stripe.');
+  }
+  return {
+    freeTariff: Boolean(data.freeTariff),
+    clientSecret: data.clientSecret ?? null,
+    paymentIntentId: data.paymentIntentId,
+    currency: 'EUR',
+    amountEur: Number(data.amountEur ?? 0),
+    subtotalEur: Number(data.subtotalEur ?? 0),
+    taxAmountEur: Number(data.taxAmountEur ?? 0),
+    taxRatePercent: Number(data.taxRatePercent ?? 21),
+    taxBehavior: 'inclusive',
+    taxCountry: data.taxCountry || 'ES',
+    stripeCalculationId: data.stripeCalculationId ?? null,
+    taxSource: data.taxSource || 'es_iva_inclusive',
+  };
+}
+
+export async function confirmStripePublicationPayment(payload: {
+  section: PaidPublicationSection;
+  listingId: string;
+  paymentIntentId: string;
+}): Promise<ConfirmedPublicationPaymentResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Debes iniciar sesión para confirmar la publicación.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/payments/stripe/confirm-listing', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<ConfirmedPublicationPaymentResult> & {
+    error?: string;
+  };
+  if (!res.ok || !data.success) {
+    throw new Error(
+      data.error || 'El pago se procesó pero no se pudo activar la publicación. Reintenta confirmar.'
+    );
+  }
+  return {
+    success: true,
+    transactionId: data.transactionId,
+    alreadyActive: Boolean(data.alreadyActive),
+    listingId: data.listingId || payload.listingId,
+    section: data.section || payload.section,
+    status: 'active',
+    amountEur: Number(data.amountEur ?? 0),
+    subtotalEur: typeof data.subtotalEur === 'number' ? data.subtotalEur : undefined,
+    taxAmountEur: typeof data.taxAmountEur === 'number' ? data.taxAmountEur : undefined,
+    taxRatePercent: typeof data.taxRatePercent === 'number' ? data.taxRatePercent : undefined,
+    taxCountry: data.taxCountry,
+    currency: 'EUR',
+    environment: data.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+    gateway: data.gateway || 'stripe',
+    gatewayTransactionId: data.gatewayTransactionId || payload.paymentIntentId,
+  };
+}
+
 export async function processPublicationGooglePay(payload: {
   section: PaidPublicationSection;
   listingId: string;
   paymentMethod: 'google_pay' | 'card_fallback';
   paymentData?: unknown;
   fallbackCardLast4?: string;
-}): Promise<{
-  success: true;
-  transactionId: string;
-  listingId: string;
-  section: PaidPublicationSection;
-  status: 'active';
-  amountEur: number;
-  currency: 'EUR';
-  environment: 'TEST' | 'PRODUCTION';
-  gateway: string;
-  gatewayTransactionId: string;
-}> {
+  billingDetails?: StripeBillingDetails;
+}): Promise<ConfirmedPublicationPaymentResult> {
   const currentUser = auth.currentUser;
   if (!currentUser) {
     throw new Error('Debes iniciar sesión para completar el pago.');
@@ -3806,6 +3965,10 @@ export async function processPublicationGooglePay(payload: {
     section?: PaidPublicationSection;
     status?: 'active';
     amountEur?: number;
+    subtotalEur?: number;
+    taxAmountEur?: number;
+    taxRatePercent?: number;
+    taxCountry?: string;
     currency?: 'EUR';
     environment?: 'TEST' | 'PRODUCTION';
     gateway?: string;
@@ -3825,6 +3988,10 @@ export async function processPublicationGooglePay(payload: {
     section: data.section || payload.section,
     status: 'active',
     amountEur: Number(data.amountEur ?? 0),
+    subtotalEur: typeof data.subtotalEur === 'number' ? data.subtotalEur : undefined,
+    taxAmountEur: typeof data.taxAmountEur === 'number' ? data.taxAmountEur : undefined,
+    taxRatePercent: typeof data.taxRatePercent === 'number' ? data.taxRatePercent : undefined,
+    taxCountry: data.taxCountry,
     currency: 'EUR',
     environment: data.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
     gateway: data.gateway || 'google-pay',
