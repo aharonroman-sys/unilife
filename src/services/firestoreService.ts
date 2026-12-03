@@ -3902,7 +3902,11 @@ async function postPaymentJson<T extends Record<string, unknown>>(
         ? parsed.error.trim()
         : `${fallbackError} · JSON=${JSON.stringify(parsed)}`;
     const serverDetails =
-      typeof parsed.details === 'string' && parsed.details.trim() ? parsed.details.trim() : '';
+      typeof parsed.details === 'string' && parsed.details.trim()
+        ? parsed.details.trim()
+        : typeof parsed.stack === 'string' && parsed.stack.trim()
+          ? parsed.stack.split('\n').slice(0, 2).join(' ')
+          : '';
     const technicalDetail = `HTTP ${res.status} en ${endpoint}: ${serverError}${
       serverDetails ? ` (${serverDetails})` : ''
     }`;
@@ -4028,6 +4032,9 @@ export async function confirmStripePublicationPayment(payload: {
 export async function processPublicationGooglePay(payload: {
   section: PaidPublicationSection;
   listingId: string;
+  amount: number;
+  totalPrice?: string;
+  mode: 'TEST' | 'PRODUCTION';
   paymentMethod: 'google_pay' | 'card_fallback';
   paymentData?: unknown;
   fallbackCardLast4?: string;
@@ -4037,7 +4044,9 @@ export async function processPublicationGooglePay(payload: {
   googlePaySdkError?: string;
   billingDetails?: StripeBillingDetails;
 }): Promise<ConfirmedPublicationPaymentResult> {
-  const data = await postPaymentJson<Partial<ConfirmedPublicationPaymentResult>>(
+  const data = await postPaymentJson<
+    Partial<ConfirmedPublicationPaymentResult> & { mode?: string }
+  >(
     '/api/payments/google-pay',
     payload,
     'Error validando el pago en /api/payments/google-pay'
@@ -4059,15 +4068,16 @@ export async function processPublicationGooglePay(payload: {
     listingId: data.listingId || payload.listingId,
     section: data.section || payload.section,
     status: 'active',
-    amountEur: Number(data.amountEur ?? 0),
+    amountEur: Number(data.amountEur ?? payload.amount ?? 0),
     subtotalEur: typeof data.subtotalEur === 'number' ? data.subtotalEur : undefined,
     taxAmountEur: typeof data.taxAmountEur === 'number' ? data.taxAmountEur : undefined,
     taxRatePercent: typeof data.taxRatePercent === 'number' ? data.taxRatePercent : undefined,
     taxCountry: data.taxCountry,
     currency: 'EUR',
-    environment: data.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+    environment:
+      data.environment === 'PRODUCTION' || data.mode === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
     gateway: data.gateway || 'google-pay',
-    gatewayTransactionId: data.gatewayTransactionId || '',
+    gatewayTransactionId: data.gatewayTransactionId || data.transactionId,
   };
 }
 

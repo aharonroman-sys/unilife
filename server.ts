@@ -2,9 +2,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
+import paymentsConfigHandler from './api/payments/config.ts';
+import googlePayHandler from './api/payments/google-pay.ts';
 import {
-  handleGooglePayProcess,
-  handlePaymentsConfig,
   handleStripeConfirmListing,
   handleStripeCreateIntent,
   handleStripeTaxPreview,
@@ -34,7 +34,7 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/payments/config', async (req: Request, res: Response) => {
-    await handlePaymentsConfig(req, res);
+    await paymentsConfigHandler(req, res);
   });
 
   app.post('/api/payments/stripe/tax-preview', async (req: Request, res: Response) => {
@@ -50,7 +50,7 @@ async function startServer() {
   });
 
   app.post('/api/payments/google-pay', async (req: Request, res: Response) => {
-    await handleGooglePayProcess(req, res);
+    await googlePayHandler(req, res);
   });
 
   const isProd = process.env.NODE_ENV === 'production';

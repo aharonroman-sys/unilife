@@ -613,10 +613,11 @@ export function GooglePayCheckoutModal({
     async (reason: string) => {
       if (processing || !listingId) return;
       const expectedAmountCents = Math.max(0, Math.round(effectiveAmountEur * 100));
-      const expectedAmountEur = Number((expectedAmountCents / 100).toFixed(2));
+      const amount = Number((expectedAmountCents / 100).toFixed(2));
+      const totalPrice = formatGooglePayTotalPrice(effectiveAmountEur);
       console.warn(
         '[GooglePay TEST] Ejecutando simulación limpia de pago en modo TEST contra /api/payments/google-pay:',
-        { reason, listingId, section, expectedAmountEur, expectedAmountCents }
+        { reason, listingId, section, amount, totalPrice, mode: serverEnv }
       );
       setErrorState(null, null);
       setProcessing(true);
@@ -624,12 +625,15 @@ export function GooglePayCheckoutModal({
         const result = await processPublicationGooglePay({
           section,
           listingId,
+          amount,
+          totalPrice,
+          mode: serverEnv,
           paymentMethod: 'google_pay',
           simulatedTest: true,
           googlePaySdkError: reason,
           paymentData: {
             testSimulation: true,
-            environment: 'TEST',
+            environment: serverEnv,
             reason,
             paymentMethodData: {
               type: 'CARD',
@@ -641,7 +645,7 @@ export function GooglePayCheckoutModal({
             },
           },
           expectedAmountCents,
-          expectedAmountEur,
+          expectedAmountEur: amount,
           billingDetails,
         });
         onNotify(
@@ -731,6 +735,9 @@ export function GooglePayCheckoutModal({
       const result = await processPublicationGooglePay({
         section,
         listingId,
+        amount: expectedAmountEur,
+        totalPrice: formattedTotal,
+        mode: serverEnv,
         paymentMethod: 'google_pay',
         paymentData,
         expectedAmountCents,
@@ -798,6 +805,9 @@ export function GooglePayCheckoutModal({
       const result = await processPublicationGooglePay({
         section,
         listingId,
+        amount: 0,
+        totalPrice: '0.00',
+        mode: serverEnv,
         paymentMethod: 'google_pay',
         expectedAmountCents: 0,
         expectedAmountEur: 0,
@@ -831,13 +841,17 @@ export function GooglePayCheckoutModal({
     setProcessing(true);
     try {
       const expectedAmountCents = Math.max(0, Math.round(effectiveAmountEur * 100));
+      const amount = Number((expectedAmountCents / 100).toFixed(2));
       const result = await processPublicationGooglePay({
         section,
         listingId,
+        amount,
+        totalPrice: formatGooglePayTotalPrice(effectiveAmountEur),
+        mode: serverEnv,
         paymentMethod: 'card_fallback',
         fallbackCardLast4: cleanDigits,
         expectedAmountCents,
-        expectedAmountEur: Number((expectedAmountCents / 100).toFixed(2)),
+        expectedAmountEur: amount,
         billingDetails,
       });
       onNotify(
