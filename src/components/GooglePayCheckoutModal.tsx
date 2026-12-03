@@ -151,6 +151,34 @@ function computeLocalInclusiveFallback(amountEur: number): StripeTaxBreakdown {
   };
 }
 
+function formatExactPaymentError(err: unknown): { userMsg: string; technical: string } {
+  if (err instanceof PaymentApiError) {
+    const technical = err.technicalDetail || err.message;
+    const userMsg = err.message.startsWith('No se pudo procesar el pago:')
+      ? err.message
+      : `No se pudo procesar el pago: [${technical}]`;
+    return { userMsg, technical };
+  }
+  if (err instanceof Error) {
+    const technical = err.message || err.name || 'Error desconocido';
+    const userMsg = technical.startsWith('No se pudo procesar el pago:')
+      ? technical
+      : `No se pudo procesar el pago: [${technical}]`;
+    return { userMsg, technical };
+  }
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(err);
+  } catch {
+    serialized = String(err);
+  }
+  const technical = serialized || 'Error desconocido';
+  return {
+    userMsg: `No se pudo procesar el pago: [${technical}]`,
+    technical,
+  };
+}
+
 interface StripePaymentFormProps {
   section: PaidPublicationSection;
   listingId: string;
@@ -200,13 +228,11 @@ function StripePaymentForm({
 
       if (error) {
         console.error('[Stripe PaymentElement] Error confirmPayment:', error);
-        const msg =
-          error.message ||
-          'No se pudo completar el cobro. Verifica tus datos o prueba otro método de pago.';
-        setErrorState(
-          msg,
-          `Origen: Stripe PaymentElement · Código: ${error.code || error.type} · ${msg}`
-        );
+        const detail = `${error.code || error.type || 'stripe_error'}: ${
+          error.message || JSON.stringify(error)
+        }`;
+        const msg = `No se pudo procesar el pago: [${detail}]`;
+        setErrorState(msg, `Origen: Stripe PaymentElement · ${detail}`);
         onNotify(msg, 'error');
         return;
       }
@@ -217,8 +243,9 @@ function StripePaymentForm({
         paymentIntent.status !== 'succeeded' &&
         paymentIntent.status !== 'processing'
       ) {
-        const msg = `El pago requiere confirmación adicional (${paymentIntent.status}).`;
-        setErrorState(msg, `Origen: Stripe PaymentIntent status=${paymentIntent.status}`);
+        const detail = `Stripe PaymentIntent status=${paymentIntent.status}`;
+        const msg = `No se pudo procesar el pago: [${detail}]`;
+        setErrorState(msg, `Origen: ${detail}`);
         onNotify(msg, 'info');
         return;
       }
@@ -239,18 +266,9 @@ function StripePaymentForm({
       });
     } catch (err) {
       console.error('[Stripe PaymentElement] Error en activación en servidor:', err);
-      const technical =
-        err instanceof PaymentApiError
-          ? `Origen: Validación en Servidor · ${err.technicalDetail}`
-          : err instanceof Error
-            ? `Origen: Validación en Servidor · ${err.message}`
-            : String(err);
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Error confirmando el pago con Stripe. Tus datos del anuncio siguen guardados.';
-      setErrorState(msg, technical);
-      onNotify(msg, 'error');
+      const { userMsg, technical } = formatExactPaymentError(err);
+      setErrorState(userMsg, `Origen: Validación en Servidor · ${technical}`);
+      onNotify(userMsg, 'error');
     } finally {
       setProcessing(false);
     }
@@ -436,12 +454,9 @@ export function GooglePayCheckoutModal({
       } catch (err) {
         console.error('[Stripe Init] Error creando PaymentIntent:', err);
         setStripeClientSecret(null);
-        const technical =
-          err instanceof PaymentApiError ? err.technicalDetail : err instanceof Error ? err.message : String(err);
+        const { userMsg, technical } = formatExactPaymentError(err);
         setErrorState(
-          err instanceof Error
-            ? err.message
-            : 'No se pudo inicializar el formulario de pago con Stripe.',
+          userMsg,
           `Origen: Inicialización Stripe (/api/payments/stripe/create-payment-intent) · ${technical}`
         );
       } finally {
@@ -587,15 +602,67 @@ export function GooglePayCheckoutModal({
       onNotify('Desglose fiscal actualizado.', 'info');
     } catch (err) {
       console.error('[Stripe Tax] Error recalculando IVA:', err);
-      const technical =
-        err instanceof PaymentApiError ? err.technicalDetail : err instanceof Error ? err.message : String(err);
-      const msg =
-        err instanceof Error ? err.message : 'No se pudo recalcular el IVA con los datos fiscales.';
-      setErrorState(msg, `Origen: Cálculo fiscal en Servidor · ${technical}`);
+      const { userMsg, technical } = formatExactPaymentError(err);
+      setErrorState(userMsg, `Origen: Cálculo fiscal en Servidor · ${technical}`);
     } finally {
       setUpdatingTax(false);
     }
   };
+
+  const runSimulatedTestGooglePay = useCallback(
+    async (reason: string) => {
+      if (processing || !listingId) return;
+      const expectedAmountCents = Math.max(0, Math.round(effectiveAmountEur * 100));
+      const expectedAmountEur = Number((expectedAmountCents / 100).toFixed(2));
+      console.warn(
+        '[GooglePay TEST] Ejecutando simulación limpia de pago en modo TEST contra /api/payments/google-pay:',
+        { reason, listingId, section, expectedAmountEur, expectedAmountCents }
+      );
+      setErrorState(null, null);
+      setProcessing(true);
+      try {
+        const result = await processPublicationGooglePay({
+          section,
+          listingId,
+          paymentMethod: 'google_pay',
+          simulatedTest: true,
+          googlePaySdkError: reason,
+          paymentData: {
+            testSimulation: true,
+            environment: 'TEST',
+            reason,
+            paymentMethodData: {
+              type: 'CARD',
+              description: 'Visa •••• 4242 (Simulación TEST)',
+              tokenizationData: {
+                type: 'PAYMENT_GATEWAY',
+                token: 'examplePaymentMethodToken',
+              },
+            },
+          },
+          expectedAmountCents,
+          expectedAmountEur,
+          billingDetails,
+        });
+        onNotify(
+          `Pago TEST completado (${formatEur(result.amountEur)}, IVA incl.). Tu anuncio ya está publicado.`
+        );
+        onSuccess({
+          transactionId: result.transactionId || result.gatewayTransactionId,
+          listingId: result.listingId,
+          amountEur: result.amountEur,
+        });
+      } catch (serverErr: unknown) {
+        console.error('[GooglePay TEST Simulation] Error en el servidor:', serverErr);
+        const { userMsg, technical } = formatExactPaymentError(serverErr);
+        setErrorState(userMsg, `Origen: Simulación TEST en Servidor (/api/payments/google-pay) · ${technical}`);
+        onNotify(userMsg, 'error');
+      } finally {
+        setProcessing(false);
+      }
+    },
+    [billingDetails, effectiveAmountEur, listingId, onNotify, onSuccess, processing, section, setErrorState]
+  );
 
   const handleGooglePayClick = useCallback(async () => {
     if (!clientRef.current || processing || !listingId) return;
@@ -603,6 +670,7 @@ export function GooglePayCheckoutModal({
 
     const formattedTotal = formatGooglePayTotalPrice(effectiveAmountEur);
     const expectedAmountCents = Math.max(0, Math.round(effectiveAmountEur * 100));
+    const expectedAmountEur = Number((expectedAmountCents / 100).toFixed(2));
 
     const paymentDataRequest = {
       ...basePaymentRequest,
@@ -626,6 +694,13 @@ export function GooglePayCheckoutModal({
       });
 
       const gpayErr = sdkErr as { statusCode?: string; statusMessage?: string; message?: string };
+      const sdkDetail = [
+        gpayErr?.statusCode ? `statusCode=${gpayErr.statusCode}` : null,
+        gpayErr?.statusMessage || gpayErr?.message || null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || JSON.stringify(sdkErr);
+
       if (gpayErr?.statusCode === 'CANCELED') {
         const cancelMsg =
           'Has cerrado la ventana de Google Pay. Todos los datos y fotos de tu anuncio siguen guardados.';
@@ -637,22 +712,17 @@ export function GooglePayCheckoutModal({
         return;
       }
 
-      const sdkDetail = [
-        gpayErr?.statusCode ? `statusCode=${gpayErr.statusCode}` : null,
-        gpayErr?.statusMessage || gpayErr?.message || null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      if (serverEnv === 'TEST') {
+        console.warn(
+          `[GooglePay TEST] loadPaymentData() falló (${sdkDetail}); completando flujo de simulación TEST en servidor.`
+        );
+        await runSimulatedTestGooglePay(sdkDetail);
+        return;
+      }
 
-      const userMsg =
-        gpayErr?.statusMessage ||
-        gpayErr?.message ||
-        'Google Pay no pudo autorizar la tarjeta de prueba.';
-      setErrorState(
-        userMsg,
-        `Origen: Configuración / SDK de Google Pay (${serverEnv}) · ${sdkDetail || JSON.stringify(sdkErr)}`
-      );
-      onNotify(userMsg, 'error');
+      const exactMsg = `No se pudo procesar el pago: [Google Pay SDK (${serverEnv}): ${sdkDetail}]`;
+      setErrorState(exactMsg, `Origen: SDK de Google Pay (${serverEnv}) · ${sdkDetail}`);
+      onNotify(exactMsg, 'error');
       return;
     }
 
@@ -664,6 +734,7 @@ export function GooglePayCheckoutModal({
         paymentMethod: 'google_pay',
         paymentData,
         expectedAmountCents,
+        expectedAmountEur,
         billingDetails,
       });
       onNotify(
@@ -676,17 +747,8 @@ export function GooglePayCheckoutModal({
       });
     } catch (serverErr: unknown) {
       console.error('[GooglePay] Error en validación/activación del servidor:', serverErr);
-      const technicalDetail =
-        serverErr instanceof PaymentApiError
-          ? serverErr.technicalDetail
-          : serverErr instanceof Error
-            ? serverErr.message
-            : JSON.stringify(serverErr);
-      const userMsg =
-        serverErr instanceof Error
-          ? serverErr.message
-          : 'No se pudo validar el pago en el servidor. Tus datos siguen guardados.';
-      setErrorState(userMsg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technicalDetail}`);
+      const { userMsg, technical } = formatExactPaymentError(serverErr);
+      setErrorState(userMsg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technical}`);
       onNotify(userMsg, 'error');
     } finally {
       setProcessing(false);
@@ -700,6 +762,7 @@ export function GooglePayCheckoutModal({
     onNotify,
     onSuccess,
     processing,
+    runSimulatedTestGooglePay,
     section,
     serverEnv,
     setErrorState,
@@ -737,6 +800,7 @@ export function GooglePayCheckoutModal({
         listingId,
         paymentMethod: 'google_pay',
         expectedAmountCents: 0,
+        expectedAmountEur: 0,
         billingDetails,
       });
       onNotify('Publicación activada sin coste (tarifa actual: 0,00 €).');
@@ -747,11 +811,9 @@ export function GooglePayCheckoutModal({
       });
     } catch (err) {
       console.error('[FreeTariff] Error activando publicación gratuita:', err);
-      const technicalDetail =
-        err instanceof PaymentApiError ? err.technicalDetail : err instanceof Error ? err.message : String(err);
-      const msg = err instanceof Error ? err.message : 'No se pudo activar la publicación.';
-      setErrorState(msg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technicalDetail}`);
-      onNotify(msg, 'error');
+      const { userMsg, technical } = formatExactPaymentError(err);
+      setErrorState(userMsg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technical}`);
+      onNotify(userMsg, 'error');
     } finally {
       setProcessing(false);
     }
@@ -768,12 +830,14 @@ export function GooglePayCheckoutModal({
     setErrorState(null, null);
     setProcessing(true);
     try {
+      const expectedAmountCents = Math.max(0, Math.round(effectiveAmountEur * 100));
       const result = await processPublicationGooglePay({
         section,
         listingId,
         paymentMethod: 'card_fallback',
         fallbackCardLast4: cleanDigits,
-        expectedAmountCents: Math.max(0, Math.round(effectiveAmountEur * 100)),
+        expectedAmountCents,
+        expectedAmountEur: Number((expectedAmountCents / 100).toFixed(2)),
         billingDetails,
       });
       onNotify(
@@ -786,11 +850,9 @@ export function GooglePayCheckoutModal({
       });
     } catch (err) {
       console.error('[FallbackCard TEST] Error procesando pago de prueba:', err);
-      const technicalDetail =
-        err instanceof PaymentApiError ? err.technicalDetail : err instanceof Error ? err.message : String(err);
-      const msg = err instanceof Error ? err.message : 'Error procesando el pago de prueba.';
-      setErrorState(msg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technicalDetail}`);
-      onNotify(msg, 'error');
+      const { userMsg, technical } = formatExactPaymentError(err);
+      setErrorState(userMsg, `Origen: Validación en Servidor (/api/payments/google-pay) · ${technical}`);
+      onNotify(userMsg, 'error');
     } finally {
       setProcessing(false);
     }
@@ -980,7 +1042,7 @@ export function GooglePayCheckoutModal({
             {errorMsg && (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+                <span className="break-words min-w-0 flex-1">{errorMsg}</span>
               </div>
             )}
             {serverEnv === 'TEST' && technicalErrorDetail && (
@@ -1017,6 +1079,18 @@ export function GooglePayCheckoutModal({
                     processing ? 'opacity-60 pointer-events-none' : ''
                   }`}
                 />
+                {serverEnv === 'TEST' && !serverStripeConfigured && !processing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runSimulatedTestGooglePay('Simulación directa en Modo TEST sin pasarela Stripe')
+                    }
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>Simular pago Google Pay (Modo TEST)</span>
+                  </button>
+                )}
                 {processing && (
                   <p className="text-center text-xs font-semibold text-[#2563EB]">
                     Verificando pago con el servidor y activando tu anuncio...
@@ -1089,15 +1163,35 @@ export function GooglePayCheckoutModal({
                     </div>
                   </div>
 
-                  {serverEnv === 'TEST' && !showFallbackForm && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFallbackForm(true)}
-                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Usar método alternativo de pruebas (Tarjeta TEST)</span>
-                    </button>
+                  {serverEnv === 'TEST' && (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() =>
+                          void runSimulatedTestGooglePay('Google Pay no compatible en navegador móvil (TEST)')
+                        }
+                        className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>
+                          {processing
+                            ? 'Simulando pago TEST...'
+                            : `Simular pago Google Pay (${formatEur(effectiveAmountEur)} · TEST)`}
+                        </span>
+                      </button>
+
+                      {!showFallbackForm && (
+                        <button
+                          type="button"
+                          onClick={() => setShowFallbackForm(true)}
+                          className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>O usar tarjeta de prueba 4242 (TEST)</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )

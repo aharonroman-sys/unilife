@@ -125,7 +125,9 @@ export async function parseJsonBody(req: ApiRequest): Promise<Record<string, unk
 
 export function getStripeClient(): Stripe | null {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
-  if (!secretKey) return null;
+  if (!secretKey || !/^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(secretKey)) {
+    return null;
+  }
   if (cachedStripeClient && cachedStripeKey === secretKey) {
     return cachedStripeClient;
   }
@@ -415,12 +417,14 @@ async function computePublicationTaxBreakdown(params: {
     const stripeErr = err as { code?: string; message?: string };
     const msg = (stripeErr?.message || '').toLowerCase();
     if (
+      getGooglePayEnvironment() === 'TEST' ||
       msg.includes('stripe tax') ||
       msg.includes('registration') ||
       msg.includes('tax calculation') ||
       msg.includes('customer_tax_location_invalid') ||
       stripeErr?.code === 'stripe_tax_inactive'
     ) {
+      console.warn('[Stripe Tax] Usando fallback IVA España (ES 21%):', stripeErr?.message || err);
       return buildFallbackInclusiveBreakdown(amountCents, billing.country);
     }
     throw err;
@@ -1048,23 +1052,33 @@ export async function handleGooglePayProcess(req: ApiRequest, res: ApiResponse):
       return;
     }
 
-    // Optional integer-cent consistency check to catch currency/decimal mismatches cleanly
+    // Integer-cent consistency check (supports expectedAmountCents or expectedAmountEur like 9.99)
+    let clientExpectedCents: number | null = null;
     if (typeof body.expectedAmountCents === 'number' && Number.isFinite(body.expectedAmountCents)) {
-      const clientCents = Math.round(body.expectedAmountCents);
-      if (clientCents !== ctx.amountCents) {
-        sendJson(res, 409, {
-          error: `La tarifa actualizada (${ctx.authoritativeAmountEur.toFixed(2)} €) difiere del importe mostrado.`,
-          details: `expectedAmountCents=${clientCents}, authoritativeCents=${ctx.amountCents}`,
-        });
-        return;
+      clientExpectedCents = Math.round(body.expectedAmountCents);
+    } else if (typeof body.expectedAmountEur === 'number' && Number.isFinite(body.expectedAmountEur)) {
+      clientExpectedCents = Math.round(body.expectedAmountEur * 100);
+    } else if (typeof body.expectedAmountEur === 'string' && body.expectedAmountEur.trim()) {
+      const normalized = Number(body.expectedAmountEur.trim().replace(',', '.'));
+      if (Number.isFinite(normalized)) {
+        clientExpectedCents = Math.round(normalized * 100);
       }
+    }
+
+    if (clientExpectedCents !== null && clientExpectedCents !== ctx.amountCents) {
+      sendJson(res, 409, {
+        error: `La tarifa actualizada (${ctx.authoritativeAmountEur.toFixed(2)} €) difiere del importe mostrado.`,
+        details: `expectedAmountCents=${clientExpectedCents}, authoritativeCents=${ctx.amountCents}`,
+      });
+      return;
     }
 
     const env = getGooglePayEnvironment();
     const stripe = getStripeClient();
+    const isSimulatedTest = env === 'TEST' && body.simulatedTest === true;
     const billing = sanitizeBillingDetails(body.billingDetails);
     const breakdown = await computePublicationTaxBreakdown({
-      stripe,
+      stripe: isSimulatedTest ? null : stripe,
       amountCents: ctx.amountCents,
       section: ctx.section,
       billing,
@@ -1079,7 +1093,7 @@ export async function handleGooglePayProcess(req: ApiRequest, res: ApiResponse):
     let gatewayTransactionId = `gptest_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
     let tokenDigest = crypto
       .createHash('sha256')
-      .update(rawGooglePayToken || `${ctx.uid}:${ctx.listingId}:${Date.now()}`)
+      .update(rawGooglePayToken || `test:${ctx.uid}:${ctx.listingId}:${Date.now()}`)
       .digest('hex');
 
     if (ctx.amountCents === 0) {
@@ -1087,17 +1101,21 @@ export async function handleGooglePayProcess(req: ApiRequest, res: ApiResponse):
       gateway = 'zero-fee-tariff';
       gatewayTransactionId = `free_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     } else if (requestedMethod === 'google_pay') {
-      if (!rawGooglePayToken) {
+      if (!rawGooglePayToken && !isSimulatedTest) {
         sendJson(res, 400, {
           error: 'No se recibió un token de pago válido desde Google Pay / Google Wallet.',
           details: 'paymentData.paymentMethodData.tokenizationData.token vacío o ausente',
         });
         return;
       }
-      tokenDigest = crypto.createHash('sha256').update(rawGooglePayToken).digest('hex');
-      const stripeTokenId = extractStripeTokenFromGooglePay(body.paymentData);
 
-      if (stripe && stripeTokenId) {
+      const tokenSeed =
+        rawGooglePayToken ||
+        `simulated_test_${ctx.uid}_${ctx.listingId}_${ctx.amountCents}_${Date.now()}`;
+      tokenDigest = crypto.createHash('sha256').update(tokenSeed).digest('hex');
+      const stripeTokenId = isSimulatedTest ? null : extractStripeTokenFromGooglePay(body.paymentData);
+
+      if (stripe && stripeTokenId && !isSimulatedTest) {
         try {
           const pi = await stripe.paymentIntents.create(
             {
@@ -1177,8 +1195,8 @@ export async function handleGooglePayProcess(req: ApiRequest, res: ApiResponse):
         });
         return;
       } else {
-        // TEST environment with Google Pay 'example' test gateway token (e.g. "examplePaymentMethodToken")
-        gateway = 'google-pay-test-sandbox';
+        // TEST mode without Stripe dependency (either no STRIPE_SECRET_KEY, gateway='example', or simulated fallback)
+        gateway = isSimulatedTest ? 'google-pay-test-simulation' : 'google-pay-test-sandbox';
         gatewayTransactionId = `gptest_${ctx.amountCents}_${crypto
           .randomUUID()
           .replace(/-/g, '')

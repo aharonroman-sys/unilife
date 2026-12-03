@@ -3865,13 +3865,10 @@ async function postPaymentJson<T extends Record<string, unknown>>(
   } catch (netErr) {
     const msg = netErr instanceof Error ? netErr.message : String(netErr);
     console.error(`[Payment] Error de red llamando a ${endpoint}:`, netErr);
-    throw new PaymentApiError(
-      'Error de conexión con el servidor de pagos. Comprueba tu red e inténtalo de nuevo.',
-      {
-        stage: 'network',
-        technicalDetail: `Fetch fallido hacia ${endpoint}: ${msg}`,
-      }
-    );
+    throw new PaymentApiError(`No se pudo procesar el pago: [Error de red hacia ${endpoint}: ${msg}]`, {
+      stage: 'network',
+      technicalDetail: `Fetch fallido hacia ${endpoint}: ${msg}`,
+    });
   }
 
   const contentType = res.headers.get('content-type') || '';
@@ -3887,12 +3884,12 @@ async function postPaymentJson<T extends Record<string, unknown>>(
 
   if (!parsed) {
     const isHtml = /^\s*</.test(rawText) || contentType.includes('text/html');
-    const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    const preview = rawText.replace(/\s+/g, ' ').trim().slice(0, 160);
     const technicalDetail = isHtml
       ? `HTTP ${res.status} (${contentType || 'text/html'}): ${endpoint} devolvió HTML en lugar de JSON. Verifica las Serverless Functions /api en Vercel. Fragmento: "${preview}"`
       : `HTTP ${res.status} (${contentType || 'sin content-type'}): Respuesta no JSON desde ${endpoint}: "${preview || 'vacía'}"`;
     console.error(`[Payment] Respuesta no JSON desde ${endpoint}:`, technicalDetail);
-    throw new PaymentApiError(fallbackError, {
+    throw new PaymentApiError(`No se pudo procesar el pago: [${technicalDetail}]`, {
       status: res.status,
       stage: 'server_validation',
       technicalDetail,
@@ -3901,14 +3898,16 @@ async function postPaymentJson<T extends Record<string, unknown>>(
 
   if (!res.ok) {
     const serverError =
-      typeof parsed.error === 'string' && parsed.error.trim() ? parsed.error : fallbackError;
+      typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error.trim()
+        : `${fallbackError} · JSON=${JSON.stringify(parsed)}`;
     const serverDetails =
-      typeof parsed.details === 'string' && parsed.details.trim() ? parsed.details : '';
+      typeof parsed.details === 'string' && parsed.details.trim() ? parsed.details.trim() : '';
     const technicalDetail = `HTTP ${res.status} en ${endpoint}: ${serverError}${
       serverDetails ? ` (${serverDetails})` : ''
     }`;
     console.error(`[Payment] Error HTTP ${res.status} desde ${endpoint}:`, parsed);
-    throw new PaymentApiError(serverError, {
+    throw new PaymentApiError(`No se pudo procesar el pago: [${technicalDetail}]`, {
       status: res.status,
       stage: 'server_validation',
       technicalDetail,
@@ -3928,10 +3927,13 @@ export async function fetchStripeTaxPreview(payload: {
     'No se pudo calcular el desglose de IVA.'
   );
   if (typeof data.amountEur !== 'number') {
-    throw new PaymentApiError('Respuesta de cálculo fiscal incompleta.', {
-      stage: 'server_validation',
-      technicalDetail: 'amountEur ausente en /api/payments/stripe/tax-preview',
-    });
+    throw new PaymentApiError(
+      `No se pudo procesar el pago: [Respuesta fiscal incompleta en /api/payments/stripe/tax-preview: ${JSON.stringify(data)}]`,
+      {
+        stage: 'server_validation',
+        technicalDetail: 'amountEur ausente en /api/payments/stripe/tax-preview',
+      }
+    );
   }
   return {
     currency: 'EUR',
@@ -3993,13 +3995,16 @@ export async function confirmStripePublicationPayment(payload: {
   const data = await postPaymentJson<Partial<ConfirmedPublicationPaymentResult>>(
     '/api/payments/stripe/confirm-listing',
     payload,
-    'El pago se procesó pero no se pudo activar la publicación. Reintenta confirmar.'
+    'Error confirmando la activación tras el pago.'
   );
   if (!data.success) {
-    throw new PaymentApiError('El servidor no confirmó la activación de la publicación.', {
-      stage: 'server_validation',
-      technicalDetail: 'success=false en /api/payments/stripe/confirm-listing',
-    });
+    throw new PaymentApiError(
+      `No se pudo procesar el pago: [El servidor devolvió success=false en /api/payments/stripe/confirm-listing: ${JSON.stringify(data)}]`,
+      {
+        stage: 'server_validation',
+        technicalDetail: 'success=false en /api/payments/stripe/confirm-listing',
+      }
+    );
   }
   return {
     success: true,
@@ -4027,17 +4032,20 @@ export async function processPublicationGooglePay(payload: {
   paymentData?: unknown;
   fallbackCardLast4?: string;
   expectedAmountCents?: number;
+  expectedAmountEur?: number;
+  simulatedTest?: boolean;
+  googlePaySdkError?: string;
   billingDetails?: StripeBillingDetails;
 }): Promise<ConfirmedPublicationPaymentResult> {
   const data = await postPaymentJson<Partial<ConfirmedPublicationPaymentResult>>(
     '/api/payments/google-pay',
     payload,
-    'No se pudo procesar el pago en este momento. Tus datos siguen guardados.'
+    'Error validando el pago en /api/payments/google-pay'
   );
 
   if (!data.success || !data.transactionId) {
     throw new PaymentApiError(
-      'El servidor respondió sin confirmación completa de la transacción.',
+      `No se pudo procesar el pago: [Respuesta incompleta en /api/payments/google-pay: ${JSON.stringify(data)}]`,
       {
         stage: 'server_validation',
         technicalDetail: `Respuesta incompleta en /api/payments/google-pay: ${JSON.stringify(data)}`,
