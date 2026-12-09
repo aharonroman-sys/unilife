@@ -464,13 +464,37 @@ service cloud.firestore {
 
     function isValidPublicationFees(data) {
       return data.keys().hasAll(['id', 'precio_publicacion_pisos', 'precio_publicacion_guia', 'currency', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'precio_publicacion_pisos', 'precio_publicacion_guia', 'currency', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'precio_publicacion_pisos', 'precio_publicacion_guia', 'precio_publicacion_fiesta', 'currency', 'updatedBy', 'updatedAt'])
         && isValidId(data.id)
         && data.precio_publicacion_pisos is number && data.precio_publicacion_pisos >= 0 && data.precio_publicacion_pisos <= 9999
         && data.precio_publicacion_guia is number && data.precio_publicacion_guia >= 0 && data.precio_publicacion_guia <= 9999
+        && (!('precio_publicacion_fiesta' in data) || (data.precio_publicacion_fiesta is number && data.precio_publicacion_fiesta >= 0 && data.precio_publicacion_fiesta <= 9999))
         && data.currency == 'EUR'
         && isValidId(data.updatedBy)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFiestaUniversitaria(data) {
+      return data.keys().hasAll(['id', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'creadorId', 'creadorRol', 'estado', 'tasaAplicada', 'tasaPagada', 'contadorClics', 'fechaCreacion'])
+        && data.keys().hasOnly(['id', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'creadorId', 'creadorNombre', 'creadorRol', 'estado', 'tasaAplicada', 'tasaPagada', 'stripeSessionId', 'motivoRechazo', 'contadorClics', 'fechaCreacion', 'updatedAt'])
+        && isValidId(data.id)
+        && data.titulo is string && data.titulo.size() >= 3 && data.titulo.size() <= 140
+        && data.discoteca is string && data.discoteca.size() >= 2 && data.discoteca.size() <= 120
+        && data.fecha is string && data.fecha.size() >= 4 && data.fecha.size() <= 40
+        && data.imagenUrl is string && data.imagenUrl.size() <= 160000
+        && data.ticketUrl is string && data.ticketUrl.size() >= 8 && data.ticketUrl.size() <= 500
+        && (data.ticketUrl.matches('^https://.*') || data.ticketUrl.matches('^http://.*'))
+        && isValidId(data.creadorId)
+        && (!('creadorNombre' in data) || (data.creadorNombre is string && data.creadorNombre.size() <= 120))
+        && data.creadorRol in ['empresario', 'moderador']
+        && data.estado in ['pendiente_revision', 'aprobada_pendiente_pago', 'publicada', 'rechazada']
+        && data.tasaAplicada is number && data.tasaAplicada >= 0 && data.tasaAplicada <= 9999
+        && data.tasaPagada is bool
+        && (!('stripeSessionId' in data) || data.stripeSessionId == null || (data.stripeSessionId is string && data.stripeSessionId.size() <= 160))
+        && (!('motivoRechazo' in data) || (data.motivoRechazo is string && data.motivoRechazo.size() <= 300))
+        && data.contadorClics is number && data.contadorClics >= 0 && data.contadorClics <= 10000000
+        && data.fechaCreacion is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidPaymentTransaction(data) {
@@ -1287,6 +1311,60 @@ service cloud.firestore {
         );
       allow update: if false;
       allow delete: if isValidId(transactionId) && isModerator();
+    }
+
+    // =========================================================================
+    // FIESTAS UNIVERSITARIAS (APPROVAL, STRIPE CHECKOUT & CLICK ANALYTICS)
+    // =========================================================================
+    match /fiestasUniversitarias/{fiestaId} {
+      allow get: if isValidId(fiestaId) && (existing().estado == 'publicada' || isOwner(existing().creadorId) || isModerator());
+      allow list: if resource.data.estado == 'publicada' || (isSignedIn() && resource.data.creadorId == request.auth.uid) || isModerator();
+      allow create: if isValidId(fiestaId)
+        && isNotBanned()
+        && isValidFiestaUniversitaria(incoming())
+        && incoming().id == fiestaId
+        && incoming().creadorId == request.auth.uid
+        && incoming().contadorClics == 0
+        && incoming().fechaCreacion == request.time
+        && (
+          (isModerator()
+            && incoming().creadorRol == 'moderador'
+            && incoming().estado == 'publicada'
+            && incoming().tasaAplicada == 0
+            && incoming().tasaPagada == true)
+          || (isBusinessAccount()
+            && incoming().creadorRol == 'empresario'
+            && incoming().estado == 'pendiente_revision'
+            && incoming().tasaPagada == false)
+        );
+      allow update: if isValidId(fiestaId)
+        && isValidFiestaUniversitaria(incoming())
+        && incoming().id == existing().id
+        && incoming().creadorId == existing().creadorId
+        && incoming().creadorRol == existing().creadorRol
+        && incoming().fechaCreacion == existing().fechaCreacion
+        && (
+          (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'tasaAplicada', 'tasaPagada', 'stripeSessionId', 'motivoRechazo', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'updatedAt']))
+          || (isOwner(existing().creadorId) && isNotBanned()
+            && existing().estado == 'aprobada_pendiente_pago'
+            && existing().tasaPagada == false
+            && incoming().estado == 'publicada'
+            && incoming().tasaPagada == true
+            && incoming().tasaAplicada == existing().tasaAplicada
+            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'tasaPagada', 'stripeSessionId', 'updatedAt']))
+          || (isOwner(existing().creadorId) && isNotBanned()
+            && existing().estado == 'aprobada_pendiente_pago'
+            && incoming().estado == existing().estado
+            && incoming().tasaPagada == existing().tasaPagada
+            && incoming().tasaAplicada == existing().tasaAplicada
+            && incoming().diff(existing()).affectedKeys().hasOnly(['stripeSessionId', 'updatedAt']))
+          || (isNotBanned()
+            && existing().estado == 'publicada'
+            && incoming().contadorClics == existing().contadorClics + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['contadorClics']))
+        );
+      allow delete: if isValidId(fiestaId) && (isModerator() || (isOwner(existing().creadorId) && existing().estado != 'publicada'));
     }
   }
 }

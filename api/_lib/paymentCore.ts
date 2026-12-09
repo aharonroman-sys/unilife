@@ -1,67 +1,18 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import Stripe from 'stripe';
+import type Stripe from 'stripe';
 
 export interface FirebaseAppletConfig {
   projectId: string;
-  firestoreDatabaseId?: string;
+  firestoreDatabaseId: string;
 }
-
-const FALLBACK_FIREBASE_CONFIG: FirebaseAppletConfig = {
-  projectId: 'unilife-algeciras',
-  firestoreDatabaseId: 'ai-studio-5866850f-264a-4e9d-a0fd-cbb281a85a0a',
-};
-
-function loadFirebaseAppletConfig(): FirebaseAppletConfig {
-  const candidates = [path.resolve(process.cwd(), 'firebase-applet-config.json')];
-  try {
-    const currentDir = path.dirname(fileURLToPath(import.meta.url));
-    candidates.push(path.resolve(currentDir, '../../firebase-applet-config.json'));
-  } catch {
-    // Ignore when bundled into non-URL runtime
-  }
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate)) {
-        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as Partial<FirebaseAppletConfig>;
-        if (parsed.projectId) {
-          return {
-            projectId: parsed.projectId,
-            firestoreDatabaseId: parsed.firestoreDatabaseId || FALLBACK_FIREBASE_CONFIG.firestoreDatabaseId,
-          };
-        }
-      }
-    } catch {
-      // Fallback to embedded project metadata if runtime bundler excludes JSON file
-    }
-  }
-  return FALLBACK_FIREBASE_CONFIG;
-}
-
-const firebaseConfig = loadFirebaseAppletConfig();
-
-const firebaseAdminApp = getApps().length
-  ? getApp()
-  : initializeApp({ projectId: firebaseConfig.projectId });
-
-const adminAuth = getAuth(firebaseAdminApp);
-
-const FIRESTORE_DATABASE_ID =
-  firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim()
-    ? firebaseConfig.firestoreDatabaseId.trim()
-    : '(default)';
 
 const DEFAULT_PUBLICATION_FEES = {
   precio_publicacion_pisos: 9.99,
   precio_publicacion_guia: 14.99,
+  precio_publicacion_fiesta: 19.99,
 };
 
-const DEFAULT_TAX_CODE = process.env.STRIPE_TAX_CODE_LISTING?.trim() || 'txcd_10701000';
 const DEFAULT_TAX_BEHAVIOR: 'inclusive' = 'inclusive';
 const DEFAULT_SPAIN_VAT_RATE = 21;
 
@@ -70,9 +21,14 @@ const webhookVerifiedIntents = new Map<
   string,
   { status: string; amountReceived: number; currency: string; updatedAt: number }
 >();
+const webhookVerifiedFiestaSessions = new Map<
+  string,
+  { fiestaId: string; creadorId: string; amountTotal: number; currency: string; updatedAt: number }
+>();
 
 let cachedStripeKey = '';
 let cachedStripeClient: Stripe | null = null;
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
 
 export interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -83,7 +39,27 @@ export interface ApiResponse extends ServerResponse {
   json?: (body: unknown) => void;
 }
 
+export function getFirebaseProjectConfig(): FirebaseAppletConfig {
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() ||
+    process.env.VITE_FIREBASE_PROJECT_ID?.trim() ||
+    'unilife-algeciras';
+  const firestoreDatabaseId =
+    process.env.FIREBASE_DATABASE_ID?.trim() ||
+    process.env.VITE_FIREBASE_DATABASE_ID?.trim() ||
+    'ai-studio-5866850f-264a-4e9d-a0fd-cbb281a85a0a';
+  return { projectId, firestoreDatabaseId };
+}
+
+export function getFirestoreBaseUrl(): string {
+  const cfg = getFirebaseProjectConfig();
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    cfg.projectId
+  )}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents`;
+}
+
 export function sendJson(res: ApiResponse, statusCode: number, payload: unknown): void {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   if (typeof res.status === 'function' && typeof res.json === 'function') {
     const chained = res.status(statusCode);
     if (typeof chained.json === 'function') {
@@ -92,7 +68,6 @@ export function sendJson(res: ApiResponse, statusCode: number, payload: unknown)
     }
   }
   res.statusCode = statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));
 }
 
@@ -123,7 +98,7 @@ export async function parseJsonBody(req: ApiRequest): Promise<Record<string, unk
   return JSON.parse(raw) as Record<string, unknown>;
 }
 
-export function getStripeClient(): Stripe | null {
+export async function getStripeClientAsync(): Promise<Stripe | null> {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
   if (!secretKey || !/^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(secretKey)) {
     return null;
@@ -131,8 +106,9 @@ export function getStripeClient(): Stripe | null {
   if (cachedStripeClient && cachedStripeKey === secretKey) {
     return cachedStripeClient;
   }
+  const { default: StripeCtor } = await import('stripe');
   cachedStripeKey = secretKey;
-  cachedStripeClient = new Stripe(secretKey, {
+  cachedStripeClient = new StripeCtor(secretKey, {
     appInfo: {
       name: 'UniLife Algeciras',
       url: 'https://unilife-rosy.vercel.app',
@@ -142,20 +118,98 @@ export function getStripeClient(): Stripe | null {
 }
 
 export function getGooglePayEnvironment(): 'TEST' | 'PRODUCTION' {
-  if (process.env.GOOGLE_PAY_ENVIRONMENT === 'PRODUCTION') {
-    return 'PRODUCTION';
-  }
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
-  if (secretKey.startsWith('sk_live_')) {
+  if (process.env.GOOGLE_PAY_ENVIRONMENT?.trim() === 'PRODUCTION' && secretKey.startsWith('sk_live_')) {
     return 'PRODUCTION';
   }
   return 'TEST';
 }
 
-function getFirestoreBaseUrl(): string {
-  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents`;
+async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedGoogleCerts && cachedGoogleCerts.expiresAt > now) {
+    return cachedGoogleCerts.certs;
+  }
+  const certUrl =
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+  const res = await fetch(certUrl);
+  if (!res.ok) {
+    throw new Error(`No se pudieron obtener certificados públicos de Firebase (HTTP ${res.status}).`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600_000;
+  cachedGoogleCerts = { certs, expiresAt: now + ttlMs };
+  return certs;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const jsonText = Buffer.from(segment, 'base64url').toString('utf8');
+  return JSON.parse(jsonText) as T;
+}
+
+export async function verifyFirebaseIdTokenNative(
+  idToken: string,
+  projectId: string
+): Promise<{ uid: string }> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw Object.assign(new Error('Token de autenticación Firebase con formato inválido.'), {
+      statusCode: 401,
+    });
+  }
+  const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(parts[0]);
+  const payload = decodeBase64UrlJson<{
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+  }>(parts[1]);
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw Object.assign(new Error('Algoritmo o kid del token Firebase inválido.'), {
+      statusCode: 401,
+    });
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    !payload.sub ||
+    payload.aud !== projectId ||
+    payload.iss !== `https://securetoken.google.com/${projectId}`
+  ) {
+    throw Object.assign(new Error('El token Firebase no corresponde a este proyecto.'), {
+      statusCode: 401,
+    });
+  }
+  if (typeof payload.exp !== 'number' || payload.exp < nowSec - 60) {
+    throw Object.assign(new Error('Tu sesión Firebase ha caducado. Inicia sesión de nuevo.'), {
+      statusCode: 401,
+    });
+  }
+
+  let certs = await fetchGoogleSecureTokenCerts();
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    cachedGoogleCerts = null;
+    certs = await fetchGoogleSecureTokenCerts();
+    certPem = certs[header.kid];
+    if (!certPem) {
+      throw Object.assign(new Error('Certificado de firma Firebase no encontrado.'), {
+        statusCode: 401,
+      });
+    }
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${parts[0]}.${parts[1]}`);
+  const valid = verifier.verify(certPem, Buffer.from(parts[2], 'base64url'));
+  if (!valid) {
+    throw Object.assign(new Error('Firma de sesión Firebase inválida.'), { statusCode: 401 });
+  }
+
+  return { uid: payload.sub };
 }
 
 function parseFirestoreNumber(field: Record<string, unknown> | undefined): number | null {
@@ -184,7 +238,11 @@ function centsToEur(cents: number): number {
 
 async function fetchAuthoritativePublicationFees(
   idToken?: string
-): Promise<{ precio_publicacion_pisos: number; precio_publicacion_guia: number }> {
+): Promise<{
+  precio_publicacion_pisos: number;
+  precio_publicacion_guia: number;
+  precio_publicacion_fiesta: number;
+}> {
   const url = `${getFirestoreBaseUrl()}/appSettings/publicationFees`;
   try {
     const res = await fetch(url, {
@@ -202,11 +260,14 @@ async function fetchAuthoritativePublicationFees(
     const fields = docData.fields || {};
     const pisos = parseFirestoreNumber(fields.precio_publicacion_pisos);
     const guia = parseFirestoreNumber(fields.precio_publicacion_guia);
+    const fiesta = parseFirestoreNumber(fields.precio_publicacion_fiesta);
     return {
       precio_publicacion_pisos:
         pisos !== null ? roundEur(pisos) : DEFAULT_PUBLICATION_FEES.precio_publicacion_pisos,
       precio_publicacion_guia:
         guia !== null ? roundEur(guia) : DEFAULT_PUBLICATION_FEES.precio_publicacion_guia,
+      precio_publicacion_fiesta:
+        fiesta !== null ? roundEur(fiesta) : DEFAULT_PUBLICATION_FEES.precio_publicacion_fiesta,
     };
   } catch (err) {
     console.error('Error fetching authoritative publication fees:', err);
@@ -365,6 +426,7 @@ async function computePublicationTaxBreakdown(params: {
     return buildFallbackInclusiveBreakdown(amountCents, billing.country);
   }
 
+  const taxCode = process.env.STRIPE_TAX_CODE_LISTING?.trim() || 'txcd_10701000';
   const stripeTaxId = resolveStripeTaxIdParam(billing.country, billing.taxId);
 
   try {
@@ -382,7 +444,7 @@ async function computePublicationTaxBreakdown(params: {
           amount: amountCents,
           reference: `unilife_${section}_listing`,
           tax_behavior: DEFAULT_TAX_BEHAVIOR,
-          tax_code: DEFAULT_TAX_CODE,
+          tax_code: taxCode,
         },
       ],
       customer_details: {
@@ -431,37 +493,6 @@ async function computePublicationTaxBreakdown(params: {
   }
 }
 
-function extractStripeTokenFromGooglePay(paymentData: unknown): string | null {
-  if (!paymentData || typeof paymentData !== 'object') return null;
-  const methodData = (paymentData as Record<string, unknown>).paymentMethodData;
-  if (!methodData || typeof methodData !== 'object') return null;
-  const tokenizationData = (methodData as Record<string, unknown>).tokenizationData;
-  if (!tokenizationData || typeof tokenizationData !== 'object') return null;
-  const rawToken = (tokenizationData as Record<string, unknown>).token;
-  if (typeof rawToken !== 'string' || !rawToken.trim()) return null;
-  try {
-    const parsed = JSON.parse(rawToken) as { id?: unknown };
-    if (typeof parsed.id === 'string' && parsed.id.startsWith('tok_')) {
-      return parsed.id;
-    }
-  } catch {
-    if (rawToken.startsWith('tok_')) {
-      return rawToken;
-    }
-  }
-  return null;
-}
-
-function extractRawGooglePayToken(paymentData: unknown): string | null {
-  if (!paymentData || typeof paymentData !== 'object') return null;
-  const methodData = (paymentData as Record<string, unknown>).paymentMethodData;
-  if (!methodData || typeof methodData !== 'object') return null;
-  const tokenizationData = (methodData as Record<string, unknown>).tokenizationData;
-  if (!tokenizationData || typeof tokenizationData !== 'object') return null;
-  const rawToken = (tokenizationData as Record<string, unknown>).token;
-  return typeof rawToken === 'string' && rawToken.trim().length > 0 ? rawToken : null;
-}
-
 function toFirestoreNumber(value: number): { integerValue: string } | { doubleValue: number } {
   return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
 }
@@ -488,7 +519,8 @@ async function commitPaidListingTransaction(params: {
   gatewayTransactionId: string;
   tokenDigest: string;
 }): Promise<void> {
-  const docPrefix = `projects/${firebaseConfig.projectId}/databases/${FIRESTORE_DATABASE_ID}/documents`;
+  const cfg = getFirebaseProjectConfig();
+  const docPrefix = `projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents`;
   const listingPath = `${docPrefix}/${params.collectionName}/${params.listingId}`;
   const txPath = `${docPrefix}/paymentTransactions/${params.transactionId}`;
 
@@ -620,16 +652,8 @@ async function verifyAuthenticatedBusinessListing(params: {
     });
   }
 
-  let uid = '';
-  try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
-    uid = decoded.uid;
-  } catch (err) {
-    throw Object.assign(new Error('Sesión Firebase inválida o caducada. Inicia sesión de nuevo.'), {
-      statusCode: 401,
-      details: err instanceof Error ? err.message : 'verifyIdToken failed',
-    });
-  }
+  const cfg = getFirebaseProjectConfig();
+  const { uid } = await verifyFirebaseIdTokenNative(idToken, cfg.projectId);
 
   if (params.sectionRaw !== 'pisos' && params.sectionRaw !== 'guia') {
     throw Object.assign(new Error('Sección de publicación inválida.'), {
@@ -684,7 +708,7 @@ async function verifyAuthenticatedBusinessListing(params: {
 
 function formatErrorPayload(err: unknown, fallbackMsg: string): {
   statusCode: number;
-  body: { error: string; details?: string };
+  body: { success: false; error: string; details?: string };
 } {
   const statusCode =
     typeof err === 'object' &&
@@ -705,6 +729,7 @@ function formatErrorPayload(err: unknown, fallbackMsg: string): {
   return {
     statusCode,
     body: {
+      success: false,
       error: message,
       ...(details ? { details } : {}),
     },
@@ -714,11 +739,12 @@ function formatErrorPayload(err: unknown, fallbackMsg: string): {
 export async function handlePaymentsConfig(_req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
     const fees = await fetchAuthoritativePublicationFees();
-    const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY?.trim());
-    const stripePublishableConfigured = Boolean(
-      process.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim()
-    );
+    const rawSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
+    const stripeConfigured = /^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(rawSecret);
+    const rawPub = process.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim() || '';
+    const stripePublishableConfigured = /^pk_(test|live)_[a-zA-Z0-9]+$/.test(rawPub);
     sendJson(res, 200, {
+      success: true,
       environment: getGooglePayEnvironment(),
       currency: 'EUR',
       countryCode: 'ES',
@@ -727,7 +753,7 @@ export async function handlePaymentsConfig(_req: ApiRequest, res: ApiResponse): 
       stripePublishableConfigured,
       stripeElementsReady: stripeConfigured && stripePublishableConfigured,
       taxBehavior: DEFAULT_TAX_BEHAVIOR,
-      taxCode: DEFAULT_TAX_CODE,
+      taxCode: process.env.STRIPE_TAX_CODE_LISTING?.trim() || 'txcd_10701000',
       fees,
     });
   } catch (err) {
@@ -744,14 +770,15 @@ export async function handleStripeTaxPreview(req: ApiRequest, res: ApiResponse):
     const authHeader = String(req.headers.authorization || '');
     const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (!idToken) {
-      sendJson(res, 401, { error: 'Falta el token de autenticación Firebase.' });
+      sendJson(res, 401, { success: false, error: 'Falta el token de autenticación Firebase.' });
       return;
     }
-    await adminAuth.verifyIdToken(idToken);
+    const cfg = getFirebaseProjectConfig();
+    await verifyFirebaseIdTokenNative(idToken, cfg.projectId);
 
     const body = await parseJsonBody(req);
     if (body.section !== 'pisos' && body.section !== 'guia') {
-      sendJson(res, 400, { error: 'Sección de publicación inválida.' });
+      sendJson(res, 400, { success: false, error: 'Sección de publicación inválida.' });
       return;
     }
 
@@ -760,7 +787,7 @@ export async function handleStripeTaxPreview(req: ApiRequest, res: ApiResponse):
       body.section === 'pisos' ? fees.precio_publicacion_pisos : fees.precio_publicacion_guia;
     const amountCents = Math.round(authoritativeAmountEur * 100);
     const billing = sanitizeBillingDetails(body.billingDetails);
-    const stripe = getStripeClient();
+    const stripe = await getStripeClientAsync();
 
     const breakdown = await computePublicationTaxBreakdown({
       stripe,
@@ -770,6 +797,7 @@ export async function handleStripeTaxPreview(req: ApiRequest, res: ApiResponse):
     });
 
     sendJson(res, 200, {
+      success: true,
       currency: 'EUR',
       ...breakdown,
     });
@@ -781,9 +809,10 @@ export async function handleStripeTaxPreview(req: ApiRequest, res: ApiResponse):
 
 export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    const stripe = getStripeClient();
+    const stripe = await getStripeClientAsync();
     if (!stripe) {
       sendJson(res, 503, {
+        success: false,
         error:
           'Stripe no está configurado en el servidor (falta STRIPE_SECRET_KEY en Settings → Secrets).',
       });
@@ -798,11 +827,14 @@ export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse
     });
 
     if (ctx.listing.status === 'active') {
-      sendJson(res, 409, { error: 'Esta publicación ya está activa y pagada.' });
+      sendJson(res, 409, { success: false, error: 'Esta publicación ya está activa y pagada.' });
       return;
     }
     if (ctx.listing.status !== 'pendiente_pago') {
-      sendJson(res, 400, { error: 'La publicación no está en estado pendiente de pago.' });
+      sendJson(res, 400, {
+        success: false,
+        error: 'La publicación no está en estado pendiente de pago.',
+      });
       return;
     }
 
@@ -810,6 +842,7 @@ export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse
 
     if (ctx.amountCents === 0) {
       sendJson(res, 200, {
+        success: true,
         freeTariff: true,
         amountEur: 0,
         subtotalEur: 0,
@@ -878,6 +911,7 @@ export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse
     );
 
     sendJson(res, 200, {
+      success: true,
       freeTariff: false,
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
@@ -891,9 +925,10 @@ export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse
 
 export async function handleStripeConfirmListing(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    const stripe = getStripeClient();
+    const stripe = await getStripeClientAsync();
     if (!stripe) {
       sendJson(res, 503, {
+        success: false,
         error: 'Stripe no está configurado en el servidor (falta STRIPE_SECRET_KEY).',
       });
       return;
@@ -904,7 +939,7 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
       typeof body.paymentIntentId !== 'string' ||
       !/^pi_[a-zA-Z0-9_]{6,120}$/.test(body.paymentIntentId)
     ) {
-      sendJson(res, 400, { error: 'Identificador de PaymentIntent inválido.' });
+      sendJson(res, 400, { success: false, error: 'Identificador de PaymentIntent inválido.' });
       return;
     }
 
@@ -930,19 +965,24 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
       return;
     }
     if (ctx.listing.status !== 'pendiente_pago') {
-      sendJson(res, 400, { error: 'La publicación no está en estado pendiente de pago.' });
+      sendJson(res, 400, {
+        success: false,
+        error: 'La publicación no está en estado pendiente de pago.',
+      });
       return;
     }
 
     const pi = await stripe.paymentIntents.retrieve(body.paymentIntentId);
     if (pi.status !== 'succeeded') {
       sendJson(res, 402, {
+        success: false,
         error: `El pago todavía no se ha confirmado (estado: ${pi.status}).`,
       });
       return;
     }
     if (pi.currency !== 'eur' || pi.amount_received < ctx.amountCents) {
       sendJson(res, 402, {
+        success: false,
         error: 'El importe confirmado por Stripe no coincide con la tarifa vigente.',
       });
       return;
@@ -953,6 +993,7 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
       pi.metadata?.section !== ctx.section
     ) {
       sendJson(res, 403, {
+        success: false,
         error: 'El PaymentIntent no corresponde a esta publicación o cuenta.',
       });
       return;
@@ -1019,318 +1060,90 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
   }
 }
 
-export async function handleGooglePayProcess(req: ApiRequest, res: ApiResponse): Promise<void> {
-  try {
-    const body = await parseJsonBody(req);
-    const ctx = await verifyAuthenticatedBusinessListing({
-      req,
-      sectionRaw: body.section,
-      listingIdRaw: body.listingId,
-    });
-
-    if (ctx.listing.status === 'active') {
-      sendJson(res, 200, {
-        success: true,
-        alreadyActive: true,
-        transactionId: `tx_existing_${ctx.listingId}`,
-        listingId: ctx.listingId,
-        section: ctx.section,
-        status: 'active',
-        amountEur: ctx.authoritativeAmountEur,
-        currency: 'EUR',
-        environment: getGooglePayEnvironment(),
-        gateway: 'existing',
-        gatewayTransactionId: ctx.listingId,
-      });
-      return;
-    }
-    if (ctx.listing.status !== 'pendiente_pago') {
-      sendJson(res, 400, {
-        error: 'La publicación no está en estado pendiente de pago.',
-        details: `Current listing status: ${ctx.listing.status}`,
-      });
-      return;
-    }
-
-    // Integer-cent consistency check (supports expectedAmountCents or expectedAmountEur like 9.99)
-    let clientExpectedCents: number | null = null;
-    if (typeof body.expectedAmountCents === 'number' && Number.isFinite(body.expectedAmountCents)) {
-      clientExpectedCents = Math.round(body.expectedAmountCents);
-    } else if (typeof body.expectedAmountEur === 'number' && Number.isFinite(body.expectedAmountEur)) {
-      clientExpectedCents = Math.round(body.expectedAmountEur * 100);
-    } else if (typeof body.expectedAmountEur === 'string' && body.expectedAmountEur.trim()) {
-      const normalized = Number(body.expectedAmountEur.trim().replace(',', '.'));
-      if (Number.isFinite(normalized)) {
-        clientExpectedCents = Math.round(normalized * 100);
-      }
-    }
-
-    if (clientExpectedCents !== null && clientExpectedCents !== ctx.amountCents) {
-      sendJson(res, 409, {
-        error: `La tarifa actualizada (${ctx.authoritativeAmountEur.toFixed(2)} €) difiere del importe mostrado.`,
-        details: `expectedAmountCents=${clientExpectedCents}, authoritativeCents=${ctx.amountCents}`,
-      });
-      return;
-    }
-
-    const env = getGooglePayEnvironment();
-    const stripe = getStripeClient();
-    const isSimulatedTest = env === 'TEST' && body.simulatedTest === true;
-    const billing = sanitizeBillingDetails(body.billingDetails);
-    const breakdown = await computePublicationTaxBreakdown({
-      stripe: isSimulatedTest ? null : stripe,
-      amountCents: ctx.amountCents,
-      section: ctx.section,
-      billing,
-    });
-
-    const rawGooglePayToken = extractRawGooglePayToken(body.paymentData);
-    const requestedMethod =
-      body.paymentMethod === 'card_fallback' ? 'card_fallback' : 'google_pay';
-
-    let effectivePaymentMethod: 'google_pay' | 'card_fallback' | 'free_tariff' = requestedMethod;
-    let gateway = 'google-pay-test-sandbox';
-    let gatewayTransactionId = `gptest_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-    let tokenDigest = crypto
-      .createHash('sha256')
-      .update(rawGooglePayToken || `test:${ctx.uid}:${ctx.listingId}:${Date.now()}`)
-      .digest('hex');
-
-    if (ctx.amountCents === 0) {
-      effectivePaymentMethod = 'free_tariff';
-      gateway = 'zero-fee-tariff';
-      gatewayTransactionId = `free_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-    } else if (requestedMethod === 'google_pay') {
-      if (!rawGooglePayToken && !isSimulatedTest) {
-        sendJson(res, 400, {
-          error: 'No se recibió un token de pago válido desde Google Pay / Google Wallet.',
-          details: 'paymentData.paymentMethodData.tokenizationData.token vacío o ausente',
-        });
-        return;
-      }
-
-      const tokenSeed =
-        rawGooglePayToken ||
-        `simulated_test_${ctx.uid}_${ctx.listingId}_${ctx.amountCents}_${Date.now()}`;
-      tokenDigest = crypto.createHash('sha256').update(tokenSeed).digest('hex');
-      const stripeTokenId = isSimulatedTest ? null : extractStripeTokenFromGooglePay(body.paymentData);
-
-      if (stripe && stripeTokenId && !isSimulatedTest) {
-        try {
-          const pi = await stripe.paymentIntents.create(
-            {
-              amount: ctx.amountCents,
-              currency: 'eur',
-              confirm: true,
-              automatic_payment_methods: {
-                enabled: true,
-                allow_redirects: 'never',
-              },
-              payment_method_data: {
-                type: 'card',
-                card: {
-                  token: stripeTokenId,
-                },
-              } as Stripe.PaymentIntentCreateParams.PaymentMethodData,
-              description: `UniLife Algeciras - Publicación en ${
-                ctx.section === 'pisos' ? 'Pisos' : 'Guía'
-              } (${ctx.listingId}) · IVA incluido`,
-              metadata: {
-                uid: ctx.uid,
-                section: ctx.section,
-                listingId: ctx.listingId,
-                environment: env,
-                taxBehavior: 'inclusive',
-                taxRatePercent: String(breakdown.taxRatePercent),
-                subtotalEur: breakdown.subtotalEur.toFixed(2),
-                taxAmountEur: breakdown.taxAmountEur.toFixed(2),
-                taxCountry: breakdown.taxCountry,
-                taxSource: breakdown.taxSource,
-                ...(breakdown.stripeCalculationId
-                  ? { stripeCalculationId: breakdown.stripeCalculationId }
-                  : {}),
-              },
-              ...(breakdown.stripeCalculationId
-                ? {
-                    hooks: {
-                      inputs: {
-                        tax: {
-                          calculation: breakdown.stripeCalculationId,
-                        },
-                      },
-                    },
-                  }
-                : {}),
-            },
-            {
-              idempotencyKey: `unilife_gpay_${ctx.uid}_${ctx.listingId}_${tokenDigest.slice(0, 24)}`,
-            }
-          );
-
-          if (pi.status !== 'succeeded' || pi.amount !== ctx.amountCents) {
-            sendJson(res, 402, {
-              error: `El cargo en Stripe quedó en estado "${pi.status}" (${pi.amount} vs ${ctx.amountCents} céntimos).`,
-              details: `PaymentIntent ${pi.id} status=${pi.status}`,
-            });
-            return;
-          }
-
-          gateway = 'stripe';
-          gatewayTransactionId = pi.id;
-        } catch (stripeErr) {
-          const stripeMsg =
-            stripeErr instanceof Error ? stripeErr.message : 'Error rechazado por Stripe';
-          sendJson(res, 402, {
-            error: `Stripe rechazó el token de Google Pay: ${stripeMsg}`,
-            details: stripeMsg,
-          });
-          return;
-        }
-      } else if (env === 'PRODUCTION') {
-        sendJson(res, stripe ? 400 : 503, {
-          error: stripe
-            ? 'El token de Google Pay en producción debe incluir un token Stripe válido (tok_...).'
-            : 'Pasarela de cobro en producción pendiente de configurar (STRIPE_SECRET_KEY en el servidor).',
-          details: stripe ? 'Missing tok_ in Google Pay token' : 'Missing STRIPE_SECRET_KEY',
-        });
-        return;
-      } else {
-        // TEST mode without Stripe dependency (either no STRIPE_SECRET_KEY, gateway='example', or simulated fallback)
-        gateway = isSimulatedTest ? 'google-pay-test-simulation' : 'google-pay-test-sandbox';
-        gatewayTransactionId = `gptest_${ctx.amountCents}_${crypto
-          .randomUUID()
-          .replace(/-/g, '')
-          .slice(0, 14)}`;
-      }
-    } else {
-      if (env === 'PRODUCTION') {
-        sendJson(res, 400, {
-          error:
-            'En modo producción utiliza un navegador o dispositivo compatible con Google Pay / Google Wallet o Stripe.',
-        });
-        return;
-      }
-      const cleanLast4 =
-        typeof body.fallbackCardLast4 === 'string'
-          ? body.fallbackCardLast4.replace(/\D/g, '')
-          : '';
-      if (cleanLast4.length !== 4) {
-        sendJson(res, 400, {
-          error: 'Introduce los 4 dígitos de tarjeta de prueba válidos para continuar.',
-        });
-        return;
-      }
-      gateway = 'card-fallback-test-sandbox';
-      gatewayTransactionId = `cardtest_${cleanLast4}_${crypto
-        .randomUUID()
-        .replace(/-/g, '')
-        .slice(0, 14)}`;
-    }
-
-    const transactionId = `tx_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-
-    await commitPaidListingTransaction({
-      idToken: ctx.idToken,
-      collectionName: ctx.collectionName,
-      listingId: ctx.listingId,
-      listingTitle: ctx.listing.title,
-      section: ctx.section,
-      uid: ctx.uid,
-      businessName: ctx.listing.businessName,
-      amountEur: ctx.authoritativeAmountEur,
-      subtotalEur: breakdown.subtotalEur,
-      taxAmountEur: breakdown.taxAmountEur,
-      taxBehavior: 'inclusive',
-      taxRatePercent: breakdown.taxRatePercent,
-      taxCountry: breakdown.taxCountry,
-      stripeCalculationId: breakdown.stripeCalculationId,
-      transactionId,
-      paymentMethod: effectivePaymentMethod,
-      environment: env,
-      gateway,
-      gatewayTransactionId,
-      tokenDigest,
-    });
-
-    sendJson(res, 200, {
-      success: true,
-      transactionId,
-      listingId: ctx.listingId,
-      section: ctx.section,
-      status: 'active',
-      amountEur: ctx.authoritativeAmountEur,
-      amountCents: ctx.amountCents,
-      subtotalEur: breakdown.subtotalEur,
-      taxAmountEur: breakdown.taxAmountEur,
-      taxRatePercent: breakdown.taxRatePercent,
-      taxCountry: breakdown.taxCountry,
-      currency: 'EUR',
-      environment: env,
-      gateway,
-      gatewayTransactionId,
-    });
-  } catch (err) {
-    const formatted = formatErrorPayload(err, 'Error interno procesando el pago con Google Pay.');
-    sendJson(res, formatted.statusCode, formatted.body);
-  }
-}
-
 export async function handleStripeWebhook(
   req: ApiRequest,
   res: ApiResponse,
   rawBody: Buffer
 ): Promise<void> {
-  const stripe = getStripeClient();
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
-  const signature = req.headers['stripe-signature'];
-
-  if (!stripe || !webhookSecret) {
-    sendJson(res, 503, {
-      error: 'Stripe Webhook no configurado (faltan STRIPE_SECRET_KEY o STRIPE_WEBHOOK_SECRET).',
-    });
-    return;
-  }
-  if (typeof signature !== 'string' || !Buffer.isBuffer(rawBody)) {
-    sendJson(res, 400, { error: 'Firma de webhook ausente o cuerpo inválido.' });
-    return;
-  }
-
-  let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Firma inválida';
-    sendJson(res, 400, { error: `Webhook signature verification failed: ${msg}` });
-    return;
-  }
+    const stripe = await getStripeClientAsync();
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() || '';
+    const signature = req.headers['stripe-signature'];
 
-  if (processedWebhookEventIds.has(event.id)) {
-    sendJson(res, 200, { received: true, duplicate: true });
-    return;
-  }
-
-  if (processedWebhookEventIds.size >= 1000) {
-    const oldest = processedWebhookEventIds.values().next().value;
-    if (oldest) processedWebhookEventIds.delete(oldest);
-  }
-  processedWebhookEventIds.add(event.id);
-
-  if (
-    event.type === 'payment_intent.succeeded' ||
-    event.type === 'payment_intent.payment_failed'
-  ) {
-    const pi = event.data.object as Stripe.PaymentIntent;
-    if (webhookVerifiedIntents.size >= 1000) {
-      const oldestPi = webhookVerifiedIntents.keys().next().value;
-      if (oldestPi) webhookVerifiedIntents.delete(oldestPi);
+    if (!stripe || !webhookSecret) {
+      sendJson(res, 503, {
+        success: false,
+        error: 'Stripe Webhook no configurado (faltan STRIPE_SECRET_KEY o STRIPE_WEBHOOK_SECRET).',
+      });
+      return;
     }
-    webhookVerifiedIntents.set(pi.id, {
-      status: pi.status,
-      amountReceived: pi.amount_received,
-      currency: pi.currency,
-      updatedAt: Date.now(),
-    });
-  }
+    if (typeof signature !== 'string' || !Buffer.isBuffer(rawBody)) {
+      sendJson(res, 400, { success: false, error: 'Firma de webhook ausente o cuerpo inválido.' });
+      return;
+    }
 
-  sendJson(res, 200, { received: true });
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Firma inválida';
+      sendJson(res, 400, {
+        success: false,
+        error: `Webhook signature verification failed: ${msg}`,
+      });
+      return;
+    }
+
+    if (processedWebhookEventIds.has(event.id)) {
+      sendJson(res, 200, { received: true, duplicate: true });
+      return;
+    }
+
+    if (processedWebhookEventIds.size >= 1000) {
+      const oldest = processedWebhookEventIds.values().next().value;
+      if (oldest) processedWebhookEventIds.delete(oldest);
+    }
+    processedWebhookEventIds.add(event.id);
+
+    if (
+      event.type === 'payment_intent.succeeded' ||
+      event.type === 'payment_intent.payment_failed'
+    ) {
+      const pi = event.data.object as Stripe.PaymentIntent;
+      if (webhookVerifiedIntents.size >= 1000) {
+        const oldestPi = webhookVerifiedIntents.keys().next().value;
+        if (oldestPi) webhookVerifiedIntents.delete(oldestPi);
+      }
+      webhookVerifiedIntents.set(pi.id, {
+        status: pi.status,
+        amountReceived: pi.amount_received,
+        currency: pi.currency,
+        updatedAt: Date.now(),
+      });
+    } else if (event.type === 'checkout.session.completed') {
+      const session = event.data.object as Stripe.Checkout.Session;
+      if (
+        session.metadata?.tipo === 'fiesta_universitaria' &&
+        session.payment_status === 'paid' &&
+        session.metadata.fiestaId
+      ) {
+        if (webhookVerifiedFiestaSessions.size >= 1000) {
+          const oldestSession = webhookVerifiedFiestaSessions.keys().next().value;
+          if (oldestSession) webhookVerifiedFiestaSessions.delete(oldestSession);
+        }
+        webhookVerifiedFiestaSessions.set(session.id, {
+          fiestaId: session.metadata.fiestaId,
+          creadorId: session.metadata.creadorId || '',
+          amountTotal: session.amount_total ?? 0,
+          currency: session.currency || 'eur',
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    sendJson(res, 200, { received: true });
+  } catch (err) {
+    const formatted = formatErrorPayload(err, 'Error interno procesando Stripe Webhook.');
+    sendJson(res, formatted.statusCode, formatted.body);
+  }
 }

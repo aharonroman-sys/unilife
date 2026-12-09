@@ -45,6 +45,7 @@ export function Header({
     ? [
         { id: 'pisos', label: 'Pisos' },
         { id: 'guia', label: 'Guía Estudiantil' },
+        { id: 'fiestas', label: 'Fiestas' },
         { id: 'perfil', label: 'Mi Cuenta' },
       ]
     : [
@@ -106,7 +107,7 @@ export function Header({
               className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {isBusinessUser ? 'Empresas & Alquiler' : 'Study · Party · Connect'}
+              {isBusinessUser ? 'Empresas & Eventos' : 'Study · Party · Connect'}
             </span>
           </span>
         </button>

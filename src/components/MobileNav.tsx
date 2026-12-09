@@ -5,6 +5,7 @@ import {
   Home,
   LayoutGrid,
   MapPin,
+  PartyPopper,
   ShieldCheck,
   User,
   Users,
@@ -23,6 +24,7 @@ export function MobileNav({ activeTab, onNavigate, isModerator, isBusinessUser }
     ? [
         { id: 'pisos', label: 'Pisos', icon: Home },
         { id: 'guia', label: 'Guía', icon: MapPin },
+        { id: 'fiestas', label: 'Fiestas', icon: PartyPopper },
         { id: 'perfil', label: 'Cuenta', icon: User },
       ]
     : [

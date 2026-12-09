@@ -4,6 +4,8 @@ import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import paymentsConfigHandler from './api/payments/config.ts';
 import googlePayHandler from './api/payments/google-pay.ts';
+import createFiestaCheckoutHandler from './api/payments/stripe/create-fiesta-checkout.ts';
+import verifyFiestaCheckoutHandler from './api/payments/stripe/verify-fiesta-checkout.ts';
 import {
   handleStripeConfirmListing,
   handleStripeCreateIntent,
@@ -47,6 +49,14 @@ async function startServer() {
 
   app.post('/api/payments/stripe/confirm-listing', async (req: Request, res: Response) => {
     await handleStripeConfirmListing(req, res);
+  });
+
+  app.post('/api/payments/stripe/create-fiesta-checkout', async (req: Request, res: Response) => {
+    await createFiestaCheckoutHandler(req, res);
+  });
+
+  app.post('/api/payments/stripe/verify-fiesta-checkout', async (req: Request, res: Response) => {
+    await verifyFiestaCheckoutHandler(req, res);
   });
 
   app.post('/api/payments/google-pay', async (req: Request, res: Response) => {

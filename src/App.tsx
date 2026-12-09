@@ -4,6 +4,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AcademiaSection } from './components/AcademiaSection';
 import { AuthModal } from './components/AuthModal';
 import { ClasesSection } from './components/ClasesSection';
+import { FiestasBusinessSection } from './components/FiestasBusinessSection';
 import { GuiaSection } from './components/GuiaSection';
 import { Header } from './components/Header';
 import { IosInstallBanner } from './components/IosInstallBanner';
@@ -57,6 +58,7 @@ import {
   subscribeCampusNotices,
   subscribeCarpoolPassengers,
   subscribeCollaborations,
+  subscribeFiestasUniversitarias,
   subscribeLeaderboard,
   subscribeMeetupAttendees,
   subscribePaymentTransactions,
@@ -70,6 +72,7 @@ import {
   toggleCarpoolJoin,
   toggleMeetupJoin,
   toggleUserFavorite,
+  verifyFiestaStripeCheckout,
 } from './services/firestoreService';
 import type {
   AcademicAlert,
@@ -79,6 +82,7 @@ import type {
   CarpoolRide,
   CollaborationProposal,
   DeepLinkFocusTarget,
+  FiestaUniversitaria,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
@@ -212,9 +216,12 @@ export default function App() {
     DEFAULT_PUBLICATION_FEES
   );
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
+  const [liveFiestas, setLiveFiestas] = useState<FiestaUniversitaria[]>([]);
+  const [verifyingFiestaCheckout, setVerifyingFiestaCheckout] = useState(false);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
+  const handledFiestaCheckoutRef = useRef<string | null>(null);
 
   const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
     setAuthInitialMode(mode);
@@ -372,10 +379,73 @@ export default function App() {
   const isBusinessUser = Boolean(user && userProfile?.role === 'business' && !isModerator);
 
   useEffect(() => {
-    if (isBusinessUser && activeTab !== 'pisos' && activeTab !== 'guia' && activeTab !== 'perfil') {
+    if (!authReady) return;
+    const unsub = subscribeFiestasUniversitarias(
+      { uid: user?.uid, isModerator, isBusiness: isBusinessUser },
+      setLiveFiestas
+    );
+    return () => unsub();
+  }, [authReady, user, isModerator, isBusinessUser]);
+
+  useEffect(() => {
+    if (
+      isBusinessUser &&
+      activeTab !== 'pisos' &&
+      activeTab !== 'guia' &&
+      activeTab !== 'fiestas' &&
+      activeTab !== 'perfil'
+    ) {
       setActiveTab('pisos');
     }
   }, [isBusinessUser, activeTab]);
+
+  // Verify Stripe Checkout return for Fiestas Universitarias
+  useEffect(() => {
+    if (!authReady) return;
+    const params = new URLSearchParams(window.location.search);
+    const checkoutStatus = params.get('fiesta_checkout');
+    if (!checkoutStatus) return;
+
+    const fiestaId = params.get('fiestaId') || '';
+    const sessionId = params.get('session_id') || '';
+
+    if (checkoutStatus === 'cancel') {
+      const cancelKey = `cancel:${fiestaId}`;
+      if (handledFiestaCheckoutRef.current === cancelKey) return;
+      handledFiestaCheckoutRef.current = cancelKey;
+      window.history.replaceState({}, '', window.location.pathname);
+      if (isBusinessUser) setActiveTab('fiestas');
+      notify('Pago cancelado en Stripe. Puedes completarlo cuando quieras.', 'info');
+      return;
+    }
+
+    if (checkoutStatus === 'success' && fiestaId && sessionId) {
+      if (!user) return;
+      const successKey = `success:${fiestaId}:${sessionId}`;
+      if (handledFiestaCheckoutRef.current === successKey) return;
+      handledFiestaCheckoutRef.current = successKey;
+
+      if (isBusinessUser) setActiveTab('fiestas');
+      setVerifyingFiestaCheckout(true);
+
+      verifyFiestaStripeCheckout({ fiestaId, sessionId })
+        .then(() => {
+          notify('¡Pago verificado en Stripe! Tu fiesta ya está publicada en Inicio.', 'success');
+        })
+        .catch((err) => {
+          notify(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo verificar automáticamente el pago de Stripe.',
+            'error'
+          );
+        })
+        .finally(() => {
+          setVerifyingFiestaCheckout(false);
+          window.history.replaceState({}, '', window.location.pathname);
+        });
+    }
+  }, [authReady, user, isBusinessUser, notify]);
 
   const myHousingSubmissions = useMemo(() => {
     if (!user) return [];
@@ -777,8 +847,9 @@ export default function App() {
     () =>
       reports.filter((r) => r.status === 'pending').length +
       liveHousing.filter((h) => h.status === 'pending').length +
-      liveSpots.filter((s) => s.status === 'pending').length,
-    [reports, liveHousing, liveSpots]
+      liveSpots.filter((s) => s.status === 'pending').length +
+      liveFiestas.filter((f) => f.estado === 'pendiente_revision').length,
+    [reports, liveHousing, liveSpots, liveFiestas]
   );
 
   const navigateLegalRoute = useCallback((route: LegalRoute) => {
@@ -797,7 +868,13 @@ export default function App() {
       }
       setLegalRoute(null);
     }
-    if (isBusinessUser && tab !== 'pisos' && tab !== 'guia' && tab !== 'perfil') {
+    if (
+      isBusinessUser &&
+      tab !== 'pisos' &&
+      tab !== 'guia' &&
+      tab !== 'fiestas' &&
+      tab !== 'perfil'
+    ) {
       setActiveTab('pisos');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -818,6 +895,7 @@ export default function App() {
         isBusinessUser &&
         target.tab !== 'pisos' &&
         target.tab !== 'guia' &&
+        target.tab !== 'fiestas' &&
         target.tab !== 'perfil'
       ) {
         setActiveTab('pisos');
@@ -926,6 +1004,7 @@ export default function App() {
               carpools={carpools}
               carpoolPassengersMap={carpoolPassengersMap}
               tutors={tutors}
+              fiestas={liveFiestas}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
               onNavigate={handleNavigate}
@@ -1043,6 +1122,17 @@ export default function App() {
             />
           )}
 
+          {isBusinessUser && activeTab === 'fiestas' && (
+            <FiestasBusinessSection
+              user={user}
+              userProfile={userProfile}
+              fiestas={liveFiestas}
+              publicationFees={publicationFees}
+              verifyingCheckout={verifyingFiestaCheckout}
+              onNotify={notify}
+            />
+          )}
+
           {activeTab === 'perfil' && (
             <PerfilSection
               user={user}
@@ -1087,6 +1177,7 @@ export default function App() {
               noClassNotices={campusNotices}
               publicationFees={publicationFees}
               paymentTransactions={paymentTransactions}
+              fiestas={liveFiestas}
               users={allUsers}
               leaderboard={liveLeaderboard}
               housing={housing}

@@ -1,6 +1,7 @@
 import {
   handleStripeWebhook,
   readRawBuffer,
+  sendJson,
   type ApiRequest,
   type ApiResponse,
 } from '../_lib/paymentCore.ts';
@@ -12,12 +13,19 @@ export const config = {
 };
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== 'POST') {
-    res.statusCode = 405;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ error: 'Method Not Allowed' }));
-    return;
+  try {
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+      return;
+    }
+    const rawBody = await readRawBuffer(req);
+    await handleStripeWebhook(req, res, rawBody);
+  } catch (error: unknown) {
+    const errObj = error instanceof Error ? error : new Error(String(error));
+    sendJson(res, 500, {
+      success: false,
+      error: errObj.message || 'Error interno procesando webhook de Stripe.',
+      stack: errObj.stack,
+    });
   }
-  const rawBody = await readRawBuffer(req);
-  await handleStripeWebhook(req, res, rawBody);
 }

@@ -60,6 +60,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     let pisos = 9.99;
     let guia = 14.99;
+    let fiesta = 19.99;
     try {
       const settingsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
         projectId
@@ -72,11 +73,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         const fields = json.fields || {};
         const p = parseFirestoreNumber(fields.precio_publicacion_pisos);
         const g = parseFirestoreNumber(fields.precio_publicacion_guia);
+        const f = parseFirestoreNumber(fields.precio_publicacion_fiesta);
         if (p !== null) pisos = Math.round(Math.max(0, p) * 100) / 100;
         if (g !== null) guia = Math.round(Math.max(0, g) * 100) / 100;
+        if (f !== null) fiesta = Math.round(Math.max(0, f) * 100) / 100;
       }
     } catch {
-      // Non-fatal: defaults 9.99 / 14.99 remain intact
+      // Non-fatal: defaults 9.99 / 14.99 / 19.99 remain intact
     }
 
     const rawSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
@@ -102,6 +105,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       fees: {
         precio_publicacion_pisos: pisos,
         precio_publicacion_guia: guia,
+        precio_publicacion_fiesta: fiesta,
       },
     });
   } catch (error: unknown) {

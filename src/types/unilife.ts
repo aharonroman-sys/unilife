@@ -19,6 +19,7 @@ export type NavTab =
   | 'clases'
   | 'quedadas'
   | 'guia'
+  | 'fiestas'
   | 'perfil'
   | 'moderacion';
 
@@ -481,8 +482,37 @@ export interface PublicationFeesConfig {
   id: string;
   precio_publicacion_pisos: number;
   precio_publicacion_guia: number;
+  precio_publicacion_fiesta: number;
   currency: 'EUR';
   updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export type FiestaCreadorRol = 'empresario' | 'moderador';
+
+export type FiestaEstado =
+  | 'pendiente_revision'
+  | 'aprobada_pendiente_pago'
+  | 'publicada'
+  | 'rechazada';
+
+export interface FiestaUniversitaria {
+  id: string;
+  titulo: string;
+  discoteca: string;
+  fecha: string;
+  imagenUrl: string;
+  ticketUrl: string;
+  creadorId: string;
+  creadorNombre?: string;
+  creadorRol: FiestaCreadorRol;
+  estado: FiestaEstado;
+  tasaAplicada: number;
+  tasaPagada: boolean;
+  stripeSessionId?: string | null;
+  motivoRechazo?: string;
+  contadorClics: number;
+  fechaCreacion?: unknown;
   updatedAt?: unknown;
 }
 
@@ -490,7 +520,7 @@ export interface PaymentTransaction {
   id: string;
   userId: string;
   businessName?: string;
-  section: PaidPublicationSection;
+  section: PaidPublicationSection | 'fiestas';
   listingId: string;
   listingTitle: string;
   amountEur: number;

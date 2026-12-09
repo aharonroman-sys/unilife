@@ -52,7 +52,9 @@ import {
   createAnonymousSuggestion,
   createCollaborationProposal,
   getLocalTodayISODate,
+  getSafeExternalHref,
   setUserCreditsDirect,
+  trackFiestaTicketClick,
 } from '../services/firestoreService';
 import type {
   AcademicAlert,
@@ -60,6 +62,7 @@ import type {
   CarpoolPassenger,
   CarpoolRide,
   DeepLinkFocusTarget,
+  FiestaUniversitaria,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
@@ -101,6 +104,7 @@ interface PortadaSectionProps {
   carpools: CarpoolRide[];
   carpoolPassengersMap?: Record<string, CarpoolPassenger[]>;
   tutors: TutorOffer[];
+  fiestas?: FiestaUniversitaria[];
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
   onNavigate: (tab: NavTab) => void;
@@ -290,6 +294,7 @@ export function PortadaSection({
   carpools,
   carpoolPassengersMap = {},
   tutors,
+  fiestas = [],
   favorites,
   onToggleFavorite,
   onNavigate,
@@ -422,6 +427,20 @@ export function PortadaSection({
     )
     .slice(0, 3);
   const activeCarpools = carpools.filter((c) => c.status === 'active').slice(0, 2);
+  const publishedFiestas = fiestas.filter((f) => f.estado === 'publicada');
+
+  const formatFiestaDate = (raw: string) => {
+    if (!raw) return 'Próximamente';
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
+    return d.toLocaleString('es-ES', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
 
   const findSubjectName = (subjectId: string) =>
     findSubjectByIdOrLegacy(subjects, subjectId)?.name || 'Asignatura UCA';
@@ -1610,12 +1629,88 @@ export function PortadaSection({
               })}
             </div>
           </div>
+
+          {publishedFiestas.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display font-bold text-lg text-slate-900 inline-flex items-center gap-2">
+                  <Ticket className="w-4 h-4 text-pink-500" />
+                  <span>Fiestas Universitarias · Próximas fechas</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onChangeFocusMode('party')}
+                  className="text-xs font-semibold text-pink-600 hover:underline cursor-pointer"
+                >
+                  Abrir Modo Party
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {publishedFiestas.map((fiesta) => {
+                  const safeHref = getSafeExternalHref(fiesta.ticketUrl);
+                  return (
+                    <article
+                      key={`study-${fiesta.id}`}
+                      className={`relative overflow-hidden theme-card ${studyCardClass} rounded-2xl border flex flex-col justify-between`}
+                    >
+                      <div className="relative h-44 w-full bg-slate-900 overflow-hidden">
+                        {fiesta.imagenUrl ? (
+                          <img
+                            src={fiesta.imagenUrl}
+                            alt={fiesta.titulo}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-amber-500 via-pink-500 to-violet-600">
+                            <PartyPopper className="w-10 h-10 text-white" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold text-pink-600 inline-flex items-center gap-1 truncate">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{fiesta.discoteca}</span>
+                            </span>
+                            <span className="text-slate-500 tabular-nums shrink-0">
+                              {formatFiestaDate(fiesta.fecha)}
+                            </span>
+                          </div>
+                          <h3 className="font-display font-bold text-base text-slate-900 leading-snug">
+                            {fiesta.titulo}
+                          </h3>
+                        </div>
+
+                        {safeHref && (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              void trackFiestaTicketClick(fiesta.id);
+                            }}
+                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all"
+                          >
+                            <Ticket className="w-3.5 h-3.5" />
+                            <span>Comprar Entradas</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* MODE: PARTY */
         <div className="space-y-8">
-          {/* Fourvenues Event Cards */}
-          <div className="space-y-3">
+          {/* Published Fiestas Universitarias & Fourvenues Event Cards */}
+          <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-party font-bold text-xl text-slate-900 inline-flex items-center gap-2">
                 <Ticket className="w-5 h-5 text-pink-500" />
@@ -1626,11 +1721,80 @@ export function PortadaSection({
               </span>
             </div>
 
+            {publishedFiestas.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {publishedFiestas.map((fiesta, idx) => {
+                  const safeHref = getSafeExternalHref(fiesta.ticketUrl);
+                  return (
+                    <article
+                      key={`${fiesta.id}-${burstKey}`}
+                      style={{ animationDelay: `${idx * 60}ms` }}
+                      className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border flex flex-col justify-between"
+                    >
+                      <PartyCardConfetti burstKey={burstKey} seed={idx + 1} />
+
+                      <div className="relative z-10 h-48 w-full bg-slate-900 overflow-hidden">
+                        {fiesta.imagenUrl ? (
+                          <img
+                            src={fiesta.imagenUrl}
+                            alt={fiesta.titulo}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-amber-500 via-pink-500 to-violet-600">
+                            <PartyPopper className="w-12 h-12 text-white" />
+                          </div>
+                        )}
+                        <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/75 text-amber-300 text-[11px] font-bold backdrop-blur-xs">
+                          Fiesta Oficial Campus
+                        </span>
+                      </div>
+
+                      <div className="relative z-10 p-5 flex-1 flex flex-col justify-between gap-4">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                            <span className="text-pink-600 dark:text-amber-300 inline-flex items-center gap-1 truncate">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{fiesta.discoteca}</span>
+                            </span>
+                            <span className="text-slate-600 tabular-nums inline-flex items-center gap-1 shrink-0">
+                              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                              {formatFiestaDate(fiesta.fecha)}
+                            </span>
+                          </div>
+                          <h3 className="font-party font-bold text-lg text-slate-900 leading-snug">
+                            {fiesta.titulo}
+                          </h3>
+                        </div>
+
+                        {safeHref && (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => {
+                              void trackFiestaTicketClick(fiesta.id);
+                            }}
+                            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party text-xs font-bold tracking-wide flex items-center justify-center gap-2 shadow-sm transition-all"
+                          >
+                            <Ticket className="w-3.5 h-3.5" />
+                            <span>Comprar Entradas</span>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {PARTY_EVENTS.map((ev, idx) => (
                 <article
                   key={`${ev.id}-${burstKey}`}
-                  style={{ animationDelay: `${idx * 65}ms` }}
+                  style={{ animationDelay: `${(idx + publishedFiestas.length) * 65}ms` }}
                   className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-5 flex flex-col justify-between gap-4"
                 >
                   <PartyCardConfetti burstKey={burstKey} seed={idx + 1} />

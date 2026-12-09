@@ -49,6 +49,9 @@ import type {
   CenterId,
   CollaborationProposal,
   CustomExamDatesMap,
+  FiestaCreadorRol,
+  FiestaEstado,
+  FiestaUniversitaria,
   Habits,
   HousingContact,
   HousingListing,
@@ -3656,6 +3659,7 @@ export const DEFAULT_PUBLICATION_FEES: PublicationFeesConfig = {
   id: 'publicationFees',
   precio_publicacion_pisos: 9.99,
   precio_publicacion_guia: 14.99,
+  precio_publicacion_fiesta: 19.99,
   currency: 'EUR',
 };
 
@@ -3688,6 +3692,10 @@ export function subscribePublicationFees(
           data.precio_publicacion_guia,
           DEFAULT_PUBLICATION_FEES.precio_publicacion_guia
         ),
+        precio_publicacion_fiesta: sanitizeEurFee(
+          data.precio_publicacion_fiesta,
+          DEFAULT_PUBLICATION_FEES.precio_publicacion_fiesta
+        ),
         currency: 'EUR',
         updatedBy: data.updatedBy,
         updatedAt: data.updatedAt,
@@ -3704,17 +3712,23 @@ export async function savePublicationFees(
   fees: {
     precio_publicacion_pisos: number;
     precio_publicacion_guia: number;
+    precio_publicacion_fiesta?: number;
   }
 ): Promise<PublicationFeesConfig> {
   const cleanPisos = sanitizeEurFee(fees.precio_publicacion_pisos, -1);
   const cleanGuia = sanitizeEurFee(fees.precio_publicacion_guia, -1);
-  if (cleanPisos < 0 || cleanGuia < 0) {
+  const cleanFiesta =
+    fees.precio_publicacion_fiesta !== undefined
+      ? sanitizeEurFee(fees.precio_publicacion_fiesta, -1)
+      : DEFAULT_PUBLICATION_FEES.precio_publicacion_fiesta;
+  if (cleanPisos < 0 || cleanGuia < 0 || cleanFiesta < 0) {
     throw new Error('Introduce importes válidos en euros (entre 0 € y 9.999 €)');
   }
   const payload = {
     id: 'publicationFees',
     precio_publicacion_pisos: cleanPisos,
     precio_publicacion_guia: cleanGuia,
+    precio_publicacion_fiesta: cleanFiesta,
     currency: 'EUR' as const,
     updatedBy: moderatorUid,
     updatedAt: serverTimestamp(),
@@ -3725,6 +3739,7 @@ export async function savePublicationFees(
       id: 'publicationFees',
       precio_publicacion_pisos: cleanPisos,
       precio_publicacion_guia: cleanGuia,
+      precio_publicacion_fiesta: cleanFiesta,
       currency: 'EUR',
       updatedBy: moderatorUid,
     };
@@ -4080,5 +4095,375 @@ export async function processPublicationGooglePay(payload: {
     gatewayTransactionId: data.gatewayTransactionId || data.transactionId,
   };
 }
+
+// =========================================================================
+// FIESTAS UNIVERSITARIAS (APPROVAL, STRIPE CHECKOUT & CLICK ANALYTICS)
+// =========================================================================
+const CLICKED_FIESTAS_STORAGE_KEY = 'unilife_clicked_fiestas';
+
+export function sanitizeExternalHttpUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) {
+    throw new Error('Introduce el enlace externo de venta de entradas (ej. Fourvenues o Enterticket).');
+  }
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error('El enlace de entradas no tiene un formato de URL válido.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Solo se permiten enlaces web seguros (http:// o https://).');
+  }
+  return parsed.toString().slice(0, 600);
+}
+
+export function getSafeExternalHref(rawUrl: string | undefined): string | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function fiestaTimestampMs(f: FiestaUniversitaria): number {
+  const ts = f.fechaCreacion as { toMillis?: () => number; seconds?: number } | number | undefined;
+  if (typeof ts === 'number') return ts;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /^fiesta-(\d+)/.exec(f.id);
+  return match ? Number(match[1]) : 0;
+}
+
+export function subscribeFiestasUniversitarias(
+  options: { uid?: string | null; isModerator: boolean; isBusiness: boolean },
+  onData: (fiestas: FiestaUniversitaria[]) => void
+): Unsubscribe {
+  const colRef = collection(db, 'fiestasUniversitarias');
+
+  if (options.isModerator && options.uid) {
+    return onSnapshot(
+      colRef,
+      (snapshot) => {
+        const list: FiestaUniversitaria[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data() as FiestaUniversitaria;
+          list.push({ ...data, id: data.id || d.id });
+        });
+        list.sort((a, b) => fiestaTimestampMs(b) - fiestaTimestampMs(a));
+        onData(list);
+      },
+      () => {
+        onData([]);
+      }
+    );
+  }
+
+  let publicList: FiestaUniversitaria[] = [];
+  let ownList: FiestaUniversitaria[] = [];
+
+  const emitMerged = () => {
+    const byId = new Map<string, FiestaUniversitaria>();
+    for (const item of publicList) byId.set(item.id, item);
+    for (const item of ownList) byId.set(item.id, item);
+    const merged = Array.from(byId.values()).sort(
+      (a, b) => fiestaTimestampMs(b) - fiestaTimestampMs(a)
+    );
+    onData(merged);
+  };
+
+  const unsubs: Unsubscribe[] = [];
+  unsubs.push(
+    onSnapshot(
+      query(colRef, where('estado', '==', 'publicada')),
+      (snapshot) => {
+        const next: FiestaUniversitaria[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data() as FiestaUniversitaria;
+          next.push({ ...data, id: data.id || d.id });
+        });
+        publicList = next;
+        emitMerged();
+      },
+      () => {
+        publicList = [];
+        emitMerged();
+      }
+    )
+  );
+
+  if (options.uid) {
+    unsubs.push(
+      onSnapshot(
+        query(colRef, where('creadorId', '==', options.uid)),
+        (snapshot) => {
+          const next: FiestaUniversitaria[] = [];
+          snapshot.forEach((d) => {
+            const data = d.data() as FiestaUniversitaria;
+            next.push({ ...data, id: data.id || d.id });
+          });
+          ownList = next;
+          emitMerged();
+        },
+        () => {
+          ownList = [];
+          emitMerged();
+        }
+      )
+    );
+  }
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
+export async function createFiestaUniversitaria(payload: {
+  titulo: string;
+  discoteca: string;
+  fecha: string;
+  imagenUrl: string;
+  ticketUrl: string;
+  creadorId: string;
+  creadorNombre?: string;
+  creadorRol: FiestaCreadorRol;
+  tasaAplicada?: number;
+}): Promise<{ id: string; estado: FiestaEstado }> {
+  const cleanTitulo = payload.titulo.trim().slice(0, 120);
+  const cleanDiscoteca = payload.discoteca.trim().slice(0, 100);
+  const cleanFecha = payload.fecha.trim().slice(0, 60);
+  if (cleanTitulo.length < 3) {
+    throw new Error('Escribe el título del evento o fiesta (mínimo 3 caracteres).');
+  }
+  if (cleanDiscoteca.length < 2) {
+    throw new Error('Indica el nombre de la discoteca o local.');
+  }
+  if (!cleanFecha) {
+    throw new Error('Selecciona la fecha y hora de la fiesta.');
+  }
+
+  const safeTicketUrl = sanitizeExternalHttpUrl(payload.ticketUrl);
+  let resolvedPosterUrl = '';
+  if (payload.imagenUrl?.trim()) {
+    const uploaded = await uploadPhotoSmart('fiestas', payload.creadorId, payload.imagenUrl);
+    if (uploaded) resolvedPosterUrl = uploaded.slice(0, 160000);
+  }
+  if (!resolvedPosterUrl) {
+    throw new Error('Añade el cartel promocional de la fiesta (sube una imagen o URL).');
+  }
+
+  const isModerator = payload.creadorRol === 'moderador';
+  const estado: FiestaEstado = isModerator ? 'publicada' : 'pendiente_revision';
+  const tasaAplicada = isModerator ? 0 : sanitizeEurFee(payload.tasaAplicada, 19.99);
+  const id = `fiesta-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const docData: Record<string, unknown> = {
+    id,
+    titulo: cleanTitulo,
+    discoteca: cleanDiscoteca,
+    fecha: cleanFecha,
+    imagenUrl: resolvedPosterUrl,
+    ticketUrl: safeTicketUrl,
+    creadorId: payload.creadorId,
+    creadorRol: payload.creadorRol,
+    estado,
+    tasaAplicada,
+    tasaPagada: isModerator,
+    contadorClics: 0,
+    fechaCreacion: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (payload.creadorNombre?.trim()) {
+    docData.creadorNombre = payload.creadorNombre.trim().slice(0, 100);
+  }
+
+  try {
+    await setDoc(doc(db, 'fiestasUniversitarias', id), docData);
+    return { id, estado };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `fiestasUniversitarias/${id}`);
+  }
+}
+
+export async function moderateFiestaUniversitaria(params: {
+  fiestaId: string;
+  action: 'aprobar' | 'rechazar' | 'ocultar' | 'republicar';
+  tasaAplicada?: number;
+  motivoRechazo?: string;
+}): Promise<void> {
+  const docRef = doc(db, 'fiestasUniversitarias', params.fiestaId);
+  const patch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (params.action === 'aprobar') {
+    patch.estado = 'aprobada_pendiente_pago';
+    patch.tasaAplicada = sanitizeEurFee(params.tasaAplicada, 19.99);
+    patch.motivoRechazo = deleteField();
+  } else if (params.action === 'rechazar') {
+    patch.estado = 'rechazada';
+    if (params.motivoRechazo?.trim()) {
+      patch.motivoRechazo = params.motivoRechazo.trim().slice(0, 300);
+    }
+  } else if (params.action === 'ocultar') {
+    patch.estado = 'rechazada';
+    patch.motivoRechazo = params.motivoRechazo?.trim().slice(0, 300) || 'Oculta por moderación';
+  } else {
+    patch.estado = 'publicada';
+    patch.motivoRechazo = deleteField();
+  }
+
+  try {
+    await updateDoc(docRef, patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `fiestasUniversitarias/${params.fiestaId}`);
+  }
+}
+
+export async function deleteFiestaUniversitaria(fiestaId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'fiestasUniversitarias', fiestaId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `fiestasUniversitarias/${fiestaId}`);
+  }
+}
+
+export function hasClickedFiestaInBrowser(fiestaId: string): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(CLICKED_FIESTAS_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.includes(fiestaId);
+  } catch {
+    return false;
+  }
+}
+
+function markFiestaClickedInBrowser(fiestaId: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const raw = localStorage.getItem(CLICKED_FIESTAS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const list: string[] = Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    if (!list.includes(fiestaId)) {
+      list.push(fiestaId);
+      localStorage.setItem(CLICKED_FIESTAS_STORAGE_KEY, JSON.stringify(list.slice(-150)));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function trackFiestaTicketClick(fiestaId: string): Promise<boolean> {
+  if (!fiestaId || hasClickedFiestaInBrowser(fiestaId)) {
+    return false;
+  }
+  markFiestaClickedInBrowser(fiestaId);
+  if (!auth.currentUser) {
+    return false;
+  }
+  try {
+    await updateDoc(doc(db, 'fiestasUniversitarias', fiestaId), {
+      contadorClics: increment(1),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface FiestaCheckoutCreateResult {
+  success: boolean;
+  fiestaId?: string;
+  sessionId?: string;
+  url?: string | null;
+  status?: FiestaEstado;
+  alreadyPublished?: boolean;
+  freeTariff?: boolean;
+  simulatedTest?: boolean;
+  stripeNotConfigured?: boolean;
+  canSimulateTest?: boolean;
+  mode?: 'TEST' | 'PRODUCTION';
+  amountEur?: number;
+  error?: string;
+}
+
+export async function createFiestaStripeCheckoutSession(payload: {
+  fiestaId: string;
+  simulateTestCheckout?: boolean;
+}): Promise<FiestaCheckoutCreateResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Debes iniciar sesión para continuar con el pago en Stripe.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+
+  const res = await fetch('/api/payments/stripe/create-fiesta-checkout', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      fiestaId: payload.fiestaId,
+      origin,
+      ...(payload.simulateTestCheckout ? { simulateTestCheckout: true } : {}),
+    }),
+  });
+
+  const rawText = await res.text().catch(() => '');
+  let parsed: FiestaCheckoutCreateResult | null = null;
+  try {
+    parsed = rawText.trim() ? (JSON.parse(rawText) as FiestaCheckoutCreateResult) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!parsed) {
+    throw new Error(
+      `Respuesta inesperada del servidor al iniciar Stripe Checkout (HTTP ${res.status}).`
+    );
+  }
+
+  if (parsed.stripeNotConfigured) {
+    return parsed;
+  }
+
+  if (!res.ok || !parsed.success) {
+    throw new Error(parsed.error || `Error iniciando pago Stripe (HTTP ${res.status}).`);
+  }
+
+  return parsed;
+}
+
+export async function verifyFiestaStripeCheckout(payload: {
+  fiestaId: string;
+  sessionId: string;
+}): Promise<{
+  success: true;
+  fiestaId: string;
+  status: 'publicada';
+  stripeSessionId?: string;
+  amountEur?: number;
+}> {
+  const data = await postPaymentJson<{
+    success: true;
+    fiestaId: string;
+    status: 'publicada';
+    stripeSessionId?: string;
+    amountEur?: number;
+  }>(
+    '/api/payments/stripe/verify-fiesta-checkout',
+    payload,
+    'No se pudo verificar la sesión de pago de Stripe.'
+  );
+  return data;
+}
+
 
 

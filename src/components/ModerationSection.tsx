@@ -3,12 +3,15 @@ import type { User } from 'firebase/auth';
 import {
   Ban,
   Building2,
+  Calendar,
   CalendarOff,
   CheckCircle2,
   Clock,
+  CreditCard,
   Database,
   Euro,
   ExternalLink,
+  Eye,
   EyeOff,
   Handshake,
   History,
@@ -16,15 +19,19 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  MousePointerClick,
+  PartyPopper,
   Pencil,
   Phone,
   Power,
   Receipt,
   RotateCcw,
   Save,
+  Send,
   Shield,
   ShieldAlert,
   Skull,
+  Ticket,
   Trash2,
   UserCheck,
   XCircle,
@@ -32,16 +39,21 @@ import {
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
 import { Modal } from './Modal';
+import { PhotoPicker } from './PhotoPicker';
 import { RankBadge } from './RankBadge';
 import {
   DEFAULT_PUBLICATION_FEES,
+  createFiestaUniversitaria,
   deductUserCreditsWithPenalty,
   deleteAnonymousSuggestion,
   deleteCollaborationProposal,
   deleteContentItem,
+  deleteFiestaUniversitaria,
   deleteNoClassNotice,
   getLocalTodayISODate,
+  getSafeExternalHref,
   moderateBusinessSubmission,
+  moderateFiestaUniversitaria,
   resolveModerationReport,
   savePublicationFees,
   seedCampusDatabase,
@@ -59,6 +71,7 @@ import type {
   AnonymousSuggestion,
   CarpoolRide,
   CollaborationProposal,
+  FiestaUniversitaria,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
@@ -104,6 +117,7 @@ interface ModerationSectionProps {
   noClassNotices?: NoClassNotice[];
   publicationFees?: PublicationFeesConfig;
   paymentTransactions?: PaymentTransaction[];
+  fiestas?: FiestaUniversitaria[];
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
@@ -120,6 +134,7 @@ interface ModerationSectionProps {
 
 type ModTab =
   | 'reports'
+  | 'fiestas'
   | 'business-requests'
   | 'content'
   | 'users'
@@ -138,6 +153,19 @@ function formatNoticeDateDisplay(iso: string): string {
   });
 }
 
+function formatModFiestaDate(raw: string): string {
+  if (!raw) return 'Fecha por confirmar';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  return parsed.toLocaleString('es-ES', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export function ModerationSection({
   user,
   isModerator,
@@ -147,6 +175,7 @@ export function ModerationSection({
   noClassNotices = [],
   publicationFees = DEFAULT_PUBLICATION_FEES,
   paymentTransactions = [],
+  fiestas = [],
   users,
   leaderboard,
   housing,
@@ -184,12 +213,30 @@ export function ModerationSection({
   const [feeGuiaInput, setFeeGuiaInput] = useState<string>(
     String(publicationFees.precio_publicacion_guia)
   );
+  const [feeFiestaInput, setFeeFiestaInput] = useState<string>(
+    String(publicationFees.precio_publicacion_fiesta ?? 19.99)
+  );
   const [savingFees, setSavingFees] = useState(false);
+
+  // Fiestas Universitarias moderation state
+  const [fiestaCustomFeeById, setFiestaCustomFeeById] = useState<Record<string, string>>({});
+  const [fiestaRejectReasonById, setFiestaRejectReasonById] = useState<Record<string, string>>({});
+  const [directTitulo, setDirectTitulo] = useState('');
+  const [directDiscoteca, setDirectDiscoteca] = useState('');
+  const [directFecha, setDirectFecha] = useState('');
+  const [directTicketUrl, setDirectTicketUrl] = useState('');
+  const [directImagenUrl, setDirectImagenUrl] = useState('');
+  const [creatingDirectFiesta, setCreatingDirectFiesta] = useState(false);
 
   useEffect(() => {
     setFeePisosInput(String(publicationFees.precio_publicacion_pisos));
     setFeeGuiaInput(String(publicationFees.precio_publicacion_guia));
-  }, [publicationFees.precio_publicacion_pisos, publicationFees.precio_publicacion_guia]);
+    setFeeFiestaInput(String(publicationFees.precio_publicacion_fiesta ?? 19.99));
+  }, [
+    publicationFees.precio_publicacion_pisos,
+    publicationFees.precio_publicacion_guia,
+    publicationFees.precio_publicacion_fiesta,
+  ]);
 
   // No-class notice state
   const [noticeDate, setNoticeDate] = useState<string>(() => getLocalTodayISODate());
@@ -325,6 +372,29 @@ export function ModerationSection({
     () => collaborations.filter((c) => c.status === 'new').length,
     [collaborations]
   );
+
+  const fiestasAnalytics = useMemo(() => {
+    const pending = fiestas.filter((f) => f.estado === 'pendiente_revision');
+    const awaitingPayment = fiestas.filter((f) => f.estado === 'aprobada_pendiente_pago');
+    const published = fiestas.filter((f) => f.estado === 'publicada');
+    const rejected = fiestas.filter((f) => f.estado === 'rechazada');
+    const totalRevenueEur = fiestas
+      .filter((f) => f.tasaPagada && f.creadorRol === 'empresario')
+      .reduce((acc, f) => acc + (Number(f.tasaAplicada) || 0), 0);
+    const totalClicks = fiestas.reduce(
+      (acc, f) => acc + Math.max(0, Math.round(Number(f.contadorClics) || 0)),
+      0
+    );
+    return {
+      pending,
+      awaitingPayment,
+      published,
+      rejected,
+      businessQueue: [...pending, ...awaitingPayment, ...rejected],
+      totalRevenueEur,
+      totalClicks,
+    };
+  }, [fiestas]);
 
   const pendingBusinessRequests = useMemo(() => {
     const list: Array<
@@ -522,9 +592,10 @@ export function ModerationSection({
       </div>
 
       {/* KPI Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5 sm:mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5 sm:mb-6">
         {[
           { label: 'Reportes pendientes', value: pendingReports.length, highlight: pendingReports.length > 0 },
+          { label: 'Fiestas por revisar', value: fiestasAnalytics.pending.length, highlight: fiestasAnalytics.pending.length > 0 },
           { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length, highlight: pendingBusinessRequests.length > 0 },
           { label: 'Usuarios registrados', value: users.length, highlight: false },
           { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
@@ -590,6 +661,9 @@ export function ModerationSection({
               const saved = await savePublicationFees(user.uid, {
                 precio_publicacion_pisos: parsedPisos,
                 precio_publicacion_guia: parsedGuia,
+                precio_publicacion_fiesta: Number(
+                  String(feeFiestaInput).replace(',', '.')
+                ) || publicationFees.precio_publicacion_fiesta,
               });
               onNotify(
                 `Tarifas actualizadas: Pisos ${saved.precio_publicacion_pisos.toFixed(
@@ -685,7 +759,12 @@ export function ModerationSection({
                     <p className="font-bold text-slate-900 truncate">{tx.listingTitle}</p>
                     <p className="text-[11px] text-slate-500 truncate">
                       {tx.businessName || tx.userId.slice(0, 10)} ·{' '}
-                      {tx.section === 'pisos' ? 'Pisos' : 'Guía'} · {tx.environment}
+                      {tx.section === 'pisos'
+                        ? 'Pisos'
+                        : tx.section === 'fiestas'
+                        ? 'Fiestas'
+                        : 'Guía'}{' '}
+                      · {tx.environment}
                       {typeof tx.taxAmountEur === 'number'
                         ? ` · IVA ${tx.taxAmountEur.toFixed(2)} € incl.`
                         : ' · IVA incl.'}
@@ -970,6 +1049,11 @@ export function ModerationSection({
             [
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
               {
+                id: 'fiestas',
+                label: 'Fiestas Universitarias',
+                badge: fiestasAnalytics.pending.length,
+              },
+              {
                 id: 'business-requests',
                 label: 'Solicitudes de Empresarios',
                 badge: pendingBusinessRequests.length,
@@ -1007,6 +1091,703 @@ export function ModerationSection({
           ))}
         </div>
       </div>
+
+      {/* TAB: FIESTAS UNIVERSITARIAS (TARIFAS, APROBACIÓN STRIPE, PUBLICACIÓN DIRECTA Y ANALÍTICA) */}
+      {tab === 'fiestas' && (
+        <div className="space-y-6">
+          {/* Bloque 1: Configuración de Tasa Base */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                  <PartyPopper className="w-5 h-5 text-amber-600" />
+                </div>
+                <div>
+                  <h2 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                    Bloque 1 · Configuración de Tasa Base (Fiestas Universitarias)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Define la tarifa estándar en euros (IVA incluido) que se sugerirá al aprobar
+                    solicitudes comerciales para cobrar vía Stripe Checkout.
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-50 border border-blue-200 text-[#2563EB] text-xs font-bold tabular-nums shrink-0">
+                Vigente: {Number(publicationFees.precio_publicacion_fiesta ?? 19.99).toFixed(2)} €
+              </span>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const parsedFiesta = Number(feeFiestaInput.replace(',', '.'));
+                if (!Number.isFinite(parsedFiesta) || parsedFiesta < 0 || parsedFiesta > 9999) {
+                  onNotify('Introduce un importe válido entre 0 y 9.999 €', 'error');
+                  return;
+                }
+                setSavingFees(true);
+                try {
+                  const saved = await savePublicationFees(user.uid, {
+                    precio_publicacion_pisos: publicationFees.precio_publicacion_pisos,
+                    precio_publicacion_guia: publicationFees.precio_publicacion_guia,
+                    precio_publicacion_fiesta: parsedFiesta,
+                  });
+                  onNotify(
+                    `Tarifa base de Fiestas actualizada a ${saved.precio_publicacion_fiesta.toFixed(
+                      2
+                    )} € (IVA incl.)`
+                  );
+                } catch (err) {
+                  onNotify(
+                    err instanceof Error ? err.message : 'No se pudo guardar la tarifa de fiestas',
+                    'error'
+                  );
+                } finally {
+                  setSavingFees(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+            >
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="fee-fiesta-input"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  Precio publicación Fiesta (EUR, IVA incl.)
+                </label>
+                <div className="relative">
+                  <input
+                    id="fee-fiesta-input"
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={9999}
+                    required
+                    value={feeFiestaInput}
+                    onChange={(e) => setFeeFiestaInput(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-9 py-2.5 text-sm font-bold tabular-nums"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                    €
+                  </span>
+                </div>
+              </div>
+              <div className="sm:col-span-4">
+                <button
+                  type="submit"
+                  disabled={savingFees}
+                  className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{savingFees ? 'Guardando...' : 'Guardar tasa base de Fiestas'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Bloque 2: Bandeja de Solicitudes de Empresarios */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                  Bloque 2 · Bandeja de Solicitudes de Empresarios
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Revisa las fiestas enviadas por discotecas o promotores, ajusta la tasa si aplica
+                  descuento o recargo, y habilita el pago con Stripe Checkout.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 tabular-nums">
+                  Pendientes: {fiestasAnalytics.pending.length}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 text-[#2563EB] tabular-nums">
+                  Esperando Stripe: {fiestasAnalytics.awaitingPayment.length}
+                </span>
+              </div>
+            </div>
+
+            {fiestasAnalytics.businessQueue.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center">
+                <Ticket className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                <p className="font-bold text-slate-900 text-sm">
+                  No hay solicitudes de fiestas pendientes ni esperando pago
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Cuando un empresario envíe un cartel de fiesta y enlace de entradas, aparecerá aquí.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3.5">
+                {fiestasAnalytics.businessQueue.map((fiesta) => {
+                  const defaultFee = Number(
+                    fiesta.tasaAplicada ?? publicationFees.precio_publicacion_fiesta ?? 19.99
+                  );
+                  const feeInput =
+                    fiestaCustomFeeById[fiesta.id] ?? defaultFee.toFixed(2);
+                  const rejectVal = fiestaRejectReasonById[fiesta.id] || '';
+                  const safeHref = getSafeExternalHref(fiesta.ticketUrl);
+                  const isBusy = busyId === `fiesta-${fiesta.id}`;
+
+                  return (
+                    <div
+                      key={fiesta.id}
+                      className={`rounded-2xl border p-4 sm:p-5 space-y-3.5 ${
+                        fiesta.estado === 'pendiente_revision'
+                          ? 'border-amber-200 bg-amber-50/30'
+                          : fiesta.estado === 'aprobada_pendiente_pago'
+                          ? 'border-blue-200 bg-blue-50/25'
+                          : 'border-rose-200 bg-rose-50/20'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row gap-4">
+                        <div className="w-full sm:w-24 h-36 sm:h-28 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 flex items-center justify-center">
+                          {fiesta.imagenUrl ? (
+                            <img
+                              src={fiesta.imagenUrl}
+                              alt={fiesta.titulo}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <PartyPopper className="w-7 h-7 text-amber-500" />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                            {fiesta.estado === 'pendiente_revision' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                                <Clock className="w-3 h-3" />
+                                Pendiente de revisión
+                              </span>
+                            )}
+                            {fiesta.estado === 'aprobada_pendiente_pago' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-blue-100 text-[#2563EB] border border-blue-200">
+                                <CreditCard className="w-3 h-3" />
+                                Aprobada · Pendiente de pago Stripe
+                              </span>
+                            )}
+                            {fiesta.estado === 'rechazada' && (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-rose-100 text-rose-700 border border-rose-200">
+                                <XCircle className="w-3 h-3" />
+                                Rechazada
+                              </span>
+                            )}
+                            <span className="text-slate-500 font-semibold">
+                              Promotor: {fiesta.creadorNombre || fiesta.creadorId.slice(0, 12)}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md ${
+                                fiesta.tasaPagada
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {fiesta.tasaPagada ? 'Pago Stripe completado' : 'Sin pagar'}
+                            </span>
+                          </div>
+
+                          <h3 className="font-display font-bold text-base text-slate-900">
+                            {fiesta.titulo}
+                          </h3>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                            <span className="inline-flex items-center gap-1 font-semibold">
+                              <MapPin className="w-3.5 h-3.5 text-amber-500" />
+                              {fiesta.discoteca}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                              {formatModFiestaDate(fiesta.fecha)}
+                            </span>
+                            {safeHref && (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#2563EB] font-semibold hover:underline"
+                              >
+                                <span>Revisar enlace de entradas</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+
+                          {fiesta.motivoRechazo && (
+                            <p className="text-xs text-rose-700">
+                              <strong>Motivo actual:</strong> {fiesta.motivoRechazo}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-200/80 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+                        <div className="lg:col-span-3">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Tasa a cobrar (EUR)
+                          </label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              max={9999}
+                              value={feeInput}
+                              onChange={(e) =>
+                                setFiestaCustomFeeById((prev) => ({
+                                  ...prev,
+                                  [fiesta.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-8 py-2 text-xs sm:text-sm font-bold tabular-nums"
+                            />
+                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                              €
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-4">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Motivo si se rechaza
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={rejectVal}
+                            onChange={(e) =>
+                              setFiestaRejectReasonById((prev) => ({
+                                ...prev,
+                                [fiesta.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="Ej. Cartel incompleto o enlace roto..."
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                          />
+                        </div>
+
+                        <div className="lg:col-span-5 flex flex-wrap items-center justify-end gap-2 lg:pt-4">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              const parsedFee = Number(String(feeInput).replace(',', '.'));
+                              if (!Number.isFinite(parsedFee) || parsedFee < 0 || parsedFee > 9999) {
+                                onNotify('Introduce una tasa válida en euros', 'error');
+                                return;
+                              }
+                              setBusyId(`fiesta-${fiesta.id}`);
+                              try {
+                                await moderateFiestaUniversitaria({
+                                  fiestaId: fiesta.id,
+                                  action: 'aprobar',
+                                  tasaAplicada: parsedFee,
+                                });
+                                onNotify(
+                                  `Fiesta aprobada. Pago Stripe habilitado por ${parsedFee.toFixed(
+                                    2
+                                  )} €`
+                                );
+                              } catch {
+                                onNotify('No se pudo aprobar la solicitud de fiesta', 'error');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Aceptar y Habilitar Pago Stripe</span>
+                          </button>
+
+                          {fiesta.estado !== 'rechazada' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyId(`fiesta-${fiesta.id}`);
+                                try {
+                                  await moderateFiestaUniversitaria({
+                                    fiestaId: fiesta.id,
+                                    action: 'rechazar',
+                                    motivoRechazo: rejectVal,
+                                  });
+                                  onNotify('Solicitud rechazada', 'info');
+                                } catch {
+                                  onNotify('No se pudo rechazar la solicitud', 'error');
+                                } finally {
+                                  setBusyId(null);
+                                }
+                              }}
+                              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              <span>Rechazar</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setBusyId(`fiesta-${fiesta.id}`);
+                              try {
+                                await deleteFiestaUniversitaria(fiesta.id);
+                                onNotify('Fiesta eliminada', 'info');
+                              } catch {
+                                onNotify('No se pudo eliminar la fiesta', 'error');
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Borrar</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Bloque 3: Publicación Directa (Moderador 0 €) + Analítica y Tabla de Control Global */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Publicación directa gratuita del moderador */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCreatingDirectFiesta(true);
+                try {
+                  await createFiestaUniversitaria({
+                    titulo: directTitulo,
+                    discoteca: directDiscoteca,
+                    fecha: directFecha,
+                    imagenUrl: directImagenUrl,
+                    ticketUrl: directTicketUrl,
+                    creadorId: user.uid,
+                    creadorNombre: 'Organización UniLife UCA',
+                    creadorRol: 'moderador',
+                    tasaAplicada: 0,
+                  });
+                  setDirectTitulo('');
+                  setDirectDiscoteca('');
+                  setDirectFecha('');
+                  setDirectTicketUrl('');
+                  setDirectImagenUrl('');
+                  onNotify('Fiesta publicada directamente en Inicio (0,00 € · sin pasarela)');
+                } catch (err) {
+                  onNotify(
+                    err instanceof Error ? err.message : 'No se pudo publicar la fiesta',
+                    'error'
+                  );
+                } finally {
+                  setCreatingDirectFiesta(false);
+                }
+              }}
+              className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display font-bold text-base text-slate-900">
+                    Bloque 3 · Publicación Directa (0 €)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Publica fiestas oficiales directamente en Inicio sin pasar por Stripe.
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold shrink-0">
+                  Gratis (0,00 €)
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nombre de la fiesta
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={120}
+                  value={directTitulo}
+                  onChange={(e) => setDirectTitulo(e.target.value)}
+                  placeholder="Ej. Fiesta Bienvenida Ingeniería UCA"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Discoteca / Local
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={directDiscoteca}
+                    onChange={(e) => setDirectDiscoteca(e.target.value)}
+                    placeholder="Ej. Sala Mamba"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Fecha y hora
+                  </label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={directFecha}
+                    onChange={(e) => setDirectFecha(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Enlace de compra de entradas
+                </label>
+                <input
+                  type="url"
+                  required
+                  maxLength={600}
+                  value={directTicketUrl}
+                  onChange={(e) => setDirectTicketUrl(e.target.value)}
+                  placeholder="https://www.fourvenues.com/..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <PhotoPicker
+                value={directImagenUrl}
+                onChange={setDirectImagenUrl}
+                label="Cartel de la fiesta (obligatorio)"
+                shape="wide"
+                onNotify={onNotify}
+              />
+
+              <button
+                type="submit"
+                disabled={creatingDirectFiesta}
+                className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>
+                  {creatingDirectFiesta
+                    ? 'Publicando fiesta...'
+                    : 'Publicar fiesta directa en Inicio (0 €)'}
+                </span>
+              </button>
+            </form>
+
+            {/* Analítica de ingresos, clics y Tabla de Control Global */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Ingresos Totales Recaudados
+                  </p>
+                  <p className="font-display text-2xl font-extrabold text-emerald-600 tabular-nums mt-1">
+                    {fiestasAnalytics.totalRevenueEur.toFixed(2)} €
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Cobros verificados por Stripe
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-violet-200 p-4">
+                  <p className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                    <MousePointerClick className="w-3.5 h-3.5 text-violet-600" />
+                    <span>Clics Totales a Entradas</span>
+                  </p>
+                  <p className="font-display text-2xl font-extrabold text-violet-700 tabular-nums mt-1">
+                    {fiestasAnalytics.totalClicks}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Visitas enviadas a ticketeras
+                  </p>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-4">
+                  <p className="text-xs font-semibold text-slate-500">
+                    Fiestas Activas en Inicio
+                  </p>
+                  <p className="font-display text-2xl font-extrabold text-slate-900 tabular-nums mt-1">
+                    {fiestasAnalytics.published.length}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Visibles para estudiantes
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <h3 className="font-display font-bold text-sm text-slate-900">
+                    Tabla de Control Global y Analítica ({fiestas.length})
+                  </h3>
+                </div>
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-3.5">Evento / Local</th>
+                      <th className="py-2.5 px-3.5">Promotor</th>
+                      <th className="py-2.5 px-3.5">Fecha</th>
+                      <th className="py-2.5 px-3.5">Estado y Pago</th>
+                      <th className="py-2.5 px-3.5">Clics</th>
+                      <th className="py-2.5 px-3.5">Tasa</th>
+                      <th className="py-2.5 px-3.5 text-right">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {fiestas.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                          Aún no hay fiestas registradas en Firestore.
+                        </td>
+                      </tr>
+                    ) : (
+                      fiestas.map((f) => {
+                        const clicks = Math.max(0, Math.round(Number(f.contadorClics) || 0));
+                        const feeEur = Number(f.tasaAplicada ?? 0);
+                        const isPublished = f.estado === 'publicada';
+                        const safeHref = getSafeExternalHref(f.ticketUrl);
+
+                        return (
+                          <tr key={f.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-3.5 max-w-[190px]">
+                              <p className="font-bold text-slate-900 truncate">{f.titulo}</p>
+                              <p className="text-[11px] text-slate-500 truncate">{f.discoteca}</p>
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span className="font-medium text-slate-800 block truncate max-w-[130px]">
+                                {f.creadorNombre || f.creadorId.slice(0, 10)}
+                              </span>
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  f.creadorRol === 'moderador'
+                                    ? 'text-[#2563EB]'
+                                    : 'text-amber-700'
+                                }`}
+                              >
+                                {f.creadorRol === 'moderador' ? 'Moderador' : 'Empresario'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3.5 text-[11px] text-slate-600 whitespace-nowrap">
+                              {formatModFiestaDate(f.fecha)}
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded-md font-bold text-[11px] ${
+                                  isPublished
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : f.estado === 'aprobada_pendiente_pago'
+                                    ? 'bg-blue-50 text-[#2563EB]'
+                                    : f.estado === 'pendiente_revision'
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {isPublished
+                                  ? 'Publicada'
+                                  : f.estado === 'aprobada_pendiente_pago'
+                                  ? 'Esp. Stripe'
+                                  : f.estado === 'pendiente_revision'
+                                  ? 'Pendiente'
+                                  : 'Rechazada/Oculta'}
+                              </span>
+                              <span className="block text-[10px] text-slate-500 mt-0.5">
+                                {f.creadorRol === 'moderador'
+                                  ? 'Directa'
+                                  : f.tasaPagada
+                                  ? 'Pagada Stripe'
+                                  : 'No pagada'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3.5 font-extrabold text-violet-700 tabular-nums whitespace-nowrap">
+                              {clicks}
+                            </td>
+                            <td className="py-2.5 px-3.5 font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                              {feeEur.toFixed(2)} €
+                            </td>
+                            <td className="py-2.5 px-3.5 text-right whitespace-nowrap space-x-2">
+                              {safeHref && (
+                                <a
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#2563EB] hover:underline font-semibold inline-flex items-center gap-0.5"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Link</span>
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await moderateFiestaUniversitaria({
+                                      fiestaId: f.id,
+                                      action: isPublished ? 'ocultar' : 'republicar',
+                                    });
+                                    onNotify(
+                                      isPublished
+                                        ? 'Fiesta ocultada de Inicio'
+                                        : 'Fiesta republicada en Inicio',
+                                      'info'
+                                    );
+                                  } catch {
+                                    onNotify('No se pudo actualizar el estado', 'error');
+                                  }
+                                }}
+                                className={`font-semibold hover:underline inline-flex items-center gap-1 cursor-pointer ${
+                                  isPublished ? 'text-amber-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {isPublished ? (
+                                  <>
+                                    <EyeOff className="w-3 h-3" /> Ocultar
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-3 h-3" /> Publicar
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await deleteFiestaUniversitaria(f.id);
+                                    onNotify('Fiesta eliminada definitivamente', 'info');
+                                  } catch {
+                                    onNotify('No se pudo eliminar la fiesta', 'error');
+                                  }
+                                }}
+                                className="font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" /> Borrar
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: REPORTS QUEUE */}
       {tab === 'reports' && (
