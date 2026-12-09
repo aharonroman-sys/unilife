@@ -49,6 +49,7 @@ import {
   deleteCollaborationProposal,
   deleteContentItem,
   deleteFiestaUniversitaria,
+  deleteModerationReport,
   deleteNoClassNotice,
   getLocalTodayISODate,
   getSafeExternalHref,
@@ -203,6 +204,8 @@ export function ModerationSection({
   const [penaltyBusy, setPenaltyBusy] = useState(false);
   const [penaltiesByUid, setPenaltiesByUid] = useState<Record<string, UserCreditNotification[]>>({});
   const [historyTargetUser, setHistoryTargetUser] = useState<UserProfile | null>(null);
+  const [reportToDelete, setReportToDelete] = useState<ModerationReport | null>(null);
+  const [deletingReport, setDeletingReport] = useState(false);
   const [userSearch, setUserSearch] = useState('');
   const [onlyPenalizedUsers, setOnlyPenalizedUsers] = useState(false);
 
@@ -1897,9 +1900,23 @@ export function ModerationSection({
                           setBusyId(null);
                         }
                       }}
-                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
                     >
                       Desestimar
+                    </button>
+                  </div>
+                )}
+
+                {rep.status === 'dismissed' && isModerator && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyId === rep.id || deletingReport}
+                      onClick={() => setReportToDelete(rep)}
+                      className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Eliminar</span>
                     </button>
                   </div>
                 )}
@@ -3118,6 +3135,80 @@ export function ModerationSection({
             </div>
           );
         })()}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(reportToDelete)}
+        onClose={() => {
+          if (!deletingReport) setReportToDelete(null);
+        }}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <Trash2 className="w-4 h-4 text-rose-600" />
+            <span>Eliminar reporte desestimado</span>
+          </span>
+        }
+      >
+        {reportToDelete && (
+          <div className="p-4 sm:p-5 space-y-4">
+            <p className="text-sm text-slate-700 leading-relaxed">
+              ¿Eliminar este reporte de forma permanente? Dejará de mostrarse en la cola de
+              moderación y esta acción no se puede deshacer.
+            </p>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-3 space-y-1 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-slate-500">
+                <span className="text-[#2563EB]">{reportToDelete.targetCollection}</span>
+                <span>·</span>
+                <span>Reportado por {reportToDelete.reporterName}</span>
+              </div>
+              <p className="font-bold text-slate-900 text-sm">{reportToDelete.targetTitle}</p>
+              <p className="text-slate-600">
+                <strong>Motivo:</strong> {reportToDelete.reason}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingReport}
+                onClick={() => setReportToDelete(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingReport}
+                onClick={async () => {
+                  if (!isModerator || !user) {
+                    onNotify('Solo un moderador puede eliminar reportes', 'error');
+                    return;
+                  }
+                  setDeletingReport(true);
+                  setBusyId(reportToDelete.id);
+                  try {
+                    await deleteModerationReport(reportToDelete.id);
+                    onNotify('Reporte desestimado eliminado definitivamente', 'info');
+                    setReportToDelete(null);
+                  } catch (err) {
+                    onNotify(
+                      err instanceof Error ? err.message : 'No se pudo eliminar el reporte',
+                      'error'
+                    );
+                  } finally {
+                    setDeletingReport(false);
+                    setBusyId(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingReport ? 'Eliminando...' : 'Eliminar definitivamente'}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </section>
   );

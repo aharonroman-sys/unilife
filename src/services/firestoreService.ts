@@ -2355,6 +2355,17 @@ export async function resolveModerationReport(
   }
 }
 
+export async function deleteModerationReport(reportId: string): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('Debes iniciar sesión como Moderador para eliminar reportes.');
+  }
+  try {
+    await deleteDoc(doc(db, 'reports', reportId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `reports/${reportId}`);
+  }
+}
+
 export async function setUserBanStatus(targetUid: string, isBanned: boolean): Promise<void> {
   try {
     await updateDoc(doc(db, 'users', targetUid), {
