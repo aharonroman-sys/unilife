@@ -122,16 +122,16 @@ export function renderAvatarThumb(req: ThumbRenderRequest): string | null {
     const { camera } = ctx;
     switch (req.category) {
       case 'hair':
-        camera.position.set(0.28, 2.02, 1.48);
-        camera.lookAt(0, 1.96, 0.02);
+        camera.position.set(0.28, 2.04, 1.46);
+        camera.lookAt(0, 1.97, 0.02);
         break;
       case 'head':
         camera.position.set(0.14, 1.93, 1.28);
         camera.lookAt(0, 1.9, 0.05);
         break;
       case 'eyes':
-        camera.position.set(0.0, 1.94, 0.9);
-        camera.lookAt(0, 1.94, 0.25);
+        camera.position.set(0.0, 1.94, 0.72);
+        camera.lookAt(0, 1.942, 0.27);
         break;
       case 'brows':
         camera.position.set(0.0, 2.02, 0.92);

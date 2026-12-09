@@ -19,10 +19,53 @@ interface Avatar3DCanvasProps {
   reactionNonce?: number;
   celebrateBurst?: boolean;
   heightClass?: string;
+  autoFitMargin?: number;
   showControls?: boolean;
   onRandomize?: () => void;
   compact?: boolean;
   roundedClass?: string;
+}
+
+const _fitBox = new THREE.Box3();
+const _fitSize = new THREE.Vector3();
+const _fitCenter = new THREE.Vector3();
+const _fitPedestalMin = new THREE.Vector3(-0.84, 0.0, -0.84);
+const _fitPedestalMax = new THREE.Vector3(0.84, 0.12, 0.84);
+const _fitHeadTop = new THREE.Vector3(0, 2.48, 0);
+const _zoomDir = new THREE.Vector3();
+
+function applyAutoFitCamera(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  rig: AvatarRig,
+  aspect: number,
+  margin: number
+): void {
+  rig.root.updateMatrixWorld(true);
+  _fitBox.setFromObject(rig.bodyGroup);
+  _fitBox.expandByPoint(_fitPedestalMin);
+  _fitBox.expandByPoint(_fitPedestalMax);
+  _fitBox.expandByPoint(_fitHeadTop);
+
+  _fitBox.getSize(_fitSize);
+  _fitBox.getCenter(_fitCenter);
+
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const safeAspect = Math.max(0.38, aspect || 1);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * safeAspect);
+
+  const distV = (_fitSize.y * margin) / (2 * Math.tan(vFov / 2));
+  const distH = (_fitSize.x * margin) / (2 * Math.tan(hFov / 2));
+  const dist = Math.max(distV, distH, 3.25) + _fitSize.z * 0.25;
+
+  controls.target.set(_fitCenter.x, _fitCenter.y, _fitCenter.z);
+  camera.position.set(
+    _fitCenter.x + dist * 0.055,
+    _fitCenter.y + _fitSize.y * 0.08,
+    _fitCenter.z + dist
+  );
+  controls.maxDistance = Math.max(6.5, dist * 1.5);
+  controls.update();
 }
 
 function isSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
@@ -68,17 +111,23 @@ export function Avatar3DCanvas({
   reactionNonce = 0,
   celebrateBurst = false,
   heightClass = 'h-[320px] sm:h-[380px]',
+  autoFitMargin,
   showControls = true,
   onRandomize,
   compact = false,
   roundedClass = 'rounded-2xl',
 }: Avatar3DCanvasProps) {
+  const effectiveMargin = autoFitMargin ?? (compact ? 1.16 : 1.12);
+  const marginRef = useRef<number>(effectiveMargin);
+  marginRef.current = effectiveMargin;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<AvatarRig | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const rimLightRef = useRef<THREE.PointLight | null>(null);
+  const userInteractedRef = useRef<boolean>(false);
   const gestureRef = useRef<AvatarGestureId>(activeGesture || config.gestoEquipadoId);
   const reactionRef = useRef<number>(reactionNonce);
   const celebrateRef = useRef<boolean>(celebrateBurst);
@@ -153,23 +202,25 @@ export function Avatar3DCanvas({
     scene.environment = envRT.texture;
     roomEnv.dispose();
 
-    const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 30);
-    camera.position.set(0.18, 1.44, compact ? 3.25 : 3.05);
+    const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 30);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.06, 0);
-    controls.enableDamping = true;
+    controls.enableDamping = !softwareGl;
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
-    controls.minDistance = 2.0;
-    controls.maxDistance = 4.8;
-    controls.minPolarAngle = 0.45;
+    controls.minDistance = 1.9;
+    controls.maxDistance = 7.5;
+    controls.minPolarAngle = 0.42;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.autoRotate = autoRotateRef.current;
     controls.autoRotateSpeed = 2.4;
-    controls.update();
     controlsRef.current = controls;
+
+    const onControlsStart = () => {
+      userInteractedRef.current = true;
+    };
+    controls.addEventListener('start', onControlsStart);
 
     // Studio & volumetric neon lighting
     const hemiLight = new THREE.HemisphereLight('#F3E8FF', '#130F26', 0.92);
@@ -202,6 +253,11 @@ export function Avatar3DCanvas({
     const initialRig = buildAvatarRig(config, { includeStage: true });
     scene.add(initialRig.root);
     rigRef.current = initialRig;
+    applyAutoFitCamera(camera, controls, initialRig, width / height, marginRef.current);
+
+    if (!softwareGl) {
+      renderer.compile(scene, camera);
+    }
 
     const animState = createAnimationRuntimeState();
     let rafId = 0;
@@ -221,11 +277,15 @@ export function Avatar3DCanvas({
     const resizeObserver = new ResizeObserver((entries) => {
       if (disposed || !entries[0]) return;
       const cr = entries[0].contentRect;
-      const nextW = Math.max(200, Math.round(cr.width));
-      const nextH = Math.max(200, Math.round(cr.height));
-      camera.aspect = nextW / nextH;
+      const nextW = Math.max(180, Math.round(cr.width));
+      const nextH = Math.max(180, Math.round(cr.height));
+      const nextAspect = nextW / nextH;
+      camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(nextW, nextH, false);
+      if (rigRef.current && !userInteractedRef.current) {
+        applyAutoFitCamera(camera, controls, rigRef.current, nextAspect, marginRef.current);
+      }
     });
     resizeObserver.observe(container);
 
@@ -266,6 +326,7 @@ export function Avatar3DCanvas({
       disposed = true;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      controls.removeEventListener('start', onControlsStart);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       controls.dispose();
@@ -297,6 +358,16 @@ export function Avatar3DCanvas({
     scene.add(nextRig.root);
     rigRef.current = nextRig;
 
+    if (cameraRef.current && controlsRef.current && !userInteractedRef.current) {
+      applyAutoFitCamera(
+        cameraRef.current,
+        controlsRef.current,
+        nextRig,
+        cameraRef.current.aspect,
+        marginRef.current
+      );
+    }
+
     if (rimLightRef.current) {
       const nextRimColor =
         config.fondoEscena === 'vip_gold'
@@ -311,10 +382,10 @@ export function Avatar3DCanvas({
   const handleToggleSpin = () => {
     const camera = cameraRef.current;
     const controls = controlsRef.current;
-    if (camera && controls) {
-      camera.position.set(0.18, 1.44, compact ? 3.25 : 3.05);
-      controls.target.set(0, 1.06, 0);
-      controls.update();
+    const rig = rigRef.current;
+    userInteractedRef.current = false;
+    if (camera && controls && rig) {
+      applyAutoFitCamera(camera, controls, rig, camera.aspect, marginRef.current);
     }
     setAutoRotate((prev) => !prev);
   };
@@ -323,18 +394,19 @@ export function Avatar3DCanvas({
     const camera = cameraRef.current;
     const controls = controlsRef.current;
     if (!camera || !controls) return;
-    const dir = new THREE.Vector3().subVectors(camera.position, controls.target);
-    const len = dir.length();
-    const nextLen = THREE.MathUtils.clamp(len + delta, 2.0, 4.8);
-    dir.setLength(nextLen);
-    camera.position.copy(controls.target).add(dir);
+    userInteractedRef.current = true;
+    _zoomDir.subVectors(camera.position, controls.target);
+    const len = _zoomDir.length();
+    const nextLen = THREE.MathUtils.clamp(len + delta, 1.9, controls.maxDistance || 7.5);
+    _zoomDir.setLength(nextLen);
+    camera.position.copy(controls.target).add(_zoomDir);
     controls.update();
   };
 
   if (webglFailed) {
     return (
       <div
-        className={`relative w-full ${heightClass} ${roundedClass} overflow-hidden bg-gradient-to-b from-[#100D22] to-[#191437] border border-white/10 flex flex-col items-center justify-center p-4`}
+        className={`relative w-full min-h-[220px] ${heightClass} ${roundedClass} overflow-hidden bg-gradient-to-b from-[#100D22] to-[#191437] border border-white/10 flex flex-col items-center justify-center p-4`}
       >
         <div className="w-40 h-40">
           <AvatarPortraitSvg config={config} gestureId={activeGesture || config.gestoEquipadoId} />
@@ -348,7 +420,7 @@ export function Avatar3DCanvas({
 
   return (
     <div
-      className={`relative w-full ${heightClass} ${roundedClass} overflow-hidden bg-[#100D22] select-none`}
+      className={`relative w-full min-h-[220px] ${heightClass} ${roundedClass} overflow-hidden bg-[#100D22] select-none`}
     >
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 

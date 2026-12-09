@@ -4589,23 +4589,25 @@ export async function saveUserAvatarConfig(
 ): Promise<AvatarConfig> {
   const cleanConfig = normalizeAvatarConfig(rawConfig);
   const safePoints = Math.min(100000, Math.max(0, Math.round(Number(puntosUnilife) || 0)));
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'avatars', uid), {
-    usuarioId: uid,
-    avatarConfig: cleanConfig,
-    puntosUnilife: safePoints,
-    updatedAt: serverTimestamp(),
-  });
-  batch.update(doc(db, 'users', uid), {
-    avatarConfig: cleanConfig,
-    updatedAt: serverTimestamp(),
-  });
   try {
-    await batch.commit();
-    return cleanConfig;
+    await setDoc(doc(db, 'avatars', uid), {
+      usuarioId: uid,
+      avatarConfig: cleanConfig,
+      puntosUnilife: safePoints,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `avatars/${uid}`);
   }
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      avatarConfig: cleanConfig,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: avatars/{uid} is authoritative; ignore legacy users/{uid} profile validation edge cases
+  }
+  return cleanConfig;
 }
 
 export interface UnlockGestureResult {

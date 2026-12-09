@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AvatarProvider } from './context/AvatarContext';
 import { AcademiaSection } from './components/AcademiaSection';
 import { AuthModal } from './components/AuthModal';
 import { ClasesSection } from './components/ClasesSection';
@@ -82,6 +83,7 @@ import type {
   AcademicAlert,
   AnonymousSuggestion,
   AppFocusMode,
+  AvatarConfig,
   AvatarGestureId,
   AvatarUsuario,
   CarpoolPassenger,
@@ -867,6 +869,25 @@ export default function App() {
     [userAvatar?.avatarConfig, userProfile?.avatarConfig]
   );
 
+  const handleSyncAppAvatarState = useCallback(
+    (cleanConfig: AvatarConfig) => {
+      if (!user) return;
+      const safePoints = Math.max(0, Math.round(displayCredits || 0));
+      const nextEntry: AvatarUsuario = {
+        usuarioId: user.uid,
+        avatarConfig: cleanConfig,
+        puntosUnilife: safePoints,
+      };
+      setUserAvatar(nextEntry);
+      setAvatarsByUid((prev) => ({
+        ...prev,
+        [user.uid]: nextEntry,
+      }));
+      setUserProfile((prev) => (prev ? { ...prev, avatarConfig: cleanConfig } : prev));
+    },
+    [user, displayCredits]
+  );
+
   const handleAvatarPointsUpdated = useCallback(
     (newBalance: number, unlockedId: AvatarGestureId) => {
       const safeBalance = Math.max(0, Math.round(newBalance));
@@ -1352,8 +1373,22 @@ export default function App() {
     </div>
   );
 
+  const wrappedApp = (
+    <AvatarProvider
+      uid={user?.uid || null}
+      userProfile={userProfile}
+      userAvatar={userAvatar}
+      avatarsByUid={avatarsByUid}
+      unlockedGestures={unlockedGestures}
+      displayCredits={displayCredits}
+      onSyncAppAvatarState={handleSyncAppAvatarState}
+    >
+      {appShell}
+    </AvatarProvider>
+  );
+
   if (!GOOGLE_MAPS_API_KEY) {
-    return appShell;
+    return wrappedApp;
   }
 
   return (
@@ -1363,7 +1398,7 @@ export default function App() {
       region="ES"
       libraries={['places', 'marker', 'geometry']}
     >
-      {appShell}
+      {wrappedApp}
     </APIProvider>
   );
 }

@@ -69,6 +69,7 @@ import {
 import type { CustomExamDatesMap } from '../lib/examCatalog2627';
 import { AcademicGradesCard } from './AcademicGradesCard';
 import { AvatarStudioModal } from './AvatarStudio';
+import { useOptionalAvatar } from '../context/AvatarContext';
 import { Avatar3DCanvas } from './avatar3d/Avatar3DCanvas';
 import { AvatarPortraitSvg } from './avatar3d/AvatarPortraitSvg';
 import { FacultyBadge } from './FacultyBadge';
@@ -167,12 +168,16 @@ export function PerfilSection({
   onAvatarPointsUpdated,
   onNotify,
 }: PerfilSectionProps) {
+  const avatarCtx = useOptionalAvatar();
   const [activeSubTab, setActiveSubTab] = useState<ProfileSubTab>('habitos');
   const [joinedMeetupIds, setJoinedMeetupIds] = useState<string[]>([]);
   const [avatarStudioOpen, setAvatarStudioOpen] = useState(false);
   const [avatarConfig, setAvatarConfig] = useState<AvatarConfig>(() =>
-    normalizeAvatarConfig(userAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG)
+    normalizeAvatarConfig(
+      avatarCtx?.avatarConfig || userAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG
+    )
   );
+  const effectiveAvatar = avatarCtx?.avatarConfig || avatarConfig;
 
   const [name, setName] = useState('');
   const [age, setAge] = useState(20);
@@ -256,12 +261,16 @@ export function PerfilSection({
   }, [userProfile, userPrivate, user?.uid, user?.email]);
 
   useEffect(() => {
+    if (avatarCtx?.avatarConfig) {
+      setAvatarConfig(avatarCtx.avatarConfig);
+      return;
+    }
     if (userAvatarConfig || userProfile?.avatarConfig) {
       setAvatarConfig(
         normalizeAvatarConfig(userAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG)
       );
     }
-  }, [userAvatarConfig, userProfile?.avatarConfig]);
+  }, [avatarCtx?.avatarConfig, userAvatarConfig, userProfile?.avatarConfig]);
 
   useEffect(() => {
     if (!user) {
@@ -971,20 +980,21 @@ export function PerfilSection({
         <div className="space-y-5 sm:space-y-6 animate-fade-in">
           {/* Interactive 3D Avatar Showcase */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-            <div className="md:col-span-5">
+            <div className="md:col-span-5 w-full h-[275px] sm:h-[310px] min-h-[250px] overflow-hidden rounded-2xl">
               {avatarStudioOpen ? (
-                <div className="h-[240px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 flex items-center justify-center">
+                <div className="w-full h-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 flex items-center justify-center">
                   <AvatarPortraitSvg
-                    config={avatarConfig}
-                    gestureId={avatarConfig.gestoEquipadoId}
+                    config={effectiveAvatar}
+                    gestureId={effectiveAvatar.gestoEquipadoId}
                     className="w-56 h-56"
                   />
                 </div>
               ) : (
                 <Avatar3DCanvas
-                  config={avatarConfig}
-                  activeGesture={avatarConfig.gestoEquipadoId}
-                  heightClass="h-[240px]"
+                  config={effectiveAvatar}
+                  activeGesture={effectiveAvatar.gestoEquipadoId}
+                  heightClass="w-full h-full min-h-[250px]"
+                  autoFitMargin={1.16}
                   compact
                 />
               )}
@@ -1006,8 +1016,8 @@ export function PerfilSection({
               </p>
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold">
-                  {getGestureCatalogItem(avatarConfig.gestoEquipadoId).emoji}{' '}
-                  Gesto: {getGestureCatalogItem(avatarConfig.gestoEquipadoId).nombre}
+                  {getGestureCatalogItem(effectiveAvatar.gestoEquipadoId).emoji}{' '}
+                  Gesto: {getGestureCatalogItem(effectiveAvatar.gestoEquipadoId).nombre}
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold tabular-nums">
                   Gestos desbloqueados: {new Set([...FREE_AVATAR_GESTURE_IDS, ...unlockedGestures.map((g) => g.gestoId)]).size}/8
@@ -1774,7 +1784,7 @@ export function PerfilSection({
             <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-14 h-14 rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 shrink-0">
-                  <AvatarPortraitSvg config={avatarConfig} gestureId={avatarConfig.gestoEquipadoId} />
+                  <AvatarPortraitSvg config={effectiveAvatar} gestureId={effectiveAvatar.gestoEquipadoId} />
                 </div>
                 <div className="space-y-0.5">
                   <h2 className="font-display font-bold text-base text-slate-900">
@@ -1946,13 +1956,15 @@ export function PerfilSection({
         <AvatarStudioModal
           isOpen={avatarStudioOpen}
           onClose={() => setAvatarStudioOpen(false)}
-          initialConfig={avatarConfig}
+          initialConfig={effectiveAvatar}
           puntosUnilife={displayCredits}
           unlockedGestures={unlockedGestures}
           userId={user.uid}
           onSave={async (nextCfg) => {
             try {
-              const saved = await saveUserAvatarConfig(user.uid, nextCfg, displayCredits);
+              const saved = avatarCtx
+                ? await avatarCtx.saveAvatar(nextCfg)
+                : await saveUserAvatarConfig(user.uid, nextCfg, displayCredits);
               setAvatarConfig(saved);
               onProfileSaved();
               onNotify('Avatar 3D guardado y sincronizado en todo UniLife', 'success');

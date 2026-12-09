@@ -39,6 +39,7 @@ export interface AvatarRig {
   leftFingers: FingerCluster;
   eyelidL: THREE.Mesh;
   eyelidR: THREE.Mesh;
+  eyeOpenLidRot: number;
   pupilL: THREE.Mesh;
   pupilR: THREE.Mesh;
   browL: THREE.Mesh;
@@ -1205,32 +1206,84 @@ export function buildAvatarRig(
     new THREE.MeshBasicMaterial({ color: '#FFFFFF' })
   );
 
+  const lowerLidGeom = trackGeo(
+    new THREE.SphereGeometry(0.0555, 18, 12, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52)
+  );
+  const eyeOpenLidRot =
+    config.ojosTipo === 'sparkle'
+      ? -Math.PI * 0.52
+      : config.ojosTipo === 'chill'
+      ? -Math.PI * 0.14
+      : config.ojosTipo === 'cool'
+      ? -Math.PI * 0.22
+      : config.ojosTipo === 'almond'
+      ? -Math.PI * 0.36
+      : -Math.PI * 0.44;
+
   const buildEye = (side: -1 | 1) => {
     const eyeRoot = new THREE.Group();
     eyeRoot.position.set(side * 0.108, 0.026, 0.278);
     eyeRoot.rotation.y = side * 0.12;
+
+    if (config.ojosTipo === 'sparkle') {
+      eyeRoot.scale.set(1.16, 1.28, 1.05);
+    } else if (config.ojosTipo === 'happy') {
+      eyeRoot.scale.set(1.08, 0.96, 1.0);
+      eyeRoot.rotation.z = side * 0.08;
+    } else if (config.ojosTipo === 'almond') {
+      eyeRoot.scale.set(1.24, 0.80, 1.0);
+      eyeRoot.rotation.z = side * 0.22;
+    } else if (config.ojosTipo === 'chill') {
+      eyeRoot.scale.set(1.06, 0.90, 1.0);
+      eyeRoot.rotation.z = -side * 0.06;
+    } else if (config.ojosTipo === 'cool') {
+      eyeRoot.scale.set(1.14, 0.72, 1.0);
+      eyeRoot.rotation.z = side * 0.10;
+    }
+
     headGroup.add(eyeRoot);
 
     const sclera = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.05, 22, 18)),
       scleraMat
     );
-    sclera.scale.set(
-      config.ojosTipo === 'almond' ? 1.12 : 0.98,
-      config.ojosTipo === 'chill' ? 0.76 : config.ojosTipo === 'sparkle' ? 1.14 : 1.04,
-      0.56
-    );
+    if (config.ojosTipo === 'sparkle') {
+      sclera.scale.set(1.04, 1.12, 0.58);
+    } else if (config.ojosTipo === 'happy') {
+      sclera.scale.set(1.05, 0.94, 0.56);
+    } else if (config.ojosTipo === 'almond') {
+      sclera.scale.set(1.12, 0.88, 0.56);
+    } else if (config.ojosTipo === 'chill') {
+      sclera.scale.set(1.04, 0.96, 0.56);
+    } else if (config.ojosTipo === 'cool') {
+      sclera.scale.set(1.06, 0.88, 0.56);
+    } else {
+      sclera.scale.set(1.0, 1.05, 0.56);
+    }
     eyeRoot.add(sclera);
 
     const pupilGroup = new THREE.Mesh(
       trackGeo(new THREE.CircleGeometry(0.032, 24)),
       irisMat
     );
-    pupilGroup.position.set(0, 0, 0.0285);
+    pupilGroup.position.set(0, 0, 0.0295);
+    if (config.ojosTipo === 'sparkle') {
+      pupilGroup.scale.set(1.18, 1.18, 1.0);
+    } else if (config.ojosTipo === 'happy') {
+      pupilGroup.scale.set(1.04, 1.04, 1.0);
+      pupilGroup.position.y = 0.004;
+    } else if (config.ojosTipo === 'almond') {
+      pupilGroup.scale.set(0.88, 1.02, 1.0);
+    } else if (config.ojosTipo === 'chill') {
+      pupilGroup.scale.set(0.98, 0.98, 1.0);
+      pupilGroup.position.y = -0.003;
+    } else if (config.ojosTipo === 'cool') {
+      pupilGroup.scale.set(0.90, 0.90, 1.0);
+    }
     eyeRoot.add(pupilGroup);
 
     const glintMain = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.0085, 10, 10)),
+      trackGeo(new THREE.SphereGeometry(config.ojosTipo === 'sparkle' ? 0.01 : 0.0085, 10, 10)),
       catchlightMat
     );
     glintMain.scale.z = 0.45;
@@ -1245,21 +1298,41 @@ export function buildAvatarRig(
     glintSub.position.set(-0.009, -0.009, 0.004);
     pupilGroup.add(glintSub);
 
-    // Dark curved upper eyelash arch hugging top of eye
+    if (config.ojosTipo === 'sparkle') {
+      const glintStar = new THREE.Mesh(
+        trackGeo(new THREE.OctahedronGeometry(0.0072, 0)),
+        catchlightMat
+      );
+      glintStar.scale.set(1.1, 1.1, 0.35);
+      glintStar.position.set(-0.011, 0.013, 0.0045);
+      pupilGroup.add(glintStar);
+    }
+
+    // Dark curved upper eyelash arch shaped per eye type
+    const lashPts: [number, number, number][] =
+      config.ojosTipo === 'chill'
+        ? [
+            [-0.052, 0.014, 0.014],
+            [-0.018, 0.025, 0.028],
+            [0.018, 0.025, 0.028],
+            [0.052, 0.014, 0.014],
+          ]
+        : config.ojosTipo === 'almond'
+        ? [
+            [-side * 0.048, 0.012, 0.012],
+            [-side * 0.018, 0.036, 0.024],
+            [side * 0.024, 0.038, 0.022],
+            [side * 0.06, 0.022, 0.006],
+          ]
+        : [
+            [-0.048, 0.014, 0.01],
+            [-0.022, 0.042, 0.022],
+            [0.022, 0.042, 0.022],
+            [0.048, 0.014, 0.01],
+          ];
+    const lashBaseR = config.ojosTipo === 'almond' || config.ojosTipo === 'chill' ? 0.0065 : 0.0055;
     const lashRim = new THREE.Mesh(
-      createTaperedHairLock(
-        [
-          [-0.048, 0.014, 0.01],
-          [-0.022, 0.042, 0.022],
-          [0.022, 0.042, 0.022],
-          [0.048, 0.014, 0.01],
-        ],
-        0.0055,
-        0.0045,
-        trackGeo,
-        12,
-        8
-      ),
+      createTaperedHairLock(lashPts, lashBaseR, 0.0045, trackGeo, 12, 8),
       lashMat
     );
     eyeRoot.add(lashRim);
@@ -1268,9 +1341,16 @@ export function buildAvatarRig(
       trackGeo(new THREE.SphereGeometry(0.054, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52)),
       skinMat
     );
-    eyelid.scale.set(1.04, 1.04, 0.62);
-    eyelid.rotation.x = -Math.PI * 0.38;
+    eyelid.scale.set(1.06, 1.06, 0.63);
+    eyelid.rotation.x = eyeOpenLidRot;
     eyeRoot.add(eyelid);
+
+    if (config.ojosTipo === 'happy' || config.ojosTipo === 'cool') {
+      const lowerLid = new THREE.Mesh(lowerLidGeom, skinMat);
+      lowerLid.scale.set(1.06, 0.95, 0.64);
+      lowerLid.rotation.x = config.ojosTipo === 'happy' ? Math.PI * 0.30 : Math.PI * 0.25;
+      eyeRoot.add(lowerLid);
+    }
 
     return { pupil: pupilGroup, eyelid };
   };
@@ -1405,32 +1485,34 @@ export function buildAvatarRig(
     }
   }
 
-  // Sculpted Organic 3D Toy Hairstyles
+  // Sculpted Organic 3D Toy Hairstyles (hairline clearly above eyebrows & glasses)
   let ponytailGroup: THREE.Group | null = null;
   if (config.peloId !== 'bald') {
     if (config.peloId === 'buzz') {
       const cap = new THREE.Mesh(
-        trackGeo(new THREE.SphereGeometry(0.332, 26, 18, 0, Math.PI * 2, 0, Math.PI * 0.54)),
+        trackGeo(new THREE.SphereGeometry(0.333, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.43)),
         hairMat
       );
-      cap.position.y = 0.025;
+      cap.rotation.x = -0.22;
+      cap.position.set(0, 0.048, -0.02);
       headGroup.add(cap);
     } else if (config.peloId === 'curly') {
       const crown = new THREE.Mesh(
-        trackGeo(new THREE.SphereGeometry(0.34, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+        trackGeo(new THREE.SphereGeometry(0.338, 26, 16, 0, Math.PI * 2, 0, Math.PI * 0.43)),
         hairMat
       );
-      crown.position.y = 0.03;
+      crown.rotation.x = -0.22;
+      crown.position.set(0, 0.048, -0.02);
       headGroup.add(crown);
       const puffPositions: [number, number, number, number][] = [
-        [0, 0.345, 0.06, 0.145],
-        [-0.185, 0.285, 0.125, 0.135],
-        [0.185, 0.285, 0.125, 0.135],
-        [-0.29, 0.165, 0.02, 0.125],
-        [0.29, 0.165, 0.02, 0.125],
-        [-0.15, 0.265, -0.21, 0.145],
-        [0.15, 0.265, -0.21, 0.145],
-        [0, 0.22, -0.29, 0.155],
+        [0, 0.36, 0.03, 0.142],
+        [-0.185, 0.318, 0.085, 0.132],
+        [0.185, 0.318, 0.085, 0.132],
+        [-0.288, 0.195, -0.025, 0.122],
+        [0.288, 0.195, -0.025, 0.122],
+        [-0.15, 0.275, -0.21, 0.145],
+        [0.15, 0.275, -0.21, 0.145],
+        [0, 0.225, -0.29, 0.155],
       ];
       for (const [x, y, z, r] of puffPositions) {
         const puff = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(r, 16, 14)), hairMat);
@@ -1439,25 +1521,25 @@ export function buildAvatarRig(
         headGroup.add(puff);
       }
     } else {
-      // Sculpted base hair cap hugging cranium cleanly
+      // Sculpted base hair cap sitting high above eyebrows (front edge >= y 0.19)
       const scalp = new THREE.Mesh(
-        trackGeo(new THREE.SphereGeometry(0.342, 30, 22, 0, Math.PI * 2, 0, Math.PI * 0.62)),
+        trackGeo(new THREE.SphereGeometry(0.34, 30, 22, 0, Math.PI * 2, 0, Math.PI * 0.44)),
         hairMat
       );
-      scalp.rotation.x = -0.22;
-      scalp.position.set(0, 0.024, -0.018);
+      scalp.rotation.x = -0.24;
+      scalp.position.set(0, 0.052, -0.026);
       scalp.castShadow = true;
       headGroup.add(scalp);
 
-      // Subtle sideburns framing ears cleanly
+      // Subtle sideburns framing ears cleanly (kept behind temples)
       const sideburnL = new THREE.Mesh(
         createTaperedHairLock(
           [
-            [-0.31, 0.14, 0.06],
-            [-0.325, 0.05, 0.08],
-            [-0.31, -0.02, 0.06],
+            [-0.312, 0.175, 0.035],
+            [-0.324, 0.085, 0.055],
+            [-0.312, 0.0, 0.045],
           ],
-          0.034,
+          0.032,
           0.012,
           trackGeo
         ),
@@ -1466,11 +1548,11 @@ export function buildAvatarRig(
       const sideburnR = new THREE.Mesh(
         createTaperedHairLock(
           [
-            [0.31, 0.14, 0.06],
-            [0.325, 0.05, 0.08],
-            [0.31, -0.02, 0.06],
+            [0.312, 0.175, 0.035],
+            [0.324, 0.085, 0.055],
+            [0.312, 0.0, 0.045],
           ],
-          0.034,
+          0.032,
           0.012,
           trackGeo
         ),
@@ -1479,55 +1561,55 @@ export function buildAvatarRig(
       headGroup.add(sideburnL, sideburnR);
 
       if (config.peloId === 'spiky' || config.peloId === 'short') {
-        // Textured Pixar quiff / swoop locks sweeping cleanly over forehead (matches reference!)
+        // Textured Pixar quiff / swoop locks sweeping upward cleanly above forehead
         const quiffLocks: Array<{ pts: [number, number, number][]; r0: number; r1: number }> = [
           {
             pts: [
-              [-0.08, 0.25, -0.06],
-              [-0.04, 0.39, 0.12],
-              [0.08, 0.34, 0.29],
-              [0.18, 0.22, 0.31],
+              [-0.08, 0.28, -0.06],
+              [-0.04, 0.42, 0.10],
+              [0.08, 0.37, 0.25],
+              [0.18, 0.25, 0.25],
             ],
-            r0: 0.095,
+            r0: 0.092,
             r1: 0.024,
           },
           {
             pts: [
-              [0.02, 0.29, -0.04],
-              [0.05, 0.43, 0.09],
-              [0.01, 0.38, 0.26],
-              [-0.07, 0.24, 0.33],
+              [0.02, 0.31, -0.04],
+              [0.05, 0.46, 0.07],
+              [0.01, 0.41, 0.22],
+              [-0.07, 0.27, 0.27],
             ],
-            r0: 0.088,
+            r0: 0.085,
             r1: 0.02,
           },
           {
             pts: [
-              [-0.16, 0.23, 0.02],
-              [-0.19, 0.35, 0.14],
-              [-0.16, 0.28, 0.29],
-              [-0.22, 0.16, 0.26],
-            ],
-            r0: 0.08,
-            r1: 0.02,
-          },
-          {
-            pts: [
-              [0.14, 0.24, 0.02],
-              [0.2, 0.35, 0.12],
-              [0.24, 0.26, 0.24],
-              [0.27, 0.14, 0.2],
+              [-0.16, 0.26, 0.01],
+              [-0.19, 0.38, 0.11],
+              [-0.17, 0.31, 0.22],
+              [-0.22, 0.21, 0.18],
             ],
             r0: 0.076,
             r1: 0.02,
           },
           {
             pts: [
-              [-0.04, 0.3, -0.14],
-              [0.0, 0.4, -0.02],
-              [0.06, 0.39, 0.14],
+              [0.14, 0.26, 0.01],
+              [0.20, 0.38, 0.10],
+              [0.24, 0.29, 0.20],
+              [0.27, 0.19, 0.14],
             ],
-            r0: 0.09,
+            r0: 0.074,
+            r1: 0.02,
+          },
+          {
+            pts: [
+              [-0.04, 0.32, -0.14],
+              [0.0, 0.43, -0.02],
+              [0.06, 0.41, 0.12],
+            ],
+            r0: 0.088,
             r1: 0.032,
           },
         ];
@@ -1545,11 +1627,11 @@ export function buildAvatarRig(
         const lockL = new THREE.Mesh(
           createTaperedHairLock(
             [
-              [-0.02, 0.34, 0.05],
-              [-0.16, 0.28, 0.22],
-              [-0.23, 0.12, 0.27],
+              [-0.03, 0.36, 0.03],
+              [-0.17, 0.31, 0.18],
+              [-0.26, 0.19, 0.17],
             ],
-            0.088,
+            0.082,
             0.024,
             trackGeo
           ),
@@ -1558,17 +1640,34 @@ export function buildAvatarRig(
         const lockR = new THREE.Mesh(
           createTaperedHairLock(
             [
-              [0.02, 0.34, 0.05],
-              [0.16, 0.28, 0.22],
-              [0.23, 0.12, 0.27],
+              [0.03, 0.36, 0.03],
+              [0.17, 0.31, 0.18],
+              [0.26, 0.19, 0.17],
             ],
-            0.088,
+            0.082,
             0.024,
             trackGeo
           ),
           hairMat
         );
         headGroup.add(lockL, lockR);
+
+        if (config.peloId === 'side') {
+          const swoop = new THREE.Mesh(
+            createTaperedHairLock(
+              [
+                [-0.12, 0.35, 0.08],
+                [0.03, 0.31, 0.22],
+                [0.20, 0.22, 0.20],
+              ],
+              0.072,
+              0.02,
+              trackGeo
+            ),
+            hairMat
+          );
+          headGroup.add(swoop);
+        }
 
         if (config.peloId === 'wolfcut') {
           const backLayer = new THREE.Mesh(
@@ -1680,7 +1779,7 @@ export function buildAvatarRig(
         metalness: hasSun ? 0.55 : 0.08,
         clearcoat: 1.0,
         transparent: true,
-        opacity: hasSun ? 0.9 : 0.18,
+        opacity: hasSun ? 0.9 : 0.1,
       })
     );
     const glassesGroup = new THREE.Group();
@@ -1696,7 +1795,7 @@ export function buildAvatarRig(
       bridge.position.y = 0.016;
       glassesGroup.add(lLens, rLens, bridge);
     } else {
-      const ringGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.01, 10, 26));
+      const ringGeo = trackGeo(new THREE.TorusGeometry(0.062, 0.0085, 10, 26));
       const lRim = new THREE.Mesh(ringGeo, frameMat);
       lRim.position.x = -0.108;
       lRim.rotation.y = -0.12;
@@ -1814,6 +1913,7 @@ export function buildAvatarRig(
     leftFingers: leftArm.fingers,
     eyelidL: eyeL.eyelid,
     eyelidR: eyeR.eyelid,
+    eyeOpenLidRot,
     pupilL: eyeL.pupil,
     pupilR: eyeR.pupil,
     browL,
@@ -1907,8 +2007,8 @@ export function updateAvatarRigAnimation(
     }
   }
   state.blinkAmount = THREE.MathUtils.damp(state.blinkAmount, targetBlink, 28, dt);
-  const lidClosedRot = -Math.PI * 0.04;
-  const lidOpenRot = -Math.PI * 0.42;
+  const lidClosedRot = Math.PI * 0.12;
+  const lidOpenRot = rig.eyeOpenLidRot;
   const lidRot = THREE.MathUtils.lerp(lidOpenRot, lidClosedRot, state.blinkAmount);
   rig.eyelidL.rotation.x = lidRot;
   rig.eyelidR.rotation.x = lidRot;

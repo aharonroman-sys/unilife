@@ -168,12 +168,41 @@ export function AvatarPortraitSvg({
 
         {/* Eyes */}
         <g>
-          <ellipse cx="78" cy="94" rx="6" ry="7.5" fill="#FFFFFF" />
-          <ellipse cx="122" cy="94" rx="6" ry="7.5" fill="#FFFFFF" />
-          <circle cx="78" cy="94" r="4.2" fill={c.ojosColor} />
-          <circle cx="122" cy="94" r="4.2" fill={c.ojosColor} />
-          <circle cx="79.5" cy="92" r="1.6" fill="#FFFFFF" />
-          <circle cx="123.5" cy="92" r="1.6" fill="#FFFFFF" />
+          {c.ojosTipo === 'happy' ? (
+            <>
+              <path d="M 70 95 Q 78 86 86 95" fill="none" stroke="#1E293B" strokeWidth="3" strokeLinecap="round" />
+              <path d="M 114 95 Q 122 86 130 95" fill="none" stroke="#1E293B" strokeWidth="3" strokeLinecap="round" />
+            </>
+          ) : (
+            <>
+              <ellipse
+                cx="78"
+                cy="94"
+                rx={c.ojosTipo === 'almond' ? 7.5 : c.ojosTipo === 'sparkle' ? 6.8 : 6}
+                ry={c.ojosTipo === 'sparkle' ? 8.8 : c.ojosTipo === 'chill' || c.ojosTipo === 'cool' ? 5.2 : c.ojosTipo === 'almond' ? 5.6 : 7.5}
+                transform={c.ojosTipo === 'almond' ? 'rotate(-10 78 94)' : undefined}
+                fill="#FFFFFF"
+              />
+              <ellipse
+                cx="122"
+                cy="94"
+                rx={c.ojosTipo === 'almond' ? 7.5 : c.ojosTipo === 'sparkle' ? 6.8 : 6}
+                ry={c.ojosTipo === 'sparkle' ? 8.8 : c.ojosTipo === 'chill' || c.ojosTipo === 'cool' ? 5.2 : c.ojosTipo === 'almond' ? 5.6 : 7.5}
+                transform={c.ojosTipo === 'almond' ? 'rotate(10 122 94)' : undefined}
+                fill="#FFFFFF"
+              />
+              <circle cx="78" cy="94" r={c.ojosTipo === 'sparkle' ? 4.8 : 4.1} fill={c.ojosColor} />
+              <circle cx="122" cy="94" r={c.ojosTipo === 'sparkle' ? 4.8 : 4.1} fill={c.ojosColor} />
+              <circle cx="79.5" cy="92" r="1.6" fill="#FFFFFF" />
+              <circle cx="123.5" cy="92" r="1.6" fill="#FFFFFF" />
+              {(c.ojosTipo === 'chill' || c.ojosTipo === 'cool') && (
+                <>
+                  <path d="M 70 91 L 86 92" stroke={c.pielColor} strokeWidth="4.5" strokeLinecap="round" />
+                  <path d="M 114 92 L 130 91" stroke={c.pielColor} strokeWidth="4.5" strokeLinecap="round" />
+                </>
+              )}
+            </>
+          )}
         </g>
 
         {/* Brows */}

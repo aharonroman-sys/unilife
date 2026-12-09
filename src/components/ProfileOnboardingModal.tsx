@@ -34,6 +34,7 @@ import {
   saveOnboardingRoleChoice,
 } from '../services/firestoreService';
 import type { AvatarConfig, BusinessCategory, UserProfile } from '../types/unilife';
+import { useOptionalAvatar } from '../context/AvatarContext';
 import { AvatarStudio } from './AvatarStudio';
 import { Modal } from './Modal';
 import { RankIcon } from './RankBadge';
@@ -59,6 +60,7 @@ export function ProfileOnboardingModal({
   onRoleSaved,
   onNotify,
 }: ProfileOnboardingModalProps) {
+  const avatarCtx = useOptionalAvatar();
   const [step, setStep] = useState<'choose' | 'student' | 'avatar' | 'business'>('choose');
   const [selectedChoice, setSelectedChoice] = useState<'student' | 'business' | null>(null);
   const initializedForUidRef = useRef<string | null>(null);
@@ -192,6 +194,8 @@ export function ProfileOnboardingModal({
     try {
       const startAcademicYear = careerStartYearFromCurrentYear(selectedYear);
       const resolvedFaculty = degree ? resolveFacultyFromDegree(degree) : faculty;
+      const cleanAvatar = normalizeAvatarConfig(overrideAvatar || avatarDraft);
+      avatarCtx?.applyAvatarLocally(cleanAvatar);
       await completeProfileOnboarding(user.uid, {
         name: name.trim(),
         faculty: resolvedFaculty.trim() || 'ETSIA (Ingeniería)',
@@ -203,8 +207,9 @@ export function ProfileOnboardingModal({
           orden: userProfile?.habits?.orden || HABITS_OPTIONS.orden[1],
           otros: userProfile?.habits?.otros || ['No fumador'],
         },
-        avatarConfig: normalizeAvatarConfig(overrideAvatar || avatarDraft),
+        avatarConfig: cleanAvatar,
       });
+      avatarCtx?.applyAvatarLocally(cleanAvatar);
       onCompleted('student');
       onNotify(
         `¡Bienvenido! Rango ${previewRank.name} y Avatar 3D configurados correctamente.`

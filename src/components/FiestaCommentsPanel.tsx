@@ -18,6 +18,7 @@ import type {
   FiestaComment,
   UserProfile,
 } from '../types/unilife';
+import { useOptionalAvatar } from '../context/AvatarContext';
 import { Avatar3DViewerModal } from './avatar3d/Avatar3DViewerModal';
 import { AvatarPortraitSvg } from './avatar3d/AvatarPortraitSvg';
 
@@ -46,6 +47,9 @@ export function FiestaCommentsPanel({
   onOpenAuth,
   onNotify,
 }: FiestaCommentsPanelProps) {
+  const avatarCtx = useOptionalAvatar();
+  const effectiveAvatarsMap = avatarCtx?.avatarsByUid || avatarsByUid;
+  const effectiveSelfAvatar = avatarCtx?.avatarConfig || userAvatarConfig;
   const [expanded, setExpanded] = useState(false);
   const [comments, setComments] = useState<FiestaComment[]>([]);
   const [text, setText] = useState('');
@@ -77,8 +81,8 @@ export function FiestaCommentsPanel({
     setSubmitting(true);
     try {
       const effectiveAvatar = normalizeAvatarConfig(
-        avatarsByUid[user.uid]?.avatarConfig ||
-          userAvatarConfig ||
+        effectiveAvatarsMap[user.uid]?.avatarConfig ||
+          effectiveSelfAvatar ||
           userProfile?.avatarConfig ||
           DEFAULT_AVATAR_CONFIG
       );
@@ -103,8 +107,8 @@ export function FiestaCommentsPanel({
   };
 
   const myPreviewAvatar = normalizeAvatarConfig(
-    (user && avatarsByUid[user.uid]?.avatarConfig) ||
-      userAvatarConfig ||
+    (user && effectiveAvatarsMap[user.uid]?.avatarConfig) ||
+      effectiveSelfAvatar ||
       userProfile?.avatarConfig ||
       DEFAULT_AVATAR_CONFIG
   );
@@ -174,7 +178,7 @@ export function FiestaCommentsPanel({
           ) : (
             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
               {comments.map((comment) => {
-                const liveAuthor = avatarsByUid[comment.userId];
+                const liveAuthor = effectiveAvatarsMap[comment.userId];
                 const resolvedConfig = normalizeAvatarConfig(
                   liveAuthor?.avatarConfig || comment.avatarConfig || DEFAULT_AVATAR_CONFIG
                 );

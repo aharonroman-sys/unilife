@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Coins,
@@ -204,6 +204,8 @@ export function AvatarStudio({
   const [config, setConfig] = useState<AvatarConfig>(() =>
     normalizeAvatarConfig(initialConfig || DEFAULT_AVATAR_CONFIG)
   );
+  const configRef = useRef<AvatarConfig>(config);
+  configRef.current = config;
   const [tab, setTab] = useState<StudioTab>('cara');
   const [ropaSubTab, setRopaSubTab] = useState<RopaSubTab>('superior');
   const [caraSubTab, setCaraSubTab] = useState<CaraSubTab>('rostro');
@@ -224,6 +226,7 @@ export function AvatarStudio({
   useEffect(() => {
     if (!initialConfig) return;
     const normalized = normalizeAvatarConfig(initialConfig);
+    configRef.current = normalized;
     setConfig(normalized);
     setPreviewGesture(normalized.gestoEquipadoId);
   }, [initialConfig]);
@@ -240,11 +243,10 @@ export function AvatarStudio({
   }, [unlockedGestures, localUnlockedIds]);
 
   const updateConfig = (updater: (prev: AvatarConfig) => AvatarConfig, triggerApproval = true) => {
-    setConfig((prev) => {
-      const next = syncAvatarConfigFields(updater(prev));
-      onChangeConfig?.(next);
-      return next;
-    });
+    const next = syncAvatarConfigFields(updater(configRef.current));
+    configRef.current = next;
+    setConfig(next);
+    onChangeConfig?.(next);
     if (triggerApproval) {
       setReactionNonce((n) => n + 1);
     }
@@ -495,7 +497,7 @@ export function AvatarStudio({
                     {AVATAR_EYE_TYPES.map((e) => (
                       <AvatarItemCard
                         key={e.id}
-                        thumbKey={`eyes_v2_${e.id}_${config.ojosColor}_${config.pielColor}`}
+                        thumbKey={`eyes_v3_${e.id}_${config.ojosColor}_${config.pielColor}`}
                         category="eyes"
                         patch={{
                           ojosTipo: e.id,
@@ -604,7 +606,7 @@ export function AvatarStudio({
                 {AVATAR_HAIR_STYLES.map((h) => (
                   <AvatarItemCard
                     key={h.id}
-                    thumbKey={`hair_v2_${h.id}_${config.peloColor}_${config.peloDegradadoColor}`}
+                    thumbKey={`hair_v3_${h.id}_${config.peloColor}_${config.peloDegradadoColor}`}
                     category="hair"
                     patch={{
                       peloId: h.id,
