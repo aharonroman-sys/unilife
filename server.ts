@@ -6,6 +6,7 @@ import paymentsConfigHandler from './api/payments/config.ts';
 import googlePayHandler from './api/payments/google-pay.ts';
 import createFiestaCheckoutHandler from './api/payments/stripe/create-fiesta-checkout.ts';
 import verifyFiestaCheckoutHandler from './api/payments/stripe/verify-fiesta-checkout.ts';
+import unlockGestureHandler from './api/avatar/desbloquear-gesto.ts';
 import {
   handleStripeConfirmListing,
   handleStripeCreateIntent,
@@ -61,6 +62,10 @@ async function startServer() {
 
   app.post('/api/payments/google-pay', async (req: Request, res: Response) => {
     await googlePayHandler(req, res);
+  });
+
+  app.post('/api/avatar/desbloquear-gesto', async (req: Request, res: Response) => {
+    await unlockGestureHandler(req, res);
   });
 
   const isProd = process.env.NODE_ENV === 'production';

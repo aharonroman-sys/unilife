@@ -10,7 +10,9 @@ import {
   GraduationCap,
   Home,
   LogOut,
+  Sparkles,
 } from 'lucide-react';
+import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
 import { HABITS_OPTIONS } from '../data/campusData';
 import { auth } from '../lib/firebase';
 import {
@@ -31,7 +33,8 @@ import {
   completeProfileOnboarding,
   saveOnboardingRoleChoice,
 } from '../services/firestoreService';
-import type { BusinessCategory, UserProfile } from '../types/unilife';
+import type { AvatarConfig, BusinessCategory, UserProfile } from '../types/unilife';
+import { AvatarStudio } from './AvatarStudio';
 import { Modal } from './Modal';
 import { RankIcon } from './RankBadge';
 
@@ -39,6 +42,7 @@ interface ProfileOnboardingModalProps {
   isOpen: boolean;
   user: User | null;
   userProfile: UserProfile | null;
+  initialAvatarConfig?: AvatarConfig;
   onClose: () => void;
   onCompleted: (role: 'student' | 'business', businessCategory?: BusinessCategory) => void;
   onRoleSaved?: () => void;
@@ -49,12 +53,13 @@ export function ProfileOnboardingModal({
   isOpen,
   user,
   userProfile,
+  initialAvatarConfig,
   onClose,
   onCompleted,
   onRoleSaved,
   onNotify,
 }: ProfileOnboardingModalProps) {
-  const [step, setStep] = useState<'choose' | 'student' | 'business'>('choose');
+  const [step, setStep] = useState<'choose' | 'student' | 'avatar' | 'business'>('choose');
   const [selectedChoice, setSelectedChoice] = useState<'student' | 'business' | null>(null);
   const initializedForUidRef = useRef<string | null>(null);
 
@@ -65,6 +70,9 @@ export function ProfileOnboardingModal({
   const [selectedYear, setSelectedYear] = useState(1);
   const [ritmo, setRitmo] = useState(HABITS_OPTIONS.ritmo[2]);
   const [ambiente, setAmbiente] = useState(HABITS_OPTIONS.ambiente[2]);
+  const [avatarDraft, setAvatarDraft] = useState<AvatarConfig>(() =>
+    normalizeAvatarConfig(initialAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG)
+  );
 
   // Business fields ("Configura tu perfil de Empresario" — 3 essential fields)
   const [businessName, setBusinessName] = useState('');
@@ -80,6 +88,9 @@ export function ProfileOnboardingModal({
     }
     if (initializedForUidRef.current === user.uid) return;
     initializedForUidRef.current = user.uid;
+    setAvatarDraft(
+      normalizeAvatarConfig(initialAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG)
+    );
 
     if (userProfile?.role === 'business' && !userProfile.onboardingCompleted) {
       // Strictly block university setup for business accounts
@@ -96,11 +107,19 @@ export function ProfileOnboardingModal({
       setStep('choose');
       setSelectedChoice(null);
     }
-  }, [isOpen, user, userProfile?.role, userProfile?.onboardingStep, userProfile?.onboardingCompleted]);
+  }, [
+    isOpen,
+    user,
+    userProfile?.role,
+    userProfile?.onboardingStep,
+    userProfile?.onboardingCompleted,
+    userProfile?.avatarConfig,
+    initialAvatarConfig,
+  ]);
 
   // Hard guard: a business profile must never render the university rank step
   useEffect(() => {
-    if (userProfile?.role === 'business' && step === 'student') {
+    if (userProfile?.role === 'business' && (step === 'student' || step === 'avatar')) {
       setStep('business');
     }
   }, [userProfile?.role, step]);
@@ -161,6 +180,14 @@ export function ProfileOnboardingModal({
       onNotify('Escribe tu nombre completo para continuar', 'error');
       return;
     }
+    setStep('avatar');
+  };
+
+  const handleFinalizeStudentOnboarding = async (overrideAvatar?: AvatarConfig) => {
+    if (userProfile?.role === 'business') {
+      setStep('business');
+      return;
+    }
     setSaving(true);
     try {
       const startAcademicYear = careerStartYearFromCurrentYear(selectedYear);
@@ -176,12 +203,15 @@ export function ProfileOnboardingModal({
           orden: userProfile?.habits?.orden || HABITS_OPTIONS.orden[1],
           otros: userProfile?.habits?.otros || ['No fumador'],
         },
+        avatarConfig: normalizeAvatarConfig(overrideAvatar || avatarDraft),
       });
       onCompleted('student');
-      onNotify(`¡Bienvenido! Tu rango inicial es ${previewRank.name} (${previewRank.yearLabel})`);
+      onNotify(
+        `¡Bienvenido! Rango ${previewRank.name} y Avatar 3D configurados correctamente.`
+      );
       onClose();
     } catch {
-      onNotify('No se pudo guardar tu perfil universitario', 'error');
+      onNotify('No se pudo guardar tu perfil universitario y avatar 3D', 'error');
     } finally {
       setSaving(false);
     }
@@ -217,7 +247,9 @@ export function ProfileOnboardingModal({
   };
 
   const effectiveStep =
-    userProfile?.role === 'business' && step === 'student' ? 'business' : step;
+    userProfile?.role === 'business' && (step === 'student' || step === 'avatar')
+      ? 'business'
+      : step;
 
   const modalTitle =
     effectiveStep === 'choose' ? (
@@ -226,6 +258,11 @@ export function ProfileOnboardingModal({
       <span className="inline-flex items-center gap-2">
         <GraduationCap className="w-5 h-5 text-[#2563EB]" />
         <span>Configura tu rango universitario</span>
+      </span>
+    ) : effectiveStep === 'avatar' ? (
+      <span className="inline-flex items-center gap-2">
+        <Sparkles className="w-5 h-5 text-pink-500" />
+        <span>Crea tu Avatar 3D Interactivo</span>
       </span>
     ) : (
       <span className="inline-flex items-center gap-2">
@@ -239,8 +276,9 @@ export function ProfileOnboardingModal({
       isOpen={isOpen}
       onClose={onClose}
       title={modalTitle}
-      maxWidthClass="max-w-xl"
+      maxWidthClass={effectiveStep === 'avatar' ? 'max-w-3xl' : 'max-w-xl'}
       dismissible={false}
+      dark={effectiveStep === 'avatar'}
     >
       {effectiveStep === 'choose' && (
         <div className="p-4 sm:p-6 space-y-5">
@@ -542,10 +580,46 @@ export function ProfileOnboardingModal({
             disabled={saving}
             className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>{saving ? 'Guardando rango...' : `Confirmar rango ${previewRank.name}`}</span>
+            <span>Siguiente: Personaliza tu Avatar 3D</span>
+            <ArrowRight className="w-4 h-4" />
           </button>
         </form>
+      )}
+
+      {effectiveStep === 'avatar' && (
+        <div className="p-3 sm:p-4 space-y-3 bg-[#130F26]">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setStep('student')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D8B4FE] hover:underline cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Volver ({previewRank.name})</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleFinalizeStudentOnboarding(DEFAULT_AVATAR_CONFIG)}
+              className="text-xs font-semibold text-slate-300 hover:text-white underline cursor-pointer"
+            >
+              Omitir y usar avatar por defecto
+            </button>
+          </div>
+
+          <AvatarStudio
+            initialConfig={avatarDraft}
+            puntosUnilife={userProfile?.credits || 0}
+            userId={null}
+            compact
+            saving={saving}
+            saveLabel="¡GUARDAR Y EMPEZAR! 🚀"
+            onChangeConfig={setAvatarDraft}
+            onSave={(cfg) => handleFinalizeStudentOnboarding(cfg)}
+            onNotify={onNotify}
+          />
+        </div>
       )}
 
       {effectiveStep === 'business' && (

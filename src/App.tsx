@@ -44,6 +44,7 @@ import {
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
 import { mergeWithOfficialCatalog } from './lib/officialSubjectsCatalog';
+import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from './data/avatarCatalog';
 import {
   DEFAULT_PUBLICATION_FEES,
   ensureUserProfile,
@@ -53,6 +54,7 @@ import {
   isFirestoreEmpty,
   markUserNotificationSeen,
   seedCampusDatabase,
+  subscribeAllAvatars,
   subscribeAllUsers,
   subscribeAnonymousSuggestions,
   subscribeCampusNotices,
@@ -65,6 +67,8 @@ import {
   subscribePublicCollection,
   subscribePublicationFees,
   subscribeReports,
+  subscribeUnlockedGestures,
+  subscribeUserAvatar,
   subscribeUserNotifications,
   subscribeUserOwnCollection,
   subscribeUserProfile,
@@ -78,11 +82,14 @@ import type {
   AcademicAlert,
   AnonymousSuggestion,
   AppFocusMode,
+  AvatarGestureId,
+  AvatarUsuario,
   CarpoolPassenger,
   CarpoolRide,
   CollaborationProposal,
   DeepLinkFocusTarget,
   FiestaUniversitaria,
+  GestoDesbloqueado,
   HousingListing,
   LeaderboardEntry,
   LocalSpot,
@@ -218,6 +225,9 @@ export default function App() {
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
   const [liveFiestas, setLiveFiestas] = useState<FiestaUniversitaria[]>([]);
   const [verifyingFiestaCheckout, setVerifyingFiestaCheckout] = useState(false);
+  const [userAvatar, setUserAvatar] = useState<AvatarUsuario | null>(null);
+  const [unlockedGestures, setUnlockedGestures] = useState<GestoDesbloqueado[]>([]);
+  const [avatarsByUid, setAvatarsByUid] = useState<Record<string, AvatarUsuario>>({});
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
   const syncedSelfCreditsRef = useRef<string>('');
@@ -329,6 +339,9 @@ export default function App() {
 
     if (user) {
       unsubs.push(subscribePaymentTransactions(user.uid, isModerator, setPaymentTransactions));
+      unsubs.push(subscribeAllAvatars(true, setAvatarsByUid));
+      unsubs.push(subscribeUserAvatar(user.uid, setUserAvatar));
+      unsubs.push(subscribeUnlockedGestures(user.uid, setUnlockedGestures));
       unsubs.push(
         subscribeUserProfile(user.uid, (fresh) => {
           if (fresh) setUserProfile(fresh);
@@ -369,6 +382,9 @@ export default function App() {
       setMyLiveHousing([]);
       setMyLiveSpots([]);
       setPaymentTransactions([]);
+      setUserAvatar(null);
+      setUnlockedGestures([]);
+      setAvatarsByUid({});
     }
 
     return () => {
@@ -843,6 +859,46 @@ export default function App() {
     void syncUserCreditsAndLeaderboard(userProfile, displayCredits);
   }, [authReady, user, userProfile, hasSeedPreviewOnly, isBusinessUser, displayCredits, liveLeaderboard]);
 
+  const effectiveAvatarConfig = useMemo(
+    () =>
+      normalizeAvatarConfig(
+        userAvatar?.avatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG
+      ),
+    [userAvatar?.avatarConfig, userProfile?.avatarConfig]
+  );
+
+  const handleAvatarPointsUpdated = useCallback(
+    (newBalance: number, unlockedId: AvatarGestureId) => {
+      const safeBalance = Math.max(0, Math.round(newBalance));
+      if (user) {
+        syncedSelfCreditsRef.current = `${user.uid}:${safeBalance}:${safeBalance}:${safeBalance}`;
+      }
+      setUserProfile((prev) =>
+        prev
+          ? { ...prev, credits: safeBalance, creditsManuallyAdjusted: true }
+          : prev
+      );
+      setUserAvatar((prev) =>
+        prev ? { ...prev, puntosUnilife: safeBalance } : prev
+      );
+      if (user) {
+        setUnlockedGestures((prev) =>
+          prev.some((g) => g.gestoId === unlockedId)
+            ? prev
+            : [
+                ...prev,
+                {
+                  id: `${user.uid}_${unlockedId}`,
+                  usuarioId: user.uid,
+                  gestoId: unlockedId,
+                },
+              ]
+        );
+      }
+    },
+    [user]
+  );
+
   const pendingReportsCount = useMemo(
     () =>
       reports.filter((r) => r.status === 'pending').length +
@@ -1005,6 +1061,8 @@ export default function App() {
               carpoolPassengersMap={carpoolPassengersMap}
               tutors={tutors}
               fiestas={liveFiestas}
+              avatarsByUid={avatarsByUid}
+              userAvatarConfig={effectiveAvatarConfig}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
               onNavigate={handleNavigate}
@@ -1163,6 +1221,9 @@ export default function App() {
               onProfileSaved={() => {
                 if (user) refreshProfile(user);
               }}
+              userAvatarConfig={effectiveAvatarConfig}
+              unlockedGestures={unlockedGestures}
+              onAvatarPointsUpdated={handleAvatarPointsUpdated}
               onNotify={notify}
             />
           )}
@@ -1265,6 +1326,7 @@ export default function App() {
         )}
         user={user}
         userProfile={userProfile}
+        initialAvatarConfig={effectiveAvatarConfig}
         onClose={() => {
           if (user) setOnboardingDismissedUid(user.uid);
         }}

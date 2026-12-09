@@ -33,12 +33,16 @@ import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
 import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
+import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
 import type {
   AcademicAlert,
   AcademicAlertType,
   AcademicCourseRecord,
   AcademicSubjectGrades,
   AnonymousSuggestion,
+  AvatarConfig,
+  AvatarGestureId,
+  AvatarUsuario,
   BusinessCategory,
   CalendarEventType,
   CarpoolContact,
@@ -49,9 +53,11 @@ import type {
   CenterId,
   CollaborationProposal,
   CustomExamDatesMap,
+  FiestaComment,
   FiestaCreadorRol,
   FiestaEstado,
   FiestaUniversitaria,
+  GestoDesbloqueado,
   Habits,
   HousingContact,
   HousingListing,
@@ -524,12 +530,14 @@ export async function completeProfileOnboarding(
     degree?: string;
     careerStartAcademicYear: number;
     habits?: Habits;
+    avatarConfig?: AvatarConfig;
   }
 ): Promise<void> {
   try {
     const userRef = doc(db, 'users', uid);
     const currentSnap = await getDoc(userRef);
-    const currentRole = currentSnap.exists() ? (currentSnap.data() as UserProfile).role : 'client';
+    const currentData = currentSnap.exists() ? (currentSnap.data() as UserProfile) : null;
+    const currentRole = currentData?.role || 'client';
     const patch: Record<string, unknown> = {
       name: payload.name.trim().slice(0, 80),
       faculty: payload.faculty.trim().slice(0, 120),
@@ -554,7 +562,18 @@ export async function completeProfileOnboarding(
           : [],
       };
     }
+    if (payload.avatarConfig) {
+      patch.avatarConfig = normalizeAvatarConfig(payload.avatarConfig);
+    }
     await updateDoc(userRef, patch);
+    if (payload.avatarConfig) {
+      await setDoc(doc(db, 'avatars', uid), {
+        usuarioId: uid,
+        avatarConfig: normalizeAvatarConfig(payload.avatarConfig),
+        puntosUnilife: Math.max(0, Math.round(Number(currentData?.credits) || 0)),
+        updatedAt: serverTimestamp(),
+      });
+    }
     const fresh = await getDoc(userRef);
     if (fresh.exists()) {
       await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
@@ -4475,6 +4494,271 @@ export async function verifyFiestaStripeCheckout(payload: {
   );
   return data;
 }
+
+// ============================================================================
+// 3D AVATAR, UNLOCKABLE GESTURES & FIESTA SOCIAL COMMENTS
+// ============================================================================
+
+export function subscribeUserAvatar(
+  uid: string | null | undefined,
+  onData: (avatar: AvatarUsuario | null) => void
+): Unsubscribe {
+  if (!uid) {
+    onData(null);
+    return () => undefined;
+  }
+  return onSnapshot(
+    doc(db, 'avatars', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Partial<AvatarUsuario>;
+      onData({
+        usuarioId: data.usuarioId || uid,
+        avatarConfig: normalizeAvatarConfig(data.avatarConfig),
+        puntosUnilife: Math.max(0, Math.round(Number(data.puntosUnilife) || 0)),
+        updatedAt: data.updatedAt,
+      });
+    },
+    () => {
+      onData(null);
+    }
+  );
+}
+
+export function subscribeAllAvatars(
+  enabled: boolean,
+  onData: (avatarMap: Record<string, AvatarUsuario>) => void
+): Unsubscribe {
+  if (!enabled) {
+    onData({});
+    return () => undefined;
+  }
+  return onSnapshot(
+    collection(db, 'avatars'),
+    (snap) => {
+      const next: Record<string, AvatarUsuario> = {};
+      snap.forEach((d) => {
+        const data = d.data() as Partial<AvatarUsuario>;
+        const usuarioId = data.usuarioId || d.id;
+        next[usuarioId] = {
+          usuarioId,
+          avatarConfig: normalizeAvatarConfig(data.avatarConfig),
+          puntosUnilife: Math.max(0, Math.round(Number(data.puntosUnilife) || 0)),
+          updatedAt: data.updatedAt,
+        };
+      });
+      onData(next);
+    },
+    () => {
+      onData({});
+    }
+  );
+}
+
+export function subscribeUnlockedGestures(
+  uid: string | null | undefined,
+  onData: (unlocks: GestoDesbloqueado[]) => void
+): Unsubscribe {
+  if (!uid) {
+    onData([]);
+    return () => undefined;
+  }
+  return onSnapshot(
+    query(collection(db, 'gestosDesbloqueados'), where('usuarioId', '==', uid)),
+    (snap) => {
+      const items: GestoDesbloqueado[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as GestoDesbloqueado;
+        items.push({ ...data, id: data.id || d.id });
+      });
+      onData(items);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function saveUserAvatarConfig(
+  uid: string,
+  rawConfig: AvatarConfig,
+  puntosUnilife: number
+): Promise<AvatarConfig> {
+  const cleanConfig = normalizeAvatarConfig(rawConfig);
+  const safePoints = Math.min(100000, Math.max(0, Math.round(Number(puntosUnilife) || 0)));
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'avatars', uid), {
+    usuarioId: uid,
+    avatarConfig: cleanConfig,
+    puntosUnilife: safePoints,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', uid), {
+    avatarConfig: cleanConfig,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+    return cleanConfig;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `avatars/${uid}`);
+  }
+}
+
+export interface UnlockGestureResult {
+  success: boolean;
+  alreadyUnlocked?: boolean;
+  insufficientPoints?: boolean;
+  gestoId: AvatarGestureId;
+  unlockId?: string;
+  costePuntos?: number;
+  puntosUnilife?: number;
+  puntosActuales?: number;
+  puntosFaltantes?: number;
+  fechaDesbloqueo?: string;
+  error?: string;
+}
+
+export async function unlockAvatarGesture(
+  gestoId: AvatarGestureId
+): Promise<UnlockGestureResult> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Inicia sesión con tu cuenta universitaria para desbloquear gestos.');
+  }
+  const idToken = await currentUser.getIdToken();
+  const res = await fetch('/api/avatar/desbloquear-gesto', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ gestoId }),
+  });
+
+  const rawText = await res.text().catch(() => '');
+  let parsed: UnlockGestureResult | null = null;
+  try {
+    parsed = rawText.trim() ? (JSON.parse(rawText) as UnlockGestureResult) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!parsed) {
+    throw new Error(
+      `Respuesta no válida del servidor al desbloquear gesto (HTTP ${res.status}).`
+    );
+  }
+
+  if (!res.ok && parsed.insufficientPoints) {
+    return parsed;
+  }
+
+  if (!res.ok || !parsed.success) {
+    throw new Error(
+      parsed.error || `No se pudo desbloquear el gesto (HTTP ${res.status}).`
+    );
+  }
+
+  return parsed;
+}
+
+function commentTimestampMs(item: FiestaComment): number {
+  const ts = item.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  return 0;
+}
+
+export function subscribeFiestaComments(
+  fiestaId: string,
+  onData: (comments: FiestaComment[]) => void
+): Unsubscribe {
+  if (!fiestaId) {
+    onData([]);
+    return () => undefined;
+  }
+  return onSnapshot(
+    query(
+      collection(db, 'fiestasUniversitarias', fiestaId, 'comments'),
+      where('status', '==', 'active')
+    ),
+    (snap) => {
+      const list: FiestaComment[] = [];
+      snap.forEach((d) => {
+        const data = d.data() as FiestaComment;
+        list.push({ ...data, id: data.id || d.id });
+      });
+      list.sort((a, b) => commentTimestampMs(b) - commentTimestampMs(a));
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export async function createFiestaComment(
+  fiestaId: string,
+  payload: {
+    userId: string;
+    authorName: string;
+    authorFaculty?: string;
+    avatarConfig?: AvatarConfig;
+    equippedGestureId?: AvatarGestureId;
+    text: string;
+  }
+): Promise<string> {
+  const cleanText = payload.text.trim().slice(0, 320);
+  if (cleanText.length < 2) {
+    throw new Error('Escribe un comentario de al menos 2 caracteres.');
+  }
+  const commentId = `fcmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const cleanAvatar = normalizeAvatarConfig(payload.avatarConfig || DEFAULT_AVATAR_CONFIG);
+  const docData: Record<string, unknown> = {
+    id: commentId,
+    fiestaId,
+    userId: payload.userId,
+    authorName: payload.authorName.trim().slice(0, 80) || 'Estudiante UCA',
+    avatarConfig: cleanAvatar,
+    equippedGestureId: payload.equippedGestureId || cleanAvatar.gestoEquipadoId,
+    text: cleanText,
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+  if (payload.authorFaculty?.trim()) {
+    docData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  try {
+    await setDoc(doc(db, 'fiestasUniversitarias', fiestaId, 'comments', commentId), docData);
+    return commentId;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.CREATE,
+      `fiestasUniversitarias/${fiestaId}/comments/${commentId}`
+    );
+  }
+}
+
+export async function deleteFiestaComment(
+  fiestaId: string,
+  commentId: string
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'fiestasUniversitarias', fiestaId, 'comments', commentId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `fiestasUniversitarias/${fiestaId}/comments/${commentId}`
+    );
+  }
+}
+
 
 
 

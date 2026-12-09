@@ -41,6 +41,7 @@ export interface UserProfile {
   barrio: string;
   photo?: string;
   miiConfig?: string;
+  avatarConfig?: AvatarConfig;
   careerStartAcademicYear?: number;
   credits?: number;
   creditsManuallyAdjusted?: boolean;
@@ -539,3 +540,145 @@ export interface PaymentTransaction {
   tokenDigest: string;
   createdAt?: unknown;
 }
+
+export type AvatarBodyBase = 'chico' | 'chica' | 'neutro';
+
+export type AvatarHeadType = 'oval' | 'round' | 'square' | 'chubby';
+
+export type AvatarHairStyleId =
+  | 'short'
+  | 'side'
+  | 'spiky'
+  | 'parted'
+  | 'wolfcut'
+  | 'bob'
+  | 'long'
+  | 'ponytail'
+  | 'bun'
+  | 'curly'
+  | 'buzz'
+  | 'bald';
+
+export type AvatarEyeType = 'classic' | 'sparkle' | 'happy' | 'almond' | 'chill' | 'cool';
+
+export type AvatarBrowType = 'normal' | 'arched' | 'thick' | 'relaxed';
+
+export type AvatarFacialHairType = 'none' | 'stubble' | 'goatee' | 'full';
+
+export type AvatarMouthType = 'smile' | 'grin' | 'smirk' | 'neutral';
+
+export type AvatarOutfitId =
+  | 'varsity_uca'
+  | 'sudadera_campus'
+  | 'camiseta_uca'
+  | 'camisa_fiesta'
+  | 'crop_top';
+
+export type AvatarPantsId = 'jeans' | 'cargo' | 'chandal' | 'falda';
+
+export type AvatarShoesId = 'urban_white' | 'skate_black' | 'neon_runner' | 'retro_high';
+
+export type AvatarAccessoryId =
+  | 'gafas_sol'
+  | 'gafas_redondas'
+  | 'gorra_uca'
+  | 'gorro_pescador'
+  | 'pulsera_fiesta'
+  | 'pulsera_neon'
+  | 'pendientes_aro'
+  | 'pendientes_estrella';
+
+export type AvatarSceneTheme = 'club_neon' | 'campus_sunset' | 'vip_gold';
+
+export type AvatarGestureId =
+  | 'saludar'
+  | 'victoria'
+  | 'brazos_cruzados'
+  | 'perreo'
+  | 'dj_drop'
+  | 'brindis'
+  | 'selfie'
+  | 'confeti';
+
+export interface AvatarGestureCatalogItem {
+  id: AvatarGestureId;
+  nombre: string;
+  emoji: string;
+  descripcion: string;
+  categoria: 'basico' | 'premium';
+  costePuntos: number;
+  accentColor: string;
+}
+
+export interface AvatarSelectedColors {
+  piel: string;
+  pelo: string;
+  peloDegradado: string;
+  ojos: string;
+  ropa: string;
+  pantalon: string;
+  zapatillas: string;
+}
+
+export interface AvatarConfig {
+  genero: AvatarBodyBase;
+  cabezaTipo: AvatarHeadType;
+  pielColor: string;
+  peloId: AvatarHairStyleId;
+  peloColor: string;
+  peloDegradadoColor: string;
+  ojosTipo: AvatarEyeType;
+  ojosColor: string;
+  cejasTipo: AvatarBrowType;
+  barbaTipo: AvatarFacialHairType;
+  bocaTipo: AvatarMouthType;
+  ropaId: AvatarOutfitId;
+  ropaColor: string;
+  pantalonId: AvatarPantsId;
+  pantalonColor: string;
+  zapatillasId: AvatarShoesId;
+  zapatillasColor: string;
+  accesoriosIds: AvatarAccessoryId[];
+  fondoEscena: AvatarSceneTheme;
+  gestoEquipadoId: AvatarGestureId;
+  // Synchronized semantic configuration fields
+  tipoCara?: AvatarHeadType;
+  colorOjos?: string;
+  tipoOjos?: AvatarEyeType;
+  cejas?: AvatarBrowType;
+  tonoPiel?: string;
+  parteSuperior?: AvatarOutfitId;
+  parteInferior?: AvatarPantsId;
+  zapatillas?: AvatarShoesId;
+  accesorios?: AvatarAccessoryId[];
+  coloresSeleccionados?: AvatarSelectedColors;
+}
+
+export interface AvatarUsuario {
+  usuarioId: string;
+  avatarConfig: AvatarConfig;
+  puntosUnilife: number;
+  updatedAt?: unknown;
+}
+
+export interface GestoDesbloqueado {
+  id: string;
+  usuarioId: string;
+  gestoId: AvatarGestureId;
+  costePuntos?: number;
+  fechaDesbloqueo?: unknown;
+}
+
+export interface FiestaComment {
+  id: string;
+  fiestaId: string;
+  userId: string;
+  authorName: string;
+  authorFaculty?: string;
+  avatarConfig?: AvatarConfig;
+  equippedGestureId?: AvatarGestureId;
+  text: string;
+  status: 'active' | 'flagged';
+  createdAt?: unknown;
+}
+

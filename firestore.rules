@@ -84,9 +84,91 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAvatarHexMap(m) {
+      return m is map
+        && m.keys().hasOnly(['piel', 'pelo', 'peloDegradado', 'ojos', 'ropa', 'pantalon', 'zapatillas'])
+        && (!('piel' in m) || (m.piel is string && m.piel.size() == 7))
+        && (!('pelo' in m) || (m.pelo is string && m.pelo.size() == 7))
+        && (!('peloDegradado' in m) || (m.peloDegradado is string && m.peloDegradado.size() == 7))
+        && (!('ojos' in m) || (m.ojos is string && m.ojos.size() == 7))
+        && (!('ropa' in m) || (m.ropa is string && m.ropa.size() == 7))
+        && (!('pantalon' in m) || (m.pantalon is string && m.pantalon.size() == 7))
+        && (!('zapatillas' in m) || (m.zapatillas is string && m.zapatillas.size() == 7));
+    }
+
+    function isValidAvatarConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll(['genero', 'cabezaTipo', 'pielColor', 'peloId', 'peloColor', 'peloDegradadoColor', 'ojosTipo', 'ojosColor', 'cejasTipo', 'barbaTipo', 'bocaTipo', 'ropaId', 'ropaColor', 'pantalonId', 'pantalonColor', 'zapatillasId', 'zapatillasColor', 'accesoriosIds', 'fondoEscena', 'gestoEquipadoId'])
+        && cfg.keys().hasOnly(['genero', 'cabezaTipo', 'pielColor', 'peloId', 'peloColor', 'peloDegradadoColor', 'ojosTipo', 'ojosColor', 'cejasTipo', 'barbaTipo', 'bocaTipo', 'ropaId', 'ropaColor', 'pantalonId', 'pantalonColor', 'zapatillasId', 'zapatillasColor', 'accesoriosIds', 'fondoEscena', 'gestoEquipadoId', 'tipoCara', 'colorOjos', 'tipoOjos', 'cejas', 'tonoPiel', 'parteSuperior', 'parteInferior', 'zapatillas', 'accesorios', 'coloresSeleccionados'])
+        && cfg.genero in ['chico', 'chica', 'neutro']
+        && cfg.cabezaTipo in ['oval', 'round', 'square', 'chubby']
+        && cfg.pielColor is string && cfg.pielColor.size() == 7
+        && cfg.peloId is string && cfg.peloId.size() <= 24
+        && cfg.peloColor is string && cfg.peloColor.size() == 7
+        && cfg.peloDegradadoColor is string && cfg.peloDegradadoColor.size() == 7
+        && cfg.ojosTipo is string && cfg.ojosTipo.size() <= 24
+        && cfg.ojosColor is string && cfg.ojosColor.size() == 7
+        && cfg.cejasTipo is string && cfg.cejasTipo.size() <= 24
+        && cfg.barbaTipo is string && cfg.barbaTipo.size() <= 24
+        && cfg.bocaTipo is string && cfg.bocaTipo.size() <= 24
+        && cfg.ropaId is string && cfg.ropaId.size() <= 32
+        && cfg.ropaColor is string && cfg.ropaColor.size() == 7
+        && cfg.pantalonId is string && cfg.pantalonId.size() <= 24
+        && cfg.pantalonColor is string && cfg.pantalonColor.size() == 7
+        && cfg.zapatillasId is string && cfg.zapatillasId.size() <= 24
+        && cfg.zapatillasColor is string && cfg.zapatillasColor.size() == 7
+        && cfg.accesoriosIds is list && cfg.accesoriosIds.size() <= 6
+        && cfg.fondoEscena in ['club_neon', 'campus_sunset', 'vip_gold']
+        && cfg.gestoEquipadoId in ['saludar', 'victoria', 'brazos_cruzados', 'perreo', 'dj_drop', 'brindis', 'selfie', 'confeti']
+        && (!('tipoCara' in cfg) || cfg.tipoCara in ['oval', 'round', 'square', 'chubby'])
+        && (!('colorOjos' in cfg) || (cfg.colorOjos is string && cfg.colorOjos.size() == 7))
+        && (!('tipoOjos' in cfg) || (cfg.tipoOjos is string && cfg.tipoOjos.size() <= 24))
+        && (!('cejas' in cfg) || (cfg.cejas is string && cfg.cejas.size() <= 24))
+        && (!('tonoPiel' in cfg) || (cfg.tonoPiel is string && cfg.tonoPiel.size() == 7))
+        && (!('parteSuperior' in cfg) || (cfg.parteSuperior is string && cfg.parteSuperior.size() <= 32))
+        && (!('parteInferior' in cfg) || (cfg.parteInferior is string && cfg.parteInferior.size() <= 24))
+        && (!('zapatillas' in cfg) || (cfg.zapatillas is string && cfg.zapatillas.size() <= 24))
+        && (!('accesorios' in cfg) || (cfg.accesorios is list && cfg.accesorios.size() <= 6))
+        && (!('coloresSeleccionados' in cfg) || isValidAvatarHexMap(cfg.coloresSeleccionados));
+    }
+
+    function isValidAvatarUsuario(data) {
+      return data.keys().hasAll(['usuarioId', 'avatarConfig', 'puntosUnilife', 'updatedAt'])
+        && data.keys().hasOnly(['usuarioId', 'avatarConfig', 'puntosUnilife', 'updatedAt'])
+        && isValidId(data.usuarioId)
+        && isValidAvatarConfig(data.avatarConfig)
+        && data.puntosUnilife is number && data.puntosUnilife >= 0 && data.puntosUnilife <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGestoDesbloqueado(data) {
+      return data.keys().hasAll(['id', 'usuarioId', 'gestoId', 'fechaDesbloqueo'])
+        && data.keys().hasOnly(['id', 'usuarioId', 'gestoId', 'costePuntos', 'fechaDesbloqueo'])
+        && isValidId(data.id)
+        && isValidId(data.usuarioId)
+        && data.gestoId in ['saludar', 'victoria', 'brazos_cruzados', 'perreo', 'dj_drop', 'brindis', 'selfie', 'confeti']
+        && (!('costePuntos' in data) || (data.costePuntos is number && data.costePuntos >= 0 && data.costePuntos <= 100000))
+        && data.fechaDesbloqueo is timestamp;
+    }
+
+    function isValidFiestaComment(data) {
+      return data.keys().hasAll(['id', 'fiestaId', 'userId', 'authorName', 'text', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'fiestaId', 'userId', 'authorName', 'authorFaculty', 'avatarConfig', 'equippedGestureId', 'text', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.fiestaId)
+        && isValidId(data.userId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
+        && (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig))
+        && (!('equippedGestureId' in data) || data.equippedGestureId in ['saludar', 'victoria', 'brazos_cruzados', 'perreo', 'dj_drop', 'brindis', 'selfie', 'confeti'])
+        && data.text is string && data.text.size() >= 2 && data.text.size() <= 320
+        && data.status in ['active', 'flagged']
+        && data.createdAt is timestamp;
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'age', 'faculty', 'barrio', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'credits', 'creditsManuallyAdjusted', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'role', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'isBanned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'avatarConfig', 'careerStartAcademicYear', 'credits', 'creditsManuallyAdjusted', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'role', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'isBanned', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.age is number && data.age >= 16 && data.age <= 99
@@ -95,6 +177,7 @@ service cloud.firestore {
         && data.barrio is string && data.barrio.size() >= 2 && data.barrio.size() <= 80
         && (!('photo' in data) || (data.photo is string && data.photo.size() <= 160000))
         && (!('miiConfig' in data) || (data.miiConfig is string && data.miiConfig.size() <= 600))
+        && (!('avatarConfig' in data) || isValidAvatarConfig(data.avatarConfig))
         && (!('careerStartAcademicYear' in data) || (data.careerStartAcademicYear is number && data.careerStartAcademicYear >= 1980 && data.careerStartAcademicYear <= 2100))
         && (!('credits' in data) || (data.credits is number && data.credits >= 0 && data.credits <= 100000))
         && (!('creditsManuallyAdjusted' in data) || data.creditsManuallyAdjusted is bool)
@@ -572,14 +655,19 @@ service cloud.firestore {
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().isBanned == existing().isBanned
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'careerStartAcademicYear', 'credits', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'avatarConfig', 'careerStartAcademicYear', 'credits', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
+          || (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().isBanned == existing().isBanned
+            && incoming().credits <= existing().get('credits', 0)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'creditsManuallyAdjusted', 'avatarConfig', 'updatedAt']))
           || (isOwner(userId)
             && existing().role in ['client', 'student', 'business']
             && existing().get('onboardingCompleted', false) == false
             && !('careerStartAcademicYear' in existing())
             && incoming().role in ['student', 'business']
             && incoming().isBanned == existing().isBanned
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'onboardingStep', 'name', 'age', 'faculty', 'degree', 'barrio', 'careerStartAcademicYear', 'habits', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'onboardingStep', 'name', 'age', 'faculty', 'degree', 'barrio', 'careerStartAcademicYear', 'habits', 'avatarConfig', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'credits', 'creditsManuallyAdjusted', 'updatedAt']))
         );
@@ -1365,6 +1453,62 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['contadorClics']))
         );
       allow delete: if isValidId(fiestaId) && (isModerator() || (isOwner(existing().creadorId) && existing().estado != 'publicada'));
+
+      match /comments/{commentId} {
+        allow get: if isValidId(fiestaId) && isValidId(commentId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
+        allow list: if isValidId(fiestaId) && (resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isModerator());
+        allow create: if isValidId(fiestaId)
+          && isValidId(commentId)
+          && isNotBanned()
+          && isValidFiestaComment(incoming())
+          && incoming().id == commentId
+          && incoming().fiestaId == fiestaId
+          && incoming().userId == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(fiestaId)
+          && isValidId(commentId)
+          && isModerator()
+          && isValidFiestaComment(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if isValidId(fiestaId) && isValidId(commentId) && (isOwner(existing().userId) || isModerator());
+      }
+    }
+
+    // =========================================================================
+    // 3D AVATARS & UNLOCKABLE GESTURES (GAMIFICATION)
+    // =========================================================================
+    match /avatars/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isNotBanned()
+        && isValidAvatarUsuario(incoming())
+        && incoming().usuarioId == userId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isNotBanned()
+        && isValidAvatarUsuario(incoming())
+        && incoming().usuarioId == existing().usuarioId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['avatarConfig', 'puntosUnilife', 'updatedAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());
+    }
+
+    match /gestosDesbloqueados/{unlockId} {
+      allow get: if isValidId(unlockId) && (isOwner(existing().usuarioId) || isModerator());
+      allow list: if (isSignedIn() && resource.data.usuarioId == request.auth.uid) || isModerator();
+      allow create: if isValidId(unlockId)
+        && isNotBanned()
+        && isValidGestoDesbloqueado(incoming())
+        && incoming().id == unlockId
+        && incoming().usuarioId == request.auth.uid
+        && unlockId == (request.auth.uid + '_' + incoming().gestoId)
+        && incoming().fechaDesbloqueo == request.time;
+      allow update: if false;
+      allow delete: if isValidId(unlockId) && (isOwner(existing().usuarioId) || isModerator());
     }
   }
 }

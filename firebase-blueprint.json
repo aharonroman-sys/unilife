@@ -25,6 +25,7 @@
         "barrio": { "type": "string", "minLength": 2, "maxLength": 80 },
         "photo": { "type": "string", "maxLength": 160000 },
         "miiConfig": { "type": "string", "maxLength": 600 },
+        "avatarConfig": { "type": "object" },
         "careerStartAcademicYear": { "type": "number" },
         "credits": { "type": "number" },
         "creditsManuallyAdjusted": { "type": "boolean" },
@@ -558,6 +559,49 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "section", "listingId", "listingTitle", "amountEur", "currency", "paymentStatus", "paymentMethod", "environment", "gateway", "gatewayTransactionId", "tokenDigest", "createdAt"]
+    },
+    "AvatarUsuario": {
+      "title": "AvatarUsuario",
+      "description": "3D Pixar/toy-stylized interactive avatar configuration (facial traits, hair, outfit, accessories, color swatches, equipped gesture) and Unilife reputation points balance.",
+      "type": "object",
+      "properties": {
+        "usuarioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "avatarConfig": { "type": "object" },
+        "puntosUnilife": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usuarioId", "avatarConfig", "puntosUnilife", "updatedAt"]
+    },
+    "GestoDesbloqueado": {
+      "title": "GestoDesbloqueado",
+      "description": "Unlocked premium 3D avatar gesture purchased with Unilife reputation points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "usuarioId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "gestoId": { "type": "string", "enum": ["saludar", "victoria", "brazos_cruzados", "perreo", "dj_drop", "brindis", "selfie", "confeti"] },
+        "costePuntos": { "type": "number" },
+        "fechaDesbloqueo": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "usuarioId", "gestoId", "fechaDesbloqueo"]
+    },
+    "FiestaComment": {
+      "title": "FiestaComment",
+      "description": "Social comment on a published university party displaying the student's synced avatar and equipped gesture.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fiestaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorFaculty": { "type": "string", "maxLength": 120 },
+        "avatarConfig": { "type": "object" },
+        "equippedGestureId": { "type": "string", "enum": ["saludar", "victoria", "brazos_cruzados", "perreo", "dj_drop", "brindis", "selfie", "confeti"] },
+        "text": { "type": "string", "minLength": 2, "maxLength": 320 },
+        "status": { "type": "string", "enum": ["active", "flagged"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fiestaId", "userId", "authorName", "text", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -680,6 +724,18 @@
     "/fiestasUniversitarias/{fiestaId}": {
       "schema": { "$ref": "#/entities/FiestaUniversitaria" },
       "description": "University party promotions with commercial approval, Stripe Checkout fees, and ticket click analytics"
+    },
+    "/fiestasUniversitarias/{fiestaId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FiestaComment" },
+      "description": "Student party social comments with synchronized 3D avatar configuration and equipped gesture"
+    },
+    "/avatars/{userId}": {
+      "schema": { "$ref": "#/entities/AvatarUsuario" },
+      "description": "3D avatar customization configuration and Unilife points balance"
+    },
+    "/gestosDesbloqueados/{unlockId}": {
+      "schema": { "$ref": "#/entities/GestoDesbloqueado" },
+      "description": "Unlocked 3D avatar gestures purchased with Unilife reputation points"
     }
   }
 }

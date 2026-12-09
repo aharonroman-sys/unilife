@@ -59,6 +59,8 @@ import {
 import type {
   AcademicAlert,
   AppFocusMode,
+  AvatarConfig,
+  AvatarUsuario,
   CarpoolPassenger,
   CarpoolRide,
   DeepLinkFocusTarget,
@@ -77,6 +79,7 @@ import type {
   UserProfile,
 } from '../types/unilife';
 import { FacultyBadge } from './FacultyBadge';
+import { FiestaCommentsPanel } from './FiestaCommentsPanel';
 import { Modal } from './Modal';
 import {
   getStudyFacultyLabel,
@@ -105,6 +108,8 @@ interface PortadaSectionProps {
   carpoolPassengersMap?: Record<string, CarpoolPassenger[]>;
   tutors: TutorOffer[];
   fiestas?: FiestaUniversitaria[];
+  avatarsByUid?: Record<string, AvatarUsuario>;
+  userAvatarConfig?: AvatarConfig;
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
   onNavigate: (tab: NavTab) => void;
@@ -295,6 +300,8 @@ export function PortadaSection({
   carpoolPassengersMap = {},
   tutors,
   fiestas = [],
+  avatarsByUid = {},
+  userAvatarConfig,
   favorites,
   onToggleFavorite,
   onNavigate,
@@ -1698,6 +1705,18 @@ export function PortadaSection({
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         )}
+
+                        <FiestaCommentsPanel
+                          fiestaId={fiesta.id}
+                          fiestaTitle={fiesta.titulo}
+                          user={user}
+                          userProfile={userProfile}
+                          userAvatarConfig={userAvatarConfig}
+                          avatarsByUid={avatarsByUid}
+                          isModerator={isModerator}
+                          onOpenAuth={onOpenAuth}
+                          onNotify={onNotify}
+                        />
                       </div>
                     </article>
                   );
@@ -1783,6 +1802,19 @@ export function PortadaSection({
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
                         )}
+
+                        <FiestaCommentsPanel
+                          fiestaId={fiesta.id}
+                          fiestaTitle={fiesta.titulo}
+                          user={user}
+                          userProfile={userProfile}
+                          userAvatarConfig={userAvatarConfig}
+                          avatarsByUid={avatarsByUid}
+                          isModerator={isModerator}
+                          isPartyStyle
+                          onOpenAuth={onOpenAuth}
+                          onNotify={onNotify}
+                        />
                       </div>
                     </article>
                   );
