@@ -682,3 +682,25 @@ export interface FiestaComment {
   createdAt?: unknown;
 }
 
+export interface PollOption {
+  id: string;
+  text: string;
+  votes: number;
+}
+
+export interface Poll {
+  id: string;
+  question: string;
+  options: PollOption[];
+  createdAt?: unknown;
+  expiresAt?: unknown | null;
+  isActive: boolean;
+  totalVotes: number;
+  createdBy: string;
+}
+
+export interface PollVote {
+  optionId: string;
+  votedAt?: unknown;
+  updatedAt?: unknown;
+}

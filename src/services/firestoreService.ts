@@ -6,11 +6,14 @@ import {
   getDoc,
   getDocs,
   increment,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -30,6 +33,7 @@ import {
   SEED_TUTORS,
 } from '../data/campusData';
 import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage } from '../lib/firebase';
+import { isUcaStudentEmail, STUDENT_EMAIL_ERROR_MESSAGE } from '../lib/authValidation';
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
 import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
@@ -72,6 +76,9 @@ import type {
   PaidPublicationSection,
   PaymentTransaction,
   PersonalCalendarEvent,
+  Poll,
+  PollOption,
+  PollVote,
   PublicationFeesConfig,
   ReportTargetCollection,
   SpotCategory,
@@ -187,6 +194,40 @@ export function consumePendingRole(): 'student' | 'business' | undefined {
     if (!raw) return undefined;
     sessionStorage.removeItem(PENDING_ROLE_KEY);
     return raw === 'business' || raw === 'student' ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearPendingStudentAuthState(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(PENDING_ROLE_KEY);
+    sessionStorage.removeItem(PENDING_CAREER_YEAR_KEY);
+    sessionStorage.removeItem(PENDING_FACULTY_KEY);
+    sessionStorage.removeItem(PENDING_DEGREE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function peekPendingRole(): 'student' | 'business' | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_ROLE_KEY);
+    return raw === 'business' || raw === 'student' ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function peekPendingCareerYear(): number | undefined {
+  try {
+    if (typeof sessionStorage === 'undefined') return undefined;
+    const raw = sessionStorage.getItem(PENDING_CAREER_YEAR_KEY);
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.round(parsed) : undefined;
   } catch {
     return undefined;
   }
@@ -314,6 +355,8 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
   privateInfo: UserPrivateInfo;
   isModerator: boolean;
 }> {
+  const initialPendingRole = peekPendingRole();
+  const initialPendingCareerYear = peekPendingCareerYear();
   const isBootstrapMod = isBootstrappedModeratorEmail(email, emailVerified);
   let isAdminDoc = false;
   try {
@@ -331,7 +374,7 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
     if (snap.exists()) {
       profile = snap.data() as UserProfile;
       if (profile.role === 'client' && !profile.onboardingCompleted && !isBootstrapMod) {
-        const pendingRole = consumePendingRole();
+        const pendingRole = consumePendingRole() || initialPendingRole;
         const pendingBusinessInfo = consumePendingBusinessInfo();
         if (pendingRole === 'business' && pendingBusinessInfo) {
           await completeBusinessOnboarding(uid, email, pendingBusinessInfo);
@@ -342,11 +385,25 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
         }
       }
     } else {
-      const pendingRole = consumePendingRole();
+      const pendingRole = consumePendingRole() || initialPendingRole;
       const pendingBusinessInfo = consumePendingBusinessInfo();
-      const pendingCareerYear = consumePendingCareerYear();
+      const pendingCareerYear = consumePendingCareerYear() ?? initialPendingCareerYear;
       const pendingFaculty = consumePendingFaculty();
       const pendingDegree = consumePendingDegree();
+
+      const wantsStudentRole =
+        !isBootstrapMod &&
+        pendingRole !== 'business' &&
+        (pendingRole === 'student' || typeof pendingCareerYear === 'number');
+
+      if (wantsStudentRole && !isUcaStudentEmail(email)) {
+        await signOut(auth).catch(() => undefined);
+        throw new Error('AUTH_STUDENT_DOMAIN_REQUIRED');
+      }
+
+      if (auth.currentUser && auth.currentUser.uid !== uid) {
+        throw new Error('AUTH_STUDENT_DOMAIN_REQUIRED');
+      }
 
       const initialRole: UserRole = isBootstrapMod
         ? 'moderator'
@@ -395,6 +452,9 @@ export async function ensureUserProfile(uid: string, email: string, emailVerifie
       profile = defaultProf;
     }
   } catch (error) {
+    if (error instanceof Error && error.message === 'AUTH_STUDENT_DOMAIN_REQUIRED') {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
   }
 
@@ -506,6 +566,13 @@ export async function saveOnboardingRoleChoice(
     if (current?.onboardingCompleted || current?.careerStartAcademicYear || current?.role === 'moderator') {
       return;
     }
+    if (
+      choice === 'student' &&
+      current?.role !== 'student' &&
+      !isUcaStudentEmail(auth.currentUser?.email)
+    ) {
+      throw new Error(STUDENT_EMAIL_ERROR_MESSAGE);
+    }
     const patch: Record<string, unknown> = {
       role: choice,
       onboardingCompleted: false,
@@ -518,6 +585,9 @@ export async function saveOnboardingRoleChoice(
     }
     await updateDoc(userRef, patch);
   } catch (error) {
+    if (error instanceof Error && error.message === STUDENT_EMAIL_ERROR_MESSAGE) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
@@ -538,6 +608,13 @@ export async function completeProfileOnboarding(
     const currentSnap = await getDoc(userRef);
     const currentData = currentSnap.exists() ? (currentSnap.data() as UserProfile) : null;
     const currentRole = currentData?.role || 'client';
+    if (
+      currentRole !== 'student' &&
+      currentRole !== 'moderator' &&
+      !isUcaStudentEmail(auth.currentUser?.email)
+    ) {
+      throw new Error(STUDENT_EMAIL_ERROR_MESSAGE);
+    }
     const patch: Record<string, unknown> = {
       name: payload.name.trim().slice(0, 80),
       faculty: payload.faculty.trim().slice(0, 120),
@@ -579,6 +656,9 @@ export async function completeProfileOnboarding(
       await syncLeaderboardEntryFromProfile(fresh.data() as UserProfile);
     }
   } catch (error) {
+    if (error instanceof Error && error.message === STUDENT_EMAIL_ERROR_MESSAGE) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
@@ -4761,6 +4841,324 @@ export async function deleteFiestaComment(
   }
 }
 
+// =========================================================================
+// REAL-TIME POLLS (MODERATION MANAGEMENT + INICIO ATOMIC VOTING)
+// =========================================================================
+export function getPollTimestampMillis(raw: unknown): number {
+  if (!raw) return 0;
+  if (raw instanceof Date) return raw.getTime();
+  const ts = raw as { toMillis?: () => number; seconds?: number };
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  return 0;
+}
 
+export function isPollExpired(poll: Pick<Poll, 'expiresAt'>, nowMs: number = Date.now()): boolean {
+  if (!poll.expiresAt) return false;
+  const expMs = getPollTimestampMillis(poll.expiresAt);
+  return expMs > 0 && expMs <= nowMs;
+}
 
+function normalizePollOptions(raw: unknown): PollOption[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx) => {
+      const opt = item as Partial<PollOption> | null;
+      return {
+        id: typeof opt?.id === 'string' && opt.id.trim() ? opt.id.trim().slice(0, 64) : `opt_${idx + 1}`,
+        text: typeof opt?.text === 'string' ? opt.text.trim().slice(0, 120) : '',
+        votes: Math.max(0, Math.round(Number(opt?.votes) || 0)),
+      };
+    })
+    .filter((opt) => opt.text.length > 0);
+}
 
+function mapPollSnapshot(id: string, data: Record<string, unknown>): Poll {
+  const options = normalizePollOptions(data.options);
+  return {
+    id,
+    question: typeof data.question === 'string' ? data.question : '',
+    options,
+    createdAt: data.createdAt,
+    expiresAt: data.expiresAt ?? null,
+    isActive: Boolean(data.isActive),
+    totalVotes: Math.max(0, Math.round(Number(data.totalVotes) || 0)),
+    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+  };
+}
+
+export function subscribePolls(
+  onData: (polls: Poll[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'polls'), orderBy('createdAt', 'desc'), limit(50));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Poll[] = [];
+      snapshot.forEach((d) => {
+        list.push(mapPollSnapshot(d.id, d.data() as Record<string, unknown>));
+      });
+      onData(list);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeActivePolls(
+  onData: (polls: Poll[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'polls'), where('isActive', '==', true), limit(20));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: Poll[] = [];
+      snapshot.forEach((d) => {
+        list.push(mapPollSnapshot(d.id, d.data() as Record<string, unknown>));
+      });
+      list.sort(
+        (a, b) => getPollTimestampMillis(b.createdAt) - getPollTimestampMillis(a.createdAt)
+      );
+      onData(list);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeUserPollVote(
+  pollId: string,
+  uid: string,
+  onData: (vote: PollVote | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'polls', pollId, 'votes', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snap.data() as Partial<PollVote>;
+      if (typeof data.optionId === 'string' && data.optionId) {
+        onData({
+          optionId: data.optionId,
+          votedAt: data.votedAt,
+          ...(data.updatedAt !== undefined ? { updatedAt: data.updatedAt } : {}),
+        });
+      } else {
+        onData(null);
+      }
+    },
+    () => {
+      onData(null);
+    }
+  );
+}
+
+export async function createPoll(payload: {
+  question: string;
+  options: string[];
+  expiresAt: Date | null;
+  createdBy: string;
+}): Promise<string> {
+  const cleanQuestion = payload.question.trim().slice(0, 240);
+  if (cleanQuestion.length < 3) {
+    throw new Error('Escribe una pregunta de al menos 3 caracteres.');
+  }
+  const cleanTexts = payload.options
+    .map((o) => o.trim().slice(0, 120))
+    .filter((o) => o.length > 0);
+  if (cleanTexts.length < 2 || cleanTexts.length > 6) {
+    throw new Error('Debes incluir entre 2 y 6 opciones válidas.');
+  }
+  const uniqueTexts = new Set(cleanTexts.map((t) => t.toLowerCase()));
+  if (uniqueTexts.size !== cleanTexts.length) {
+    throw new Error('No repitas opciones idénticas en la encuesta.');
+  }
+  const pollId = `poll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const structuredOptions: PollOption[] = cleanTexts.map((text, idx) => ({
+    id: `opt_${idx + 1}`,
+    text,
+    votes: 0,
+  }));
+  const expiresTimestamp = payload.expiresAt ? Timestamp.fromDate(payload.expiresAt) : null;
+
+  try {
+    await setDoc(doc(db, 'polls', pollId), {
+      question: cleanQuestion,
+      options: structuredOptions,
+      createdAt: serverTimestamp(),
+      expiresAt: expiresTimestamp,
+      isActive: true,
+      totalVotes: 0,
+      createdBy: payload.createdBy,
+    });
+    return pollId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `polls/${pollId}`);
+  }
+}
+
+export async function togglePollActive(pollId: string, isActive: boolean): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'polls', pollId), { isActive });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `polls/${pollId}`);
+  }
+}
+
+export async function deletePoll(pollId: string): Promise<void> {
+  try {
+    const votesSnap = await getDocs(collection(db, 'polls', pollId, 'votes'));
+    if (!votesSnap.empty) {
+      const batch = writeBatch(db);
+      votesSnap.forEach((v) => batch.delete(v.ref));
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'polls', pollId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `polls/${pollId}`);
+  }
+}
+
+export type PollVoteActionResult = {
+  action: 'voted' | 'changed' | 'removed';
+  optionId: string | null;
+  totalVotes: number;
+  options: PollOption[];
+};
+
+export async function castPollVote(
+  pollId: string,
+  uid: string,
+  optionId: string | null
+): Promise<PollVoteActionResult> {
+  const pollRef = doc(db, 'polls', pollId);
+  const voteRef = doc(db, 'polls', pollId, 'votes', uid);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const pollSnap = await tx.get(pollRef);
+      if (!pollSnap.exists()) {
+        throw new Error('POLL_NOT_FOUND');
+      }
+      const voteSnap = await tx.get(voteRef);
+      const pollData = mapPollSnapshot(pollSnap.id, pollSnap.data() as Record<string, unknown>);
+
+      if (!pollData.isActive || isPollExpired(pollData)) {
+        throw new Error('POLL_CLOSED');
+      }
+
+      const currentTotal = Math.max(0, Math.round(Number(pollData.totalVotes) || 0));
+
+      // Case 1: User has not voted yet
+      if (!voteSnap.exists()) {
+        if (!optionId) {
+          throw new Error('VOTE_NOT_FOUND');
+        }
+        const hasOption = pollData.options.some((opt) => opt.id === optionId);
+        if (!hasOption) {
+          throw new Error('INVALID_OPTION');
+        }
+
+        const nextOptions = pollData.options.map((opt) =>
+          opt.id === optionId
+            ? { ...opt, votes: Math.max(0, Math.round(Number(opt.votes) || 0)) + 1 }
+            : opt
+        );
+        const nextTotal = currentTotal + 1;
+
+        tx.set(voteRef, {
+          optionId,
+          votedAt: serverTimestamp(),
+        });
+        tx.update(pollRef, {
+          options: nextOptions,
+          totalVotes: increment(1),
+        });
+
+        return {
+          action: 'voted',
+          optionId,
+          totalVotes: nextTotal,
+          options: nextOptions,
+        };
+      }
+
+      const existingVoteData = voteSnap.data() as Partial<PollVote>;
+      const previousOptionId =
+        typeof existingVoteData.optionId === 'string' ? existingVoteData.optionId : '';
+
+      // Case 3: Withdraw / cancel vote (explicit null OR clicking already-selected option)
+      if (optionId === null || optionId === previousOptionId) {
+        const nextOptions = pollData.options.map((opt) =>
+          opt.id === previousOptionId
+            ? { ...opt, votes: Math.max(0, Math.round(Number(opt.votes) || 0) - 1) }
+            : opt
+        );
+        const nextTotal = Math.max(0, currentTotal - 1);
+
+        tx.delete(voteRef);
+        tx.update(pollRef, {
+          options: nextOptions,
+          totalVotes: currentTotal >= 1 ? increment(-1) : 0,
+        });
+
+        return {
+          action: 'removed',
+          optionId: null,
+          totalVotes: nextTotal,
+          options: nextOptions,
+        };
+      }
+
+      // Case 2: Switch vote to a different option
+      const hasNewOption = pollData.options.some((opt) => opt.id === optionId);
+      if (!hasNewOption) {
+        throw new Error('INVALID_OPTION');
+      }
+
+      const nextOptions = pollData.options.map((opt) => {
+        const currentVotes = Math.max(0, Math.round(Number(opt.votes) || 0));
+        if (opt.id === previousOptionId) {
+          return { ...opt, votes: Math.max(0, currentVotes - 1) };
+        }
+        if (opt.id === optionId) {
+          return { ...opt, votes: currentVotes + 1 };
+        }
+        return opt;
+      });
+
+      tx.update(voteRef, {
+        optionId,
+        updatedAt: serverTimestamp(),
+      });
+      tx.update(pollRef, {
+        options: nextOptions,
+      });
+
+      return {
+        action: 'changed',
+        optionId,
+        totalVotes: currentTotal,
+        options: nextOptions,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'POLL_NOT_FOUND' ||
+        error.message === 'POLL_CLOSED' ||
+        error.message === 'INVALID_OPTION' ||
+        error.message === 'VOTE_NOT_FOUND')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}/votes/${uid}`);
+  }
+}

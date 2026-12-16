@@ -602,6 +602,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fiestaId", "userId", "authorName", "text", "status", "createdAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Real-time campus poll created by moderators with options, vote counters, and optional expiration.",
+      "type": "object",
+      "properties": {
+        "question": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "options": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+        "isActive": { "type": "boolean" },
+        "totalVotes": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["question", "options", "createdAt", "expiresAt", "isActive", "totalVotes", "createdBy"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Atomic per-user vote record keyed by Firebase Auth UID to enforce one vote per user while allowing change or withdrawal.",
+      "type": "object",
+      "properties": {
+        "optionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "votedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["optionId", "votedAt"]
     }
   },
   "firestore": {
@@ -736,6 +762,14 @@
     "/gestosDesbloqueados/{unlockId}": {
       "schema": { "$ref": "#/entities/GestoDesbloqueado" },
       "description": "Unlocked 3D avatar gestures purchased with Unilife reputation points"
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/Poll" },
+      "description": "Real-time campus polls created by moderators and displayed in Inicio"
+    },
+    "/polls/{pollId}/votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Per-user atomic vote document enforcing single vote per authenticated user"
     }
   }
 }

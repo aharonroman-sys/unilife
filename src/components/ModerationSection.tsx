@@ -39,6 +39,7 @@ import {
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
 import { Modal } from './Modal';
+import { ModerationPollsTab } from './ModerationPollsTab';
 import { PhotoPicker } from './PhotoPicker';
 import { RankBadge } from './RankBadge';
 import {
@@ -135,6 +136,7 @@ interface ModerationSectionProps {
 
 type ModTab =
   | 'reports'
+  | 'polls'
   | 'fiestas'
   | 'business-requests'
   | 'content'
@@ -1051,6 +1053,7 @@ export function ModerationSection({
           {(
             [
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
+              ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
               {
                 id: 'fiestas',
                 label: 'Fiestas Universitarias',
@@ -1094,6 +1097,11 @@ export function ModerationSection({
           ))}
         </div>
       </div>
+
+      {/* TAB: ENCUESTAS EN VIVO */}
+      {tab === 'polls' && isModerator && (
+        <ModerationPollsTab user={user} isModerator={isModerator} onNotify={onNotify} />
+      )}
 
       {/* TAB: FIESTAS UNIVERSITARIAS (TARIFAS, APROBACIÓN STRIPE, PUBLICACIÓN DIRECTA Y ANALÍTICA) */}
       {tab === 'fiestas' && (

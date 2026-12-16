@@ -4,8 +4,10 @@ import {
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signOut,
   updateProfile,
 } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
 import {
   AlertCircle,
   ArrowLeft,
@@ -15,9 +17,17 @@ import {
   Home,
   Mail,
 } from 'lucide-react';
-import { auth, googleProvider } from '../lib/firebase';
+import {
+  isUcaStudentEmail,
+  normalizeEmail,
+  STUDENT_EMAIL_ERROR_MESSAGE,
+  STUDENT_GOOGLE_ERROR_MESSAGE,
+} from '../lib/authValidation';
+import { auth, db, googleProvider } from '../lib/firebase';
 import { DEGREE_GROUPS, FACULTY_OPTIONS, resolveFacultyFromDegree } from '../lib/faculty';
 import {
+  clearPendingStudentAuthState,
+  isBootstrappedModeratorEmail,
   setPendingBusinessInfo,
   setPendingCareerYear,
   setPendingDegree,
@@ -67,6 +77,7 @@ export function AuthModal({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [studentEmailError, setStudentEmailError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -74,6 +85,7 @@ export function AuthModal({
       setRegisterRole(null);
       setShowEmailLogin(false);
       setErrorMsg(null);
+      setStudentEmailError(null);
     }
   }, [isOpen, initialMode]);
 
@@ -82,6 +94,7 @@ export function AuthModal({
   const handleGoogleLogin = async () => {
     setBusy(true);
     setErrorMsg(null);
+    setStudentEmailError(null);
     try {
       await signInWithPopup(auth, googleProvider);
       onNotify('Sesión iniciada con Google');
@@ -98,15 +111,48 @@ export function AuthModal({
   const handleGoogleStudentRegister = async () => {
     setBusy(true);
     setErrorMsg(null);
+    setStudentEmailError(null);
     try {
       setPendingRole('student');
-      await signInWithPopup(auth, googleProvider);
-      onNotify('Cuenta conectada con Google');
-      onAuthCompleted?.({ role: 'student' });
+      const cred = await signInWithPopup(auth, googleProvider);
+      let existingData: { role?: string } | null = null;
+      try {
+        const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+        existingData = userSnap.exists()
+          ? (userSnap.data() as { role?: string })
+          : null;
+      } catch {
+        existingData = null;
+      }
+      const isAlreadyRegisteredAccount = Boolean(
+        existingData?.role && existingData.role !== 'client'
+      );
+
+      if (
+        !isAlreadyRegisteredAccount &&
+        !isBootstrappedModeratorEmail(cred.user.email, cred.user.emailVerified) &&
+        !isUcaStudentEmail(cred.user.email)
+      ) {
+        await signOut(auth).catch(() => undefined);
+        clearPendingStudentAuthState();
+        setErrorMsg(STUDENT_GOOGLE_ERROR_MESSAGE);
+        return;
+      }
+
+      onNotify(
+        isAlreadyRegisteredAccount
+          ? 'Sesión iniciada con Google'
+          : 'Cuenta institucional conectada con Google'
+      );
+      onAuthCompleted?.({
+        role: existingData?.role === 'business' ? 'business' : 'student',
+      });
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al registrarse con Google';
-      setErrorMsg(msg);
+      await signOut(auth).catch(() => undefined);
+      clearPendingStudentAuthState();
+      const raw = err instanceof Error ? err.message : 'Error al registrarse con Google';
+      setErrorMsg(raw === 'AUTH_STUDENT_DOMAIN_REQUIRED' ? STUDENT_GOOGLE_ERROR_MESSAGE : raw);
     } finally {
       setBusy(false);
     }
@@ -151,6 +197,7 @@ export function AuthModal({
     e.preventDefault();
     setBusy(true);
     setErrorMsg(null);
+    setStudentEmailError(null);
     try {
       if (mode === 'register') {
         if (registerRole === 'business') {
@@ -182,11 +229,17 @@ export function AuthModal({
           );
           onAuthCompleted?.({ role: 'business', businessCategory });
         } else {
+          const normalizedStudentEmail = normalizeEmail(email);
+          if (!isUcaStudentEmail(normalizedStudentEmail)) {
+            setStudentEmailError(STUDENT_EMAIL_ERROR_MESSAGE);
+            setBusy(false);
+            return;
+          }
           setPendingRole('student');
           setPendingCareerYear(careerYear);
           setPendingFaculty(degree ? resolveFacultyFromDegree(degree) : faculty);
           setPendingDegree(degree);
-          const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+          const cred = await createUserWithEmailAndPassword(auth, normalizedStudentEmail, password);
           if (name.trim()) {
             await updateProfile(cred.user, { displayName: name.trim() });
           }
@@ -229,6 +282,7 @@ export function AuthModal({
             onClick={() => {
               setMode('login');
               setErrorMsg(null);
+              setStudentEmailError(null);
             }}
             className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
               mode === 'login' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-600'
@@ -242,6 +296,7 @@ export function AuthModal({
               setMode('register');
               setRegisterRole(null);
               setErrorMsg(null);
+              setStudentEmailError(null);
             }}
             className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
               mode === 'register' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-slate-600'
@@ -417,6 +472,7 @@ export function AuthModal({
               onClick={() => {
                 setRegisterRole(null);
                 setErrorMsg(null);
+                setStudentEmailError(null);
               }}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
             >
@@ -424,20 +480,26 @@ export function AuthModal({
               <span>Volver a "¿Eres estudiante o empresario?"</span>
             </button>
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogleStudentRegister}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-                />
-              </svg>
-              <span>{busy ? 'Conectando...' : 'Continuar con Google como Estudiante'}</span>
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleGoogleStudentRegister}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
+                  />
+                </svg>
+                <span>{busy ? 'Conectando...' : 'Continuar con Google como Estudiante'}</span>
+              </button>
+              <p className="text-[11px] text-slate-500 text-center">
+                Requiere cuenta de Google institucional terminada en{' '}
+                <span className="font-semibold text-slate-700">@alum.uca.es</span>
+              </p>
+            </div>
 
             <div className="relative flex items-center justify-center">
               <span className="h-px bg-slate-200 flex-1" />
@@ -526,16 +588,34 @@ export function AuthModal({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Correo electrónico
+                  Correo electrónico institucional (@alum.uca.es)
                 </label>
                 <input
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (studentEmailError) setStudentEmailError(null);
+                  }}
                   placeholder="nombre@alum.uca.es"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+                  aria-invalid={Boolean(studentEmailError)}
+                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm outline-none focus:ring-2 ${
+                    studentEmailError
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500'
+                      : 'border-slate-200 focus:ring-[#2563EB]'
+                  }`}
                 />
+                {studentEmailError ? (
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-rose-600 flex items-start gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{studentEmailError}</span>
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Para cuentas de estudiante solo se admite correo institucional terminado en @alum.uca.es.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">

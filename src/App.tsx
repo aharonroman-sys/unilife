@@ -295,8 +295,11 @@ export default function App() {
               notify('Catálogo inicial UCA sincronizado en tiempo real en Firestore');
             }
           }
-        } catch {
-          notify('No se pudo cargar tu perfil desde Firestore', 'error');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg !== 'AUTH_STUDENT_DOMAIN_REQUIRED') {
+            notify('No se pudo cargar tu perfil desde Firestore', 'error');
+          }
         }
       } else {
         setUserProfile(null);
@@ -1353,6 +1356,10 @@ export default function App() {
         }}
         onRoleSaved={() => {
           if (user) void refreshProfile(user);
+        }}
+        onSwitchAccount={() => {
+          setAuthInitialMode('register');
+          setAuthModalOpen(true);
         }}
         onCompleted={(chosenRole) => {
           if (user) void refreshProfile(user);

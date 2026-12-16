@@ -30,6 +30,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isInstitutionalStudentEmail() {
+      return isSignedIn()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('^[^@\\s]+@alum\\.uca\\.es$');
+    }
+
     function isBootstrappedModerator() {
       return isVerifiedUser() && request.auth.token.email == 'aharonroman@gmail.com';
     }
@@ -164,6 +171,41 @@ service cloud.firestore {
         && data.text is string && data.text.size() >= 2 && data.text.size() <= 320
         && data.status in ['active', 'flagged']
         && data.createdAt is timestamp;
+    }
+
+    function isValidPollOption(opt) {
+      return opt is map
+        && opt.keys().hasAll(['id', 'text', 'votes'])
+        && opt.keys().hasOnly(['id', 'text', 'votes'])
+        && opt.id is string && opt.id.size() >= 1 && opt.id.size() <= 64
+        && opt.text is string && opt.text.size() >= 1 && opt.text.size() <= 120
+        && opt.votes is number && opt.votes >= 0 && opt.votes <= 1000000;
+    }
+
+    function isValidPoll(data) {
+      return data.keys().hasAll(['question', 'options', 'createdAt', 'expiresAt', 'isActive', 'totalVotes', 'createdBy'])
+        && data.keys().hasOnly(['question', 'options', 'createdAt', 'expiresAt', 'isActive', 'totalVotes', 'createdBy'])
+        && data.question is string && data.question.size() >= 3 && data.question.size() <= 240
+        && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
+        && isValidPollOption(data.options[0])
+        && isValidPollOption(data.options[1])
+        && (data.options.size() < 3 || isValidPollOption(data.options[2]))
+        && (data.options.size() < 4 || isValidPollOption(data.options[3]))
+        && (data.options.size() < 5 || isValidPollOption(data.options[4]))
+        && (data.options.size() < 6 || isValidPollOption(data.options[5]))
+        && data.createdAt is timestamp
+        && (data.expiresAt == null || data.expiresAt is timestamp)
+        && data.isActive is bool
+        && data.totalVotes is number && data.totalVotes >= 0 && data.totalVotes <= 1000000
+        && isValidId(data.createdBy);
+    }
+
+    function isValidPollVote(data) {
+      return data.keys().hasAll(['optionId', 'votedAt'])
+        && data.keys().hasOnly(['optionId', 'votedAt', 'updatedAt'])
+        && data.optionId is string && data.optionId.size() >= 1 && data.optionId.size() <= 64
+        && data.votedAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidUserProfile(data) {
@@ -642,7 +684,11 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == userId
-        && (incoming().role in ['student', 'client', 'business'] || isBootstrappedModerator())
+        && (
+          incoming().role in ['client', 'business']
+          || (incoming().role == 'student' && isInstitutionalStudentEmail())
+          || isBootstrappedModerator()
+        )
         && incoming().isBanned == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -666,6 +712,7 @@ service cloud.firestore {
             && existing().get('onboardingCompleted', false) == false
             && !('careerStartAcademicYear' in existing())
             && incoming().role in ['student', 'business']
+            && (incoming().role != 'student' || existing().role == 'student' || isInstitutionalStudentEmail())
             && incoming().isBanned == existing().isBanned
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'onboardingStep', 'name', 'age', 'faculty', 'degree', 'barrio', 'careerStartAcademicYear', 'habits', 'avatarConfig', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
           || (isModerator()
@@ -1509,6 +1556,95 @@ service cloud.firestore {
         && incoming().fechaDesbloqueo == request.time;
       allow update: if false;
       allow delete: if isValidId(unlockId) && (isOwner(existing().usuarioId) || isModerator());
+    }
+
+    // =========================================================================
+    // REAL-TIME COMMUNITY POLLS & ATOMIC PER-USER VOTES
+    // =========================================================================
+    match /polls/{pollId} {
+      allow get: if isValidId(pollId) && (existing().isActive == true || isModerator());
+      allow list: if resource.data.isActive == true || isModerator();
+      allow create: if isValidId(pollId)
+        && isModerator()
+        && isValidPoll(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().totalVotes == 0
+        && incoming().createdAt == request.time
+        && (incoming().expiresAt == null || incoming().expiresAt > request.time);
+      allow update: if isValidId(pollId)
+        && isValidPoll(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isModerator()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['question', 'options', 'expiresAt', 'isActive']))
+          || (isNotBanned()
+            && existing().isActive == true
+            && (existing().expiresAt == null || existing().expiresAt > request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['options', 'totalVotes'])
+            && incoming().totalVotes == existing().totalVotes + 1
+            && incoming().options.size() == existing().options.size()
+            && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)))
+          || (isNotBanned()
+            && existing().isActive == true
+            && (existing().expiresAt == null || existing().expiresAt > request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['options'])
+            && incoming().totalVotes == existing().totalVotes
+            && incoming().options.size() == existing().options.size()
+            && exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId != get(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)).data.optionId)
+          || (isNotBanned()
+            && existing().isActive == true
+            && (existing().expiresAt == null || existing().expiresAt > request.time)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['options', 'totalVotes'])
+            && existing().totalVotes >= 1
+            && incoming().totalVotes == existing().totalVotes - 1
+            && incoming().options.size() == existing().options.size()
+            && exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)))
+        );
+      allow delete: if isValidId(pollId) && isModerator();
+
+      match /votes/{userId} {
+        allow get: if isValidId(pollId) && isValidId(userId) && (isOwner(userId) || isModerator());
+        allow list: if isValidId(pollId) && isModerator();
+        allow create: if isValidId(pollId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isNotBanned()
+          && isValidPollVote(incoming())
+          && incoming().votedAt == request.time
+          && !('updatedAt' in incoming())
+          && !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(userId))
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.isActive == true
+          && (get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt == null
+            || get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt > request.time)
+          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes == get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes + 1;
+        allow update: if isValidId(pollId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isNotBanned()
+          && isValidPollVote(incoming())
+          && incoming().votedAt == existing().votedAt
+          && incoming().updatedAt == request.time
+          && incoming().optionId != existing().optionId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['optionId', 'updatedAt'])
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.isActive == true
+          && (get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt == null
+            || get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt > request.time)
+          && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes == get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes;
+        allow delete: if isValidId(pollId) && isValidId(userId) && (
+          isModerator()
+          || (isOwner(userId)
+            && isNotBanned()
+            && get(/databases/$(database)/documents/polls/$(pollId)).data.isActive == true
+            && (get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt == null
+              || get(/databases/$(database)/documents/polls/$(pollId)).data.expiresAt > request.time)
+            && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes == get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes - 1)
+        );
+      }
     }
   }
 }

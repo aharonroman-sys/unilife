@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { signOut, type User } from 'firebase/auth';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -14,6 +15,10 @@ import {
 } from 'lucide-react';
 import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
 import { HABITS_OPTIONS } from '../data/campusData';
+import {
+  isUcaStudentEmail,
+  STUDENT_EMAIL_ERROR_MESSAGE,
+} from '../lib/authValidation';
 import { auth } from '../lib/firebase';
 import {
   DEGREE_GROUPS,
@@ -47,6 +52,7 @@ interface ProfileOnboardingModalProps {
   onClose: () => void;
   onCompleted: (role: 'student' | 'business', businessCategory?: BusinessCategory) => void;
   onRoleSaved?: () => void;
+  onSwitchAccount?: () => void;
   onNotify: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -58,6 +64,7 @@ export function ProfileOnboardingModal({
   onClose,
   onCompleted,
   onRoleSaved,
+  onSwitchAccount,
   onNotify,
 }: ProfileOnboardingModalProps) {
   const avatarCtx = useOptionalAvatar();
@@ -107,7 +114,7 @@ export function ProfileOnboardingModal({
       setSelectedChoice('student');
     } else {
       setStep('choose');
-      setSelectedChoice(null);
+      setSelectedChoice(isUcaStudentEmail(user.email) ? 'student' : null);
     }
   }, [
     isOpen,
@@ -154,10 +161,17 @@ export function ProfileOnboardingModal({
   const currentAcademicYear = getCurrentAcademicYear();
   const previewRank = getCareerRankInfo(selectedYear);
 
+  const hasUcaStudentEmail = isUcaStudentEmail(user.email);
+  const canUseStudentRole = userProfile?.role === 'student' || hasUcaStudentEmail;
+
   const handleConfirmRoleChoice = async (overrideChoice?: 'student' | 'business') => {
     const choice = overrideChoice || selectedChoice;
     if (!choice) {
       onNotify('Selecciona si eres Estudiante o Empresario para continuar', 'info');
+      return;
+    }
+    if (choice === 'student' && !canUseStudentRole) {
+      onNotify(STUDENT_EMAIL_ERROR_MESSAGE, 'error');
       return;
     }
     setSaving(true);
@@ -165,8 +179,12 @@ export function ProfileOnboardingModal({
       await saveOnboardingRoleChoice(user.uid, choice);
       onRoleSaved?.();
       setStep(choice);
-    } catch {
-      onNotify('No se pudo guardar tu elección. Inténtalo de nuevo.', 'error');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message === STUDENT_EMAIL_ERROR_MESSAGE
+          ? STUDENT_EMAIL_ERROR_MESSAGE
+          : 'No se pudo guardar tu elección. Inténtalo de nuevo.';
+      onNotify(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -287,21 +305,55 @@ export function ProfileOnboardingModal({
     >
       {effectiveStep === 'choose' && (
         <div className="p-4 sm:p-6 space-y-5">
-          <div className="space-y-1">
+          <div className="space-y-2">
             <p className="text-sm text-slate-600 leading-relaxed">
               Elige cómo quieres usar UniLife Algeciras para adaptar tu experiencia.
             </p>
+
+            {hasUcaStudentEmail && (
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                <span>
+                  Correo institucional detectado (<strong>{user.email}</strong>). Hemos preseleccionado tu perfil de <strong>Estudiante</strong>.
+                </span>
+              </div>
+            )}
+
+            {!canUseStudentRole && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Has iniciado sesión con <strong>{user.email}</strong>. Para cuentas nuevas de <strong>Estudiante</strong> es obligatorio usar un correo terminado en <strong>@alum.uca.es</strong>. Si eres empresario o propietario, puedes continuar normalmente como Empresario.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await signOut(auth);
+                    onClose();
+                    onSwitchAccount?.();
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#2563EB] hover:underline cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Cambiar a mi cuenta Google @alum.uca.es</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || !canUseStudentRole}
               onClick={() => setSelectedChoice('student')}
-              className={`group p-5 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
-                selectedChoice === 'student'
-                  ? 'border-[#2563EB] bg-blue-50/60 dark:bg-blue-500/15 ring-2 ring-[#2563EB]/25'
-                  : 'border-slate-200 hover:border-[#2563EB] hover:bg-blue-50/40 dark:hover:bg-blue-500/10'
+              className={`group p-5 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-4 ${
+                !canUseStudentRole
+                  ? 'border-slate-200 bg-slate-50/70 opacity-65 cursor-not-allowed'
+                  : selectedChoice === 'student'
+                  ? 'border-[#2563EB] bg-blue-50/60 dark:bg-blue-500/15 ring-2 ring-[#2563EB]/25 cursor-pointer'
+                  : 'border-slate-200 hover:border-[#2563EB] hover:bg-blue-50/40 dark:hover:bg-blue-500/10 cursor-pointer'
               }`}
             >
               <div className="space-y-3">
@@ -316,7 +368,11 @@ export function ProfileOnboardingModal({
                         : 'bg-blue-50 dark:bg-blue-500/15 text-[#2563EB] dark:text-blue-300 border-blue-100 dark:border-blue-500/35'
                     }`}
                   >
-                    {selectedChoice === 'student' ? 'Seleccionado' : 'Campus UCA'}
+                    {selectedChoice === 'student'
+                      ? 'Seleccionado'
+                      : !canUseStudentRole
+                      ? 'Requiere @alum.uca.es'
+                      : 'Campus UCA'}
                   </span>
                 </div>
                 <div>
@@ -327,18 +383,24 @@ export function ProfileOnboardingModal({
                 </div>
               </div>
               <span className="text-xs font-semibold text-[#2563EB] dark:text-blue-400">
-                {selectedChoice === 'student' ? '✓ Listo para continuar' : 'Seleccionar Estudiante →'}
+                {!canUseStudentRole
+                  ? 'Solo con correo @alum.uca.es'
+                  : selectedChoice === 'student'
+                  ? '✓ Listo para continuar'
+                  : 'Seleccionar Estudiante →'}
               </span>
             </button>
 
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || hasUcaStudentEmail}
               onClick={() => setSelectedChoice('business')}
-              className={`group p-5 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer ${
-                selectedChoice === 'business'
-                  ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/15 ring-2 ring-amber-500/25'
-                  : 'border-slate-200 hover:border-amber-500 hover:bg-amber-50/40 dark:hover:bg-amber-500/10'
+              className={`group p-5 rounded-2xl border-2 text-left transition-all flex flex-col justify-between gap-4 ${
+                hasUcaStudentEmail
+                  ? 'border-slate-200 bg-slate-50/70 opacity-60 cursor-not-allowed'
+                  : selectedChoice === 'business'
+                  ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-500/15 ring-2 ring-amber-500/25 cursor-pointer'
+                  : 'border-slate-200 hover:border-amber-500 hover:bg-amber-50/40 dark:hover:bg-amber-500/10 cursor-pointer'
               }`}
             >
               <div className="space-y-3">
@@ -364,14 +426,18 @@ export function ProfileOnboardingModal({
                 </div>
               </div>
               <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
-                {selectedChoice === 'business' ? '✓ Listo para continuar' : 'Seleccionar Empresario →'}
+                {hasUcaStudentEmail
+                  ? 'Usa un correo no institucional para Empresario'
+                  : selectedChoice === 'business'
+                  ? '✓ Listo para continuar'
+                  : 'Seleccionar Empresario →'}
               </span>
             </button>
           </div>
 
           <button
             type="button"
-            disabled={saving || !selectedChoice}
+            disabled={saving || !selectedChoice || (selectedChoice === 'student' && !canUseStudentRole)}
             onClick={() => handleConfirmRoleChoice()}
             className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >

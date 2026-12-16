@@ -80,6 +80,7 @@ import type {
 } from '../types/unilife';
 import { FacultyBadge } from './FacultyBadge';
 import { FiestaCommentsPanel } from './FiestaCommentsPanel';
+import { LivePollsFeed } from './LivePollsFeed';
 import { Modal } from './Modal';
 import {
   getStudyFacultyLabel,
@@ -1092,6 +1093,18 @@ export function PortadaSection({
           </button>
         </div>
       </div>
+
+      {/* Encuestas en vivo en la parte superior del feed */}
+      <LivePollsFeed
+        user={user}
+        focusMode={focusMode}
+        studyCardClass={studyCardClass}
+        studyAccentText={studyAccentText}
+        studyAccentBar={studyAccentBar}
+        studyAccentPill={studyAccentPill}
+        onOpenAuth={onOpenAuth}
+        onNotify={onNotify}
+      />
 
       {/* Discreet CTA if logged-in user hasn't picked their degree yet */}
       {user && !hasSelectedDegree && (
