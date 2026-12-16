@@ -36,6 +36,7 @@ import {
 } from './data/campusData';
 import { auth, testConnection } from './lib/firebase';
 import { GOOGLE_MAPS_API_KEY } from './lib/maps';
+import { useOnlineUsers } from './hooks/useOnlineUsers';
 import {
   computeProgressiveTheme,
   getStoredThemeMode,
@@ -101,6 +102,7 @@ import type {
   NavTab,
   NoClassNotice,
   PaymentTransaction,
+  PresenceRole,
   PublicationFeesConfig,
   ReportTargetCollection,
   StudyNote,
@@ -993,6 +995,18 @@ export default function App() {
     setFocusTarget(null);
   }, []);
 
+  const presenceRole: PresenceRole = !user
+    ? 'guest'
+    : isModerator
+      ? 'moderator'
+      : userProfile?.role || 'student';
+
+  const { onlineCount } = useOnlineUsers({
+    user,
+    authReady,
+    role: presenceRole,
+  });
+
   const appShell = (
     <div className="min-h-dvh w-full overflow-x-clip flex flex-col theme-page">
       {mapsQuotaExceeded && (
@@ -1027,6 +1041,7 @@ export default function App() {
         isModerator={isModerator}
         isBusinessUser={isBusinessUser}
         pendingReportsCount={pendingReportsCount}
+        onlineCount={onlineCount}
         onOpenAuth={() => openAuthModal('login')}
         onOpenRegister={() => openAuthModal('register')}
       />

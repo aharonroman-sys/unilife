@@ -19,6 +19,7 @@ interface HeaderProps {
   isModerator: boolean;
   isBusinessUser: boolean;
   pendingReportsCount: number;
+  onlineCount: number;
   onOpenAuth: () => void;
   onOpenRegister?: () => void;
 }
@@ -38,9 +39,15 @@ export function Header({
   isModerator,
   isBusinessUser,
   pendingReportsCount,
+  onlineCount,
   onOpenAuth,
   onOpenRegister,
 }: HeaderProps) {
+  const safeOnlineCount = Math.max(1, onlineCount);
+  const onlineFullLabel =
+    safeOnlineCount === 1
+      ? '1 persona conectada'
+      : `${safeOnlineCount} personas conectadas`;
   const navItems: { id: NavTab; label: string }[] = isBusinessUser
     ? [
         { id: 'pisos', label: 'Pisos' },
@@ -114,7 +121,7 @@ export function Header({
 
         {/* Desktop Nav */}
         <nav
-          className="hidden xl:flex items-center gap-4"
+          className="hidden xl:flex items-center gap-3"
           aria-label="Navegación principal"
         >
           {navItems.map((item) => {
@@ -142,8 +149,24 @@ export function Header({
           })}
         </nav>
 
-        {/* Right Controls: Study/Party Toggle + Sun/Moon Theme + User */}
+        {/* Right Controls: Live Online Pill + Study/Party Toggle + Sun/Moon Theme + User */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          {/* Minimalist Real-Time Online Indicator (visible to all users and roles) */}
+          <div
+            role="status"
+            aria-live="polite"
+            aria-label={onlineFullLabel}
+            title={onlineFullLabel}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[30px] rounded-full border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 whitespace-nowrap shrink-0 tabular-nums"
+          >
+            <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22c55e] opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
+            </span>
+            <span className="2xl:hidden">{safeOnlineCount} en línea</span>
+            <span className="hidden 2xl:inline">{onlineFullLabel}</span>
+          </div>
+
           {/* Dual Focus Toggle: Modo Study vs Modo Party (students/visitors only) */}
           {!isBusinessUser && (
             <div
@@ -271,6 +294,21 @@ export function Header({
           );
         })}
       </nav>
+      {/* Mobile subtle live online strip (< sm) */}
+      <div className="flex sm:hidden items-center justify-center px-3 py-1 border-t border-slate-100">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label={onlineFullLabel}
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 tabular-nums"
+        >
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22c55e] opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
+          </span>
+          <span>{onlineFullLabel}</span>
+        </div>
+      </div>
     </header>
   );
 }

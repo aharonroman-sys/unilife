@@ -208,6 +208,14 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidPresence(data) {
+      return data.keys().hasAll(['lastSeen', 'isOnline', 'role'])
+        && data.keys().hasOnly(['lastSeen', 'isOnline', 'role'])
+        && data.lastSeen is timestamp
+        && data.isOnline is bool
+        && data.role in ['student', 'client', 'business', 'moderator', 'guest'];
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'name', 'age', 'faculty', 'barrio', 'habits', 'role', 'isBanned', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'avatarConfig', 'careerStartAcademicYear', 'credits', 'creditsManuallyAdjusted', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'role', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'isBanned', 'createdAt', 'updatedAt'])
@@ -1645,6 +1653,23 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes == get(/databases/$(database)/documents/polls/$(pollId)).data.totalVotes - 1)
         );
       }
+    }
+
+    // =========================================================================
+    // REAL-TIME ONLINE PRESENCE (HEARTBEAT SESSIONS FOR ALL ROLES & GUESTS)
+    // =========================================================================
+    match /presence/{sessionId} {
+      allow get: if isValidId(sessionId) && existing().isOnline is bool;
+      allow list: if resource.data.isOnline == true;
+      allow create, update: if isValidId(sessionId)
+        && isValidPresence(incoming())
+        && incoming().lastSeen == request.time
+        && (
+          (sessionId.matches('^guest_[a-zA-Z0-9_\\-]+$') && incoming().role == 'guest')
+          || (isOwner(sessionId) && incoming().role in ['student', 'client', 'business', 'moderator'])
+        );
+      allow delete: if isValidId(sessionId)
+        && (sessionId.matches('^guest_[a-zA-Z0-9_\\-]+$') || isOwner(sessionId) || isModerator());
     }
   }
 }

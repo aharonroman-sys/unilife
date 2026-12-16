@@ -628,6 +628,17 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["optionId", "votedAt"]
+    },
+    "PresenceSession": {
+      "title": "PresenceSession",
+      "description": "Lightweight real-time heartbeat presence record for active authenticated users and guest visitors.",
+      "type": "object",
+      "properties": {
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "isOnline": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["student", "client", "business", "moderator", "guest"] }
+      },
+      "required": ["lastSeen", "isOnline", "role"]
     }
   },
   "firestore": {
@@ -770,6 +781,10 @@
     "/polls/{pollId}/votes/{userId}": {
       "schema": { "$ref": "#/entities/PollVote" },
       "description": "Per-user atomic vote document enforcing single vote per authenticated user"
+    },
+    "/presence/{sessionId}": {
+      "schema": { "$ref": "#/entities/PresenceSession" },
+      "description": "Active heartbeat presence records used to compute real-time online user count"
     }
   }
 }

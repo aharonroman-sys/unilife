@@ -704,3 +704,12 @@ export interface PollVote {
   votedAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type PresenceRole = 'student' | 'client' | 'business' | 'moderator' | 'guest';
+
+export interface PresenceSession {
+  lastSeen?: unknown;
+  isOnline: boolean;
+  role: PresenceRole;
+}
+
