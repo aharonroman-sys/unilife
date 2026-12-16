@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  Ban,
   Building2,
   Calendar,
   CalendarOff,
@@ -28,20 +27,18 @@ import {
   RotateCcw,
   Save,
   Send,
-  Shield,
   ShieldAlert,
   Skull,
   Ticket,
   Trash2,
-  UserCheck,
   XCircle,
 } from 'lucide-react';
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
 import { Modal } from './Modal';
 import { ModerationPollsTab } from './ModerationPollsTab';
+import { ModerationUsersTab } from './ModerationUsersTab';
 import { PhotoPicker } from './PhotoPicker';
-import { RankBadge } from './RankBadge';
 import {
   DEFAULT_PUBLICATION_FEES,
   createFiestaUniversitaria,
@@ -60,8 +57,6 @@ import {
   savePublicationFees,
   seedCampusDatabase,
   setContentStatus,
-  setUserBanStatus,
-  setUserModeratorRole,
   subscribeUserPenaltyHistory,
   syncUserCreditsAndLeaderboard,
   toggleNoClassNoticeActive,
@@ -208,8 +203,6 @@ export function ModerationSection({
   const [historyTargetUser, setHistoryTargetUser] = useState<UserProfile | null>(null);
   const [reportToDelete, setReportToDelete] = useState<ModerationReport | null>(null);
   const [deletingReport, setDeletingReport] = useState(false);
-  const [userSearch, setUserSearch] = useState('');
-  const [onlyPenalizedUsers, setOnlyPenalizedUsers] = useState(false);
 
   // Publication fees config state
   const [feePisosInput, setFeePisosInput] = useState<string>(
@@ -347,21 +340,6 @@ export function ModerationSection({
     }
     return { totalCount, totalCredits, penalizedUsersCount };
   }, [users, penaltiesByUid]);
-
-  const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    return users.filter((u) => {
-      const list = penaltiesByUid[u.uid] || [];
-      if (onlyPenalizedUsers && list.length === 0) return false;
-      if (q) {
-        const matchesName = u.name.toLowerCase().includes(q);
-        const matchesFaculty = u.faculty.toLowerCase().includes(q);
-        const matchesReason = list.some((p) => p.reason.toLowerCase().includes(q));
-        return matchesName || matchesFaculty || matchesReason;
-      }
-      return true;
-    });
-  }, [users, penaltiesByUid, userSearch, onlyPenalizedUsers]);
 
   const pendingReports = useMemo(
     () => reports.filter((r) => r.status === 'pending'),
@@ -1065,7 +1043,7 @@ export function ModerationSection({
                 badge: pendingBusinessRequests.length,
               },
               { id: 'content', label: `Contenido (${unifiedContent.length})` },
-              { id: 'users', label: `Usuarios y Roles (${users.length})` },
+              { id: 'users', label: `Usuarios registrados (${users.length})` },
               { id: 'suggestions', label: `Sugerencias (${newSuggestionsCount})` },
               { id: 'collaborations', label: `Colaboraciones (${newCollaborationsCount})` },
               { id: 'firebase-guide', label: 'Guía Firebase Console' },
@@ -2358,250 +2336,23 @@ export function ModerationSection({
         </div>
       )}
 
-      {/* TAB 3: USERS & ROLES */}
+      {/* TAB 3: REGISTERED USERS & LIVE PRESENCE */}
       {tab === 'users' && (
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
-                <Skull className="w-3.5 h-3.5" />
-                {penaltyStats.totalCount}{' '}
-                {penaltyStats.totalCount === 1 ? 'penalización' : 'penalizaciones'} registradas
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                -{penaltyStats.totalCredits} cr. restados en total
-              </span>
-              <span className="text-slate-500">
-                ({penaltyStats.penalizedUsersCount}{' '}
-                {penaltyStats.penalizedUsersCount === 1 ? 'estudiante' : 'estudiantes'})
-              </span>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 sm:items-center w-full sm:w-auto">
-              <input
-                type="text"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Buscar estudiante o motivo..."
-                className="w-full sm:w-64 min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs sm:text-sm"
-              />
-              <button
-                type="button"
-                onClick={() => setOnlyPenalizedUsers((v) => !v)}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
-                  onlyPenalizedUsers
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {onlyPenalizedUsers ? 'Mostrando solo penalizados' : 'Solo con penalizaciones'}
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                  <th className="py-3 px-4">Estudiante</th>
-                  <th className="py-3 px-4">Rango</th>
-                  <th className="py-3 px-4">Facultad / Barrio</th>
-                  <th className="py-3 px-4">Créditos</th>
-                  <th className="py-3 px-4">Penalizaciones</th>
-                  <th className="py-3 px-4">Rol</th>
-                  <th className="py-3 px-4">Estado</th>
-                  <th className="py-3 px-4 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredUsers.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500 text-sm">
-                      No hay estudiantes que coincidan con ese filtro.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredUsers.map((u) => {
-                    const isSelf = u.uid === user.uid;
-                    const userPenalties = penaltiesByUid[u.uid] || [];
-                    const penaltyCount = userPenalties.length;
-                    const totalDeducted = userPenalties.reduce(
-                      (sum, p) => sum + (p.creditsDeducted || 0),
-                      0
-                    );
-                    const latestPenalty = userPenalties[0];
-
-                    return (
-                      <tr key={u.uid} className="hover:bg-slate-50/70 align-top">
-                        <td className="py-3 px-4">
-                          <p className="font-semibold text-slate-900">
-                            {u.name}
-                            {isSelf && (
-                              <span className="ml-1.5 text-[11px] font-medium text-slate-400">
-                                (Tú)
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-xs font-mono text-slate-400">{u.uid.slice(0, 12)}...</p>
-                        </td>
-                        <td className="py-3 px-4">
-                          {u.role === 'business' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 text-xs font-bold">
-                              <Building2 className="w-3 h-3" />
-                              Cuenta Empresarial
-                            </span>
-                          ) : u.careerStartAcademicYear ? (
-                            <RankBadge careerStartAcademicYear={u.careerStartAcademicYear} size="sm" />
-                          ) : (
-                            <span className="text-xs text-slate-400">Sin configurar</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs text-slate-600">
-                          {u.role === 'business'
-                            ? `${
-                                u.businessCategory === 'housing'
-                                  ? 'Inmobiliaria / Pisos'
-                                  : 'Local / Guía Estudiantil'
-                              }${u.businessPhone ? ` · ${u.businessPhone}` : ''}`
-                            : `${u.faculty} · ${u.barrio}`}
-                        </td>
-                        <td className="py-3 px-4 text-xs font-bold tabular-nums text-slate-900 whitespace-nowrap">
-                          {u.role === 'business'
-                            ? '—'
-                            : `${effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} cr.`}
-                        </td>
-                        <td className="py-3 px-4 text-xs max-w-[250px]">
-                          {penaltyCount === 0 ? (
-                            <span className="text-slate-400">0 veces</span>
-                          ) : (
-                            <div className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => setHistoryTargetUser(u)}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                              >
-                                <Skull className="w-3.5 h-3.5 text-rose-500" />
-                                <span>
-                                  {penaltyCount} {penaltyCount === 1 ? 'vez' : 'veces'} · -
-                                  {totalDeducted} cr.
-                                </span>
-                              </button>
-                              {latestPenalty && (
-                                <p
-                                  className="text-[11px] text-slate-600 leading-snug line-clamp-2"
-                                  title={`-${latestPenalty.creditsDeducted} cr.: ${latestPenalty.reason}`}
-                                >
-                                  <span className="font-semibold text-rose-700">
-                                    -{latestPenalty.creditsDeducted} cr.:
-                                  </span>{' '}
-                                  {latestPenalty.reason}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
-                          <span
-                            className={
-                              u.role === 'moderator'
-                                ? 'text-[#2563EB]'
-                                : u.role === 'business'
-                                ? 'text-amber-700'
-                                : 'text-slate-700'
-                            }
-                          >
-                            {u.role === 'moderator'
-                              ? 'Moderador'
-                              : u.role === 'business'
-                              ? 'Empresario'
-                              : u.role === 'student'
-                              ? 'Estudiante'
-                              : 'Cliente'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap">
-                          <span className={u.isBanned ? 'text-rose-600' : 'text-emerald-600'}>
-                            {u.isBanned ? 'Suspendido' : 'Activo'}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right space-x-3 whitespace-nowrap">
-                          {penaltyCount > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setHistoryTargetUser(u)}
-                              className="text-xs font-semibold text-slate-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <History className="w-3.5 h-3.5" />
-                              Historial ({penaltyCount})
-                            </button>
-                          )}
-                          {u.role !== 'business' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPenaltyTargetUser(u);
-                                setPenaltyCredits(15);
-                                setPenaltyReason('');
-                              }}
-                              className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Skull className="w-3.5 h-3.5" />
-                              Restar créditos
-                            </button>
-                          )}
-                          {!isSelf && (
-                            <>
-                              {u.role !== 'business' && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    await setUserModeratorRole(u.uid, '', u.role !== 'moderator');
-                                    onNotify(
-                                      u.role === 'moderator'
-                                        ? 'Rol cambiado a Cliente'
-                                        : 'Usuario promovido a Moderador'
-                                    );
-                                  }}
-                                  className="text-xs font-semibold text-[#2563EB] hover:underline inline-flex items-center gap-1"
-                                >
-                                  <Shield className="w-3.5 h-3.5" />
-                                  {u.role === 'moderator' ? 'Hacer Cliente' : 'Hacer Moderador'}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await setUserBanStatus(u.uid, !u.isBanned);
-                                  onNotify(
-                                    u.isBanned ? 'Cuenta reactivada' : 'Cuenta suspendida',
-                                    'info'
-                                  );
-                                }}
-                                className={`text-xs font-semibold hover:underline inline-flex items-center gap-1 ${
-                                  u.isBanned ? 'text-emerald-600' : 'text-rose-600'
-                                }`}
-                              >
-                                {u.isBanned ? (
-                                  <>
-                                    <UserCheck className="w-3.5 h-3.5" /> Reactivar
-                                  </>
-                                ) : (
-                                  <>
-                                    <Ban className="w-3.5 h-3.5" /> Suspender
-                                  </>
-                                )}
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <ModerationUsersTab
+          currentUser={user}
+          isModerator={isModerator}
+          initialUsers={users}
+          penaltiesByUid={penaltiesByUid}
+          effectiveCreditsByUid={effectiveCreditsByUid}
+          penaltyStats={penaltyStats}
+          onOpenPenaltyHistory={(target) => setHistoryTargetUser(target)}
+          onOpenPenaltyModal={(target) => {
+            setPenaltyTargetUser(target);
+            setPenaltyCredits(15);
+            setPenaltyReason('');
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {/* TAB 4: ANONYMOUS SUGGESTIONS */}

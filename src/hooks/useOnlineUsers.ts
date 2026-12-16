@@ -14,10 +14,10 @@ import {
 import { db } from '../lib/firebase';
 import type { PresenceRole, PresenceSession } from '../types/unilife';
 
-const PRESENCE_COLLECTION = 'presence';
+export const PRESENCE_COLLECTION = 'presence';
 const GUEST_STORAGE_KEY = 'unilife_presence_session_id';
 const HEARTBEAT_INTERVAL_MS = 45_000;
-const PRESENCE_TTL_MS = 2 * 60 * 1000;
+export const PRESENCE_TTL_MS = 2 * 60 * 1000;
 const EXPIRY_SWEEP_INTERVAL_MS = 15_000;
 
 interface PresenceEntry {
@@ -29,6 +29,7 @@ export interface UseOnlineUsersOptions {
   user: User | null;
   authReady: boolean;
   role: PresenceRole;
+  displayName?: string;
 }
 
 function getOrCreateGuestSessionId(): string {
@@ -63,7 +64,10 @@ function getOrCreateGuestSessionId(): string {
   return nextId;
 }
 
-function extractTimestampMillis(raw: unknown, hasPendingWrites: boolean): number {
+export function extractPresenceTimestampMillis(
+  raw: unknown,
+  hasPendingWrites: boolean = false
+): number {
   if (raw instanceof Date) return raw.getTime();
   if (raw && typeof raw === 'object') {
     const ts = raw as { toMillis?: () => number; seconds?: number };
@@ -74,7 +78,7 @@ function extractTimestampMillis(raw: unknown, hasPendingWrites: boolean): number
   return hasPendingWrites ? Date.now() : 0;
 }
 
-export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions): {
+export function useOnlineUsers({ user, authReady, role, displayName }: UseOnlineUsersOptions): {
   onlineCount: number;
   sessionId: string | null;
 } {
@@ -93,6 +97,13 @@ export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions)
   }, [authReady, user?.uid]);
 
   const effectiveRole: PresenceRole = user?.uid ? (role === 'guest' ? 'student' : role) : 'guest';
+  const safeDisplayName = useMemo(() => {
+    if (!user?.uid) return undefined;
+    const raw = (displayName || user.displayName || user.email?.split('@')[0] || 'Usuario')
+      .trim()
+      .slice(0, 80);
+    return raw || 'Usuario';
+  }, [user?.uid, user?.displayName, user?.email, displayName]);
 
   // 1. Live Firestore listener for active presence sessions (works for all roles & guests)
   useEffect(() => {
@@ -112,7 +123,7 @@ export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions)
         snapshot.forEach((docSnap) => {
           const data = docSnap.data({ serverTimestamps: 'estimate' }) as Partial<PresenceSession>;
           if (data.isOnline !== true) return;
-          const lastSeenMs = extractTimestampMillis(
+          const lastSeenMs = extractPresenceTimestampMillis(
             data.lastSeen,
             docSnap.metadata.hasPendingWrites
           );
@@ -158,28 +169,40 @@ export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions)
     };
 
     const presenceRef = doc(db, PRESENCE_COLLECTION, sessionId);
+    const isAuthenticatedSession = Boolean(user?.uid);
     let disposed = false;
+
+    const buildPayload = (isOnline: boolean): PresenceSession =>
+      isAuthenticatedSession && user?.uid
+        ? {
+            uid: user.uid,
+            displayName: safeDisplayName || 'Usuario',
+            role: effectiveRole,
+            isOnline,
+            lastSeen: serverTimestamp(),
+          }
+        : {
+            role: 'guest',
+            isOnline,
+            lastSeen: serverTimestamp(),
+          };
 
     const sendHeartbeat = () => {
       if (disposed) return;
-      setDoc(presenceRef, {
-        lastSeen: serverTimestamp(),
-        isOnline: true,
-        role: effectiveRole,
-      }).catch(() => undefined);
+      setDoc(presenceRef, buildPayload(true)).catch(() => undefined);
     };
 
     const markOffline = () => {
-      if (disposed) return;
-      setDoc(presenceRef, {
-        lastSeen: serverTimestamp(),
-        isOnline: false,
-        role: effectiveRole,
-      }).catch(() => undefined);
+      setDoc(presenceRef, buildPayload(false)).catch(() => undefined);
     };
 
-    const removePresence = () => {
-      deleteDoc(presenceRef).catch(() => undefined);
+    const handlePageExit = () => {
+      if (isAuthenticatedSession) {
+        // Keep authenticated presence/{uid} with isOnline: false so moderators see exact lastSeen
+        markOffline();
+      } else {
+        deleteDoc(presenceRef).catch(() => undefined);
+      }
     };
 
     if (document.visibilityState === 'visible') {
@@ -200,10 +223,6 @@ export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions)
       }
     };
 
-    const handlePageExit = () => {
-      removePresence();
-    };
-
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('beforeunload', handlePageExit);
     window.addEventListener('pagehide', handlePageExit);
@@ -214,9 +233,9 @@ export function useOnlineUsers({ user, authReady, role }: UseOnlineUsersOptions)
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('beforeunload', handlePageExit);
       window.removeEventListener('pagehide', handlePageExit);
-      removePresence();
+      handlePageExit();
     };
-  }, [authReady, sessionId, effectiveRole, user?.uid]);
+  }, [authReady, sessionId, effectiveRole, safeDisplayName, user?.uid]);
 
   const activeCount = useMemo(() => {
     const cutoff = nowMs - PRESENCE_TTL_MS;

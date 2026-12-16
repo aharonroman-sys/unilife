@@ -634,6 +634,8 @@
       "description": "Lightweight real-time heartbeat presence record for active authenticated users and guest visitors.",
       "type": "object",
       "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "lastSeen": { "type": "string", "format": "date-time" },
         "isOnline": { "type": "boolean" },
         "role": { "type": "string", "enum": ["student", "client", "business", "moderator", "guest"] }

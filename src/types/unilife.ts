@@ -708,6 +708,8 @@ export interface PollVote {
 export type PresenceRole = 'student' | 'client' | 'business' | 'moderator' | 'guest';
 
 export interface PresenceSession {
+  uid?: string;
+  displayName?: string;
   lastSeen?: unknown;
   isOnline: boolean;
   role: PresenceRole;

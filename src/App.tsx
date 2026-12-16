@@ -1001,10 +1001,14 @@ export default function App() {
       ? 'moderator'
       : userProfile?.role || 'student';
 
+  const presenceDisplayName =
+    userProfile?.businessName || userProfile?.name || user?.displayName || undefined;
+
   const { onlineCount } = useOnlineUsers({
     user,
     authReady,
     role: presenceRole,
+    displayName: presenceDisplayName,
   });
 
   const appShell = (
