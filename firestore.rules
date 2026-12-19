@@ -284,6 +284,24 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidModeratorNotification(data) {
+      return data.keys().hasAll(['id', 'type', 'section', 'targetId', 'targetTitle', 'actorUid', 'targetStatus', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'type', 'section', 'targetId', 'targetTitle', 'actorUid', 'businessName', 'amountEur', 'targetStatus', 'message', 'read', 'readAt', 'createdAt'])
+        && isValidId(data.id)
+        && data.type in ['publication_request', 'publication_approved', 'publication_rejected', 'publication_paid']
+        && data.section in ['pisos', 'guia', 'fiestas']
+        && isValidId(data.targetId)
+        && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160
+        && isValidId(data.actorUid)
+        && (!('businessName' in data) || (data.businessName is string && data.businessName.size() <= 120))
+        && (!('amountEur' in data) || (data.amountEur is number && data.amountEur >= 0 && data.amountEur <= 9999))
+        && data.targetStatus in ['pendiente_pago', 'pendiente_revision', 'aprobada_pendiente_pago', 'active', 'publicada', 'approved', 'rejected', 'rechazada']
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 300
+        && data.read is bool
+        && (!('readAt' in data) || data.readAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
     function isValidAcademicRecord(data) {
       return data.keys().hasAll(['id', 'userId', 'courseName', 'orderIndex', 'subjects', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'userId', 'courseName', 'orderIndex', 'subjects', 'createdAt', 'updatedAt'])
@@ -835,16 +853,12 @@ service cloud.firestore {
             && !('paidAmountEur' in incoming())
             && !('paidAt' in incoming()))
           || (!isBusinessAccount()
-            && incoming().type == 'offering'
-            && incoming().status == 'pendiente_pago'
+            && incoming().type in ['seeking', 'offering']
+            && incoming().status == 'active'
             && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator']
             && !('paymentTransactionId' in incoming())
             && !('paidAmountEur' in incoming())
             && !('paidAt' in incoming()))
-          || (!isBusinessAccount()
-            && incoming().type == 'seeking'
-            && incoming().status == 'active'
-            && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator'])
         )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -853,20 +867,19 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && (
           (isOwner(existing().userId) && isNotBanned()
+            && incoming().updatedAt == request.time
             && incoming().status == existing().status
             && incoming().type == existing().type
             && incoming().get('authorRole', '') == existing().get('authorRole', '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'name', 'age', 'faculty', 'authorFaculty', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
           || (isOwner(existing().userId) && isNotBanned()
             && existing().status == 'pendiente_pago'
-            && existing().type == 'offering'
-            && existing().get('authorRole', '') in ['student', 'client', 'business', 'moderator']
+            && existing().get('authorRole', '') == 'business'
             && incoming().status == 'active'
-            && incoming().type == 'offering'
-            && incoming().get('authorRole', '') == existing().get('authorRole', '')
+            && incoming().type == existing().type
+            && incoming().get('authorRole', '') == 'business'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'updatedAt'])
             && incoming().paymentTransactionId is string
             && incoming().paidAmountEur == expectedPublicationFee('pisos')
@@ -877,6 +890,7 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.paymentStatus == 'succeeded'
             && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().paymentTransactionId)).data.amountEur == expectedPublicationFee('pisos'))
           || (isModerator()
+            && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt']))
         );
       allow delete: if isValidId(housingId) && (isOwner(existing().userId) || isModerator());
@@ -1689,6 +1703,56 @@ service cloud.firestore {
         );
       allow delete: if isValidId(sessionId)
         && (sessionId.matches('^guest_[a-zA-Z0-9_\\-]+$') || isOwner(sessionId) || isModerator());
+    }
+
+    // =========================================================================
+    // MODERATOR PUBLICATION REQUEST & STATUS NOTIFICATIONS
+    // =========================================================================
+    match /moderatorNotifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isModerator();
+      allow list: if isModerator();
+      allow create: if isValidId(notificationId)
+        && isValidModeratorNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().actorUid == request.auth.uid
+        && incoming().read == false
+        && !('readAt' in incoming())
+        && incoming().createdAt == request.time
+        && (
+          isModerator()
+          || (
+            isNotBanned()
+            && incoming().type == 'publication_request'
+            && (
+              (incoming().section == 'pisos'
+                && incoming().targetStatus == 'pendiente_pago'
+                && getAfter(/databases/$(database)/documents/housing/$(incoming().targetId)).data.userId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/housing/$(incoming().targetId)).data.status == 'pendiente_pago')
+              || (incoming().section == 'guia'
+                && incoming().targetStatus == 'pendiente_pago'
+                && getAfter(/databases/$(database)/documents/spots/$(incoming().targetId)).data.userId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/spots/$(incoming().targetId)).data.status == 'pendiente_pago')
+              || (incoming().section == 'fiestas'
+                && incoming().targetStatus == 'pendiente_revision'
+                && getAfter(/databases/$(database)/documents/fiestasUniversitarias/$(incoming().targetId)).data.creadorId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/fiestasUniversitarias/$(incoming().targetId)).data.estado == 'pendiente_revision')
+            )
+          )
+        );
+      allow update: if isValidId(notificationId)
+        && isModerator()
+        && isValidModeratorNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().type == existing().type
+        && incoming().section == existing().section
+        && incoming().targetId == existing().targetId
+        && incoming().targetTitle == existing().targetTitle
+        && incoming().actorUid == existing().actorUid
+        && incoming().targetStatus == existing().targetStatus
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
+      allow delete: if isValidId(notificationId) && isModerator();
     }
   }
 }

@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type Stripe from 'stripe';
+import {
+  FieldValue,
+  buildAdminModeratorNotificationDoc,
+  getAdminFirestore,
+  getAdminStatusDiag,
+} from '../_lib/firebaseAdmin.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -343,7 +349,6 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const listingFields = listingJson.fields || {};
     const ownerUid = parseFirestoreString(listingFields.userId);
     const authorRole = parseFirestoreString(listingFields.authorRole);
-    const listingType = parseFirestoreString(listingFields.type);
     const listingStatus = parseFirestoreString(listingFields.status);
     const businessName = parseFirestoreString(listingFields.businessName).slice(0, 120);
     const listingTitle = (
@@ -361,23 +366,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       });
       return;
     }
-    const allowedHousingRoles = new Set(['student', 'client', 'business', 'moderator']);
-    if (section === 'guia') {
-      if (authorRole !== 'business') {
-        sendJson(res, 400, {
-          success: false,
-          error: `Solo las cuentas de empresario requieren pago en Guía (authorRole=${authorRole}).`,
-        });
-        return;
-      }
-    } else if (
-      !allowedHousingRoles.has(authorRole) ||
-      (listingType !== 'offering' && authorRole !== 'business')
-    ) {
+    if (authorRole !== 'business') {
       sendJson(res, 400, {
         success: false,
-        error:
-          'Solo las publicaciones de habitación libre (offering) requieren pago en Pisos.',
+        error: `Solo las cuentas de empresario requieren pago (authorRole=${authorRole}).`,
       });
       return;
     }
@@ -519,47 +511,121 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       txFields.businessName = { stringValue: businessName };
     }
 
-    const commitRes = await fetch(`${firestoreBaseUrl}:commit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            currentDocument: { exists: false },
-            update: { name: txPath, fields: txFields },
-            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-          },
-          {
-            currentDocument: { exists: true },
-            update: {
-              name: listingPath,
-              fields: {
-                status: { stringValue: 'active' },
-                paymentTransactionId: { stringValue: transactionId },
-                paidAmountEur: toFirestoreNumber(authoritativeAmountEur),
-              },
-            },
-            updateMask: {
-              fieldPaths: ['status', 'paymentTransactionId', 'paidAmountEur'],
-            },
-            updateTransforms: [
-              { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
-              { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-            ],
-          },
-        ],
-      }),
-    });
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      const txRef = adminDb.collection('paymentTransactions').doc(transactionId);
+      const listingRef = adminDb.collection(collectionName).doc(listingId);
+      const notifId = `mn-paid-${section}-${listingId}-${Date.now()}`.slice(0, 120);
+      const notifRef = adminDb.collection('moderatorNotifications').doc(notifId);
+      const sectionLabel = section === 'pisos' ? 'Pisos' : 'Guía Estudiantil';
 
-    if (!commitRes.ok) {
-      const commitErrText = await commitRes.text().catch(() => '');
-      throw Object.assign(
-        new Error(`Firestore :commit falló (HTTP ${commitRes.status}): ${commitErrText}`),
-        { statusCode: commitRes.status === 403 ? 403 : 500 }
-      );
+      const adminTxDoc: Record<string, unknown> = {
+        id: transactionId,
+        userId: uid,
+        section,
+        listingId,
+        listingTitle,
+        amountEur: authoritativeAmountEur,
+        subtotalEur,
+        taxAmountEur,
+        taxBehavior: 'inclusive',
+        taxRatePercent: authoritativeCents === 0 ? 0 : 21,
+        taxCountry: 'ES',
+        currency: 'EUR',
+        paymentStatus: 'succeeded',
+        paymentMethod: requestedMethod,
+        environment: mode,
+        gateway,
+        gatewayTransactionId,
+        tokenDigest,
+        createdAt: FieldValue.serverTimestamp(),
+      };
+      if (businessName) {
+        adminTxDoc.businessName = businessName;
+      }
+
+      const notifDoc = buildAdminModeratorNotificationDoc({
+        notificationId: notifId,
+        type: 'publication_paid',
+        section,
+        targetId: listingId,
+        targetTitle: listingTitle,
+        actorUid: uid,
+        businessName,
+        amountEur: authoritativeAmountEur,
+        targetStatus: 'active',
+        message: `${businessName || 'Un empresario'} ha pagado ${authoritativeAmountEur.toFixed(2)} € y publicado «${listingTitle}» en ${sectionLabel}.`,
+      });
+
+      await adminDb.runTransaction(async (tx) => {
+        const listingSnap = await tx.get(listingRef);
+        if (!listingSnap.exists) {
+          throw Object.assign(new Error('El anuncio borrador no existe.'), { statusCode: 404 });
+        }
+        const data = listingSnap.data() || {};
+        if (data.userId !== uid) {
+          throw Object.assign(new Error('No eres el propietario de este anuncio.'), { statusCode: 403 });
+        }
+        if (data.authorRole !== 'business') {
+          throw Object.assign(new Error('Solo cuentas de empresario requieren pago.'), { statusCode: 403 });
+        }
+        if (data.status === 'active') return;
+        if (data.status !== 'pendiente_pago') {
+          throw Object.assign(new Error('La publicación no está pendiente de pago.'), { statusCode: 400 });
+        }
+        tx.set(txRef, adminTxDoc);
+        tx.update(listingRef, {
+          status: 'active',
+          paymentTransactionId: transactionId,
+          paidAmountEur: authoritativeAmountEur,
+          paidAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        tx.set(notifRef, notifDoc);
+      });
+    } else {
+      const commitRes = await fetch(`${firestoreBaseUrl}:commit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              currentDocument: { exists: false },
+              update: { name: txPath, fields: txFields },
+              updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+            },
+            {
+              currentDocument: { exists: true },
+              update: {
+                name: listingPath,
+                fields: {
+                  status: { stringValue: 'active' },
+                  paymentTransactionId: { stringValue: transactionId },
+                  paidAmountEur: toFirestoreNumber(authoritativeAmountEur),
+                },
+              },
+              updateMask: {
+                fieldPaths: ['status', 'paymentTransactionId', 'paidAmountEur'],
+              },
+              updateTransforms: [
+                { fieldPath: 'paidAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+          ],
+        }),
+      });
+
+      if (!commitRes.ok) {
+        const commitErrText = await commitRes.text().catch(() => '');
+        throw Object.assign(
+          new Error(`Firestore :commit falló (HTTP ${commitRes.status}, admin=${getAdminStatusDiag()}): ${commitErrText}`),
+          { statusCode: commitRes.status === 403 ? 403 : 500 }
+        );
+      }
     }
 
     sendJson(res, 200, {

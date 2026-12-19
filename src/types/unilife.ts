@@ -715,3 +715,36 @@ export interface PresenceSession {
   role: PresenceRole;
 }
 
+export type ModeratorNotificationType =
+  | 'publication_request'
+  | 'publication_approved'
+  | 'publication_rejected'
+  | 'publication_paid';
+
+export type ModeratorNotificationSection = 'pisos' | 'guia' | 'fiestas';
+
+export interface ModeratorNotification {
+  id: string;
+  type: ModeratorNotificationType;
+  section: ModeratorNotificationSection;
+  targetId: string;
+  targetTitle: string;
+  actorUid: string;
+  businessName?: string;
+  amountEur?: number;
+  targetStatus:
+    | 'pendiente_pago'
+    | 'pendiente_revision'
+    | 'aprobada_pendiente_pago'
+    | 'active'
+    | 'publicada'
+    | 'approved'
+    | 'rejected'
+    | 'rechazada';
+  message: string;
+  read: boolean;
+  readAt?: unknown;
+  createdAt?: unknown;
+}
+
+

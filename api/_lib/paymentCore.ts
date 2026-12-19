@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type Stripe from 'stripe';
+import {
+  FieldValue,
+  buildAdminModeratorNotificationDoc,
+  getAdminFirestore,
+  getAdminStatusDiag,
+} from './firebaseAdmin.ts';
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -289,6 +295,7 @@ async function fetchListingDocument(
   status: string;
   title: string;
   businessName: string;
+  rawFields: Record<string, Record<string, unknown>>;
 }> {
   const url = `${getFirestoreBaseUrl()}/${collectionName}/${encodeURIComponent(listingId)}`;
   const res = await fetch(url, {
@@ -322,6 +329,7 @@ async function fetchListingDocument(
     status: parseFirestoreString(fields.status),
     title: fallbackTitle.slice(0, 160),
     businessName: parseFirestoreString(fields.businessName).slice(0, 120),
+    rawFields: fields,
   };
 }
 
@@ -499,6 +507,405 @@ function toFirestoreNumber(value: number): { integerValue: string } | { doubleVa
   return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
 }
 
+function isValidFirestoreIdStr(val: string): boolean {
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(val);
+}
+
+function getFirestoreStr(f: Record<string, unknown> | undefined): string | null {
+  return typeof f?.stringValue === 'string' ? f.stringValue : null;
+}
+
+function getFirestoreNum(f: Record<string, unknown> | undefined): number | null {
+  if (!f) return null;
+  if (typeof f.doubleValue === 'number' && Number.isFinite(f.doubleValue)) return f.doubleValue;
+  if (typeof f.integerValue === 'string' || typeof f.integerValue === 'number') {
+    const n = Number(f.integerValue);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function hasFirestoreTimestamp(f: Record<string, unknown> | undefined): boolean {
+  return typeof f?.timestampValue === 'string' && f.timestampValue.length > 0;
+}
+
+function diagnoseCommitRuleFailure(params: {
+  collectionName: 'housing' | 'spots';
+  listingId: string;
+  uid: string;
+  rawFields?: Record<string, Record<string, unknown>>;
+  txFields: Record<string, Record<string, unknown>>;
+  amountEur: number;
+  projectId: string;
+  firestoreDatabaseId: string;
+}): string[] {
+  const issues: string[] = [];
+  const raw = params.rawFields || {};
+  const keys = Object.keys(raw);
+
+  if (!isValidFirestoreIdStr(params.listingId)) {
+    issues.push(`listingId_invalid`);
+  }
+  if (!isValidFirestoreIdStr(params.uid)) {
+    issues.push(`uid_invalid`);
+  }
+
+  // Check allow update preconditions on existing listing doc (no PII values)
+  const existingId = getFirestoreStr(raw.id);
+  const existingUserId = getFirestoreStr(raw.userId);
+  const existingStatus = getFirestoreStr(raw.status);
+  const existingRole = getFirestoreStr(raw.authorRole);
+  const existingType = getFirestoreStr(raw.type);
+  if (existingId !== params.listingId) issues.push(`existing.id_mismatch(has=${Boolean(existingId)},valid=${existingId ? isValidFirestoreIdStr(existingId) : false})`);
+  if (existingUserId !== params.uid) issues.push(`existing.userId_mismatch`);
+  if (existingStatus !== 'pendiente_pago') issues.push(`existing.status=${existingStatus ?? 'missing'}`);
+  if (existingRole !== 'business') issues.push(`existing.authorRole=${existingRole ?? 'missing'}`);
+  if (!hasFirestoreTimestamp(raw.createdAt)) issues.push(`existing.createdAt_not_timestamp`);
+  if (params.collectionName === 'housing' && !hasFirestoreTimestamp(raw.updatedAt)) {
+    issues.push(`existing.updatedAt_not_timestamp`);
+  }
+  if ('paymentTransactionId' in raw) issues.push(`existing.already_has_paymentTransactionId`);
+  if ('paidAmountEur' in raw) issues.push(`existing.already_has_paidAmountEur`);
+  if ('paidAt' in raw) issues.push(`existing.already_has_paidAt`);
+
+  if (params.collectionName === 'housing') {
+    const reqKeys = ['id', 'type', 'userId', 'name', 'age', 'faculty', 'budget', 'barrio', 'bio', 'habits', 'status', 'createdAt', 'updatedAt'];
+    const allowedKeys = new Set([
+      'id', 'type', 'userId', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'authorRole',
+      'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'rejectionReason',
+      'paymentTransactionId', 'paidAmountEur', 'paidAt', 'budget', 'barrio', 'zoneTags',
+      'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'status', 'createdAt', 'updatedAt',
+    ]);
+    for (const k of reqKeys) {
+      if (!(k in raw)) issues.push(`housing.missing:${k}`);
+    }
+    for (const k of keys) {
+      if (!allowedKeys.has(k)) issues.push(`housing.unexpected:${k}`);
+    }
+    if (existingType !== 'offering' && existingType !== 'seeking') {
+      issues.push(`housing.type=${existingType ?? 'missing'}`);
+    }
+    const nameStr = getFirestoreStr(raw.name);
+    if (nameStr === null || nameStr.length < 2 || nameStr.length > 80) {
+      issues.push(`housing.name:len=${nameStr?.length ?? 'null'}`);
+    }
+    const ageNum = getFirestoreNum(raw.age);
+    if (ageNum === null || ageNum < 16 || ageNum > 99) {
+      issues.push(`housing.age:val=${ageNum ?? 'null'}`);
+    }
+    const facultyStr = getFirestoreStr(raw.faculty);
+    if (facultyStr === null || facultyStr.length < 2 || facultyStr.length > 120) {
+      issues.push(`housing.faculty:len=${facultyStr?.length ?? 'null'}`);
+    }
+    const budgetNum = getFirestoreNum(raw.budget);
+    if (budgetNum === null || budgetNum < 50 || budgetNum > 2000) {
+      issues.push(`housing.budget:val=${budgetNum ?? 'null'}`);
+    }
+    const barrioStr = getFirestoreStr(raw.barrio);
+    if (barrioStr === null || barrioStr.length < 2 || barrioStr.length > 80) {
+      issues.push(`housing.barrio:len=${barrioStr?.length ?? 'null'}`);
+    }
+    const bioStr = getFirestoreStr(raw.bio);
+    if (bioStr === null || bioStr.length < 10 || bioStr.length > 800) {
+      issues.push(`housing.bio:len=${bioStr?.length ?? 'null'}`);
+    }
+    const titleStr = 'title' in raw ? getFirestoreStr(raw.title) : '';
+    if ('title' in raw && (titleStr === null || titleStr.length > 120)) {
+      issues.push(`housing.title:len=${titleStr?.length ?? 'null'}`);
+    }
+    const bName = 'businessName' in raw ? getFirestoreStr(raw.businessName) : '';
+    if ('businessName' in raw && (bName === null || bName.length > 120)) {
+      issues.push(`housing.businessName:len=${bName?.length ?? 'null'}`);
+    }
+    const bEmail = 'businessEmail' in raw ? getFirestoreStr(raw.businessEmail) : '';
+    if ('businessEmail' in raw && (bEmail === null || bEmail.length > 160)) {
+      issues.push(`housing.businessEmail:len=${bEmail?.length ?? 'null'}`);
+    }
+    const bPhone = 'businessPhone' in raw ? getFirestoreStr(raw.businessPhone) : '';
+    if ('businessPhone' in raw && (bPhone === null || bPhone.length > 24)) {
+      issues.push(`housing.businessPhone:len=${bPhone?.length ?? 'null'}`);
+    }
+    const sched = 'schedule' in raw ? getFirestoreStr(raw.schedule) : '';
+    if ('schedule' in raw && (sched === null || sched.length > 200)) {
+      issues.push(`housing.schedule:len=${sched?.length ?? 'null'}`);
+    }
+    const cond = 'conditions' in raw ? getFirestoreStr(raw.conditions) : '';
+    if ('conditions' in raw && (cond === null || cond.length > 400)) {
+      issues.push(`housing.conditions:len=${cond?.length ?? 'null'}`);
+    }
+    const locName = 'locationName' in raw ? getFirestoreStr(raw.locationName) : '';
+    if ('locationName' in raw && (locName === null || locName.length > 160)) {
+      issues.push(`housing.locationName:len=${locName?.length ?? 'null'}`);
+    }
+    const photoStr = 'photo' in raw ? getFirestoreStr(raw.photo) : '';
+    if ('photo' in raw && (photoStr === null || photoStr.length > 160000)) {
+      issues.push(`housing.photo:len=${photoStr?.length ?? 'null'}`);
+    }
+    const hasLat = 'lat' in raw;
+    const hasLng = 'lng' in raw;
+    if (hasLat !== hasLng) {
+      issues.push(`housing.lat_lng:mismatch(lat=${hasLat},lng=${hasLng})`);
+    } else if (hasLat && hasLng) {
+      const lat = getFirestoreNum(raw.lat);
+      const lng = getFirestoreNum(raw.lng);
+      if (lat === null || lat < -90 || lat > 90) issues.push(`housing.lat:invalid`);
+      if (lng === null || lng < -180 || lng > 180) issues.push(`housing.lng:invalid`);
+    }
+    if ('zoneTags' in raw) {
+      const arrObj = raw.zoneTags?.arrayValue as { values?: Array<Record<string, unknown>> } | undefined;
+      if (!arrObj) {
+        issues.push(`housing.zoneTags:not_array(${Object.keys(raw.zoneTags || {}).join(',')})`);
+      } else {
+        const vals = arrObj.values || [];
+        if (vals.length > 6) {
+          issues.push(`housing.zoneTags:len=${vals.length}`);
+        } else if (vals.length > 0 && typeof vals[0]?.stringValue !== 'string') {
+          issues.push(`housing.zoneTags[0]:not_string(${Object.keys(vals[0] || {}).join(',')})`);
+        }
+      }
+    }
+    const habitsMap = (raw.habits?.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)?.fields;
+    if (!habitsMap) {
+      issues.push(`housing.habits:not_map`);
+    } else {
+      const hKeys = Object.keys(habitsMap);
+      for (const hk of ['ritmo', 'ambiente', 'orden', 'otros']) {
+        if (!(hk in habitsMap)) issues.push(`housing.habits.missing:${hk}`);
+      }
+      for (const hk of hKeys) {
+        if (!['ritmo', 'ambiente', 'orden', 'otros'].includes(hk)) {
+          issues.push(`housing.habits.unexpected:${hk}`);
+        }
+      }
+      for (const hk of ['ritmo', 'ambiente', 'orden']) {
+        const hs = getFirestoreStr(habitsMap[hk]);
+        if (hs === null || hs.length < 2 || hs.length > 60) {
+          issues.push(`housing.habits.${hk}:len=${hs?.length ?? 'null'}`);
+        }
+      }
+      const otrosObj = habitsMap.otros?.arrayValue as { values?: Array<Record<string, unknown>> } | undefined;
+      if (!otrosObj) {
+        issues.push(`housing.habits.otros:not_array(${Object.keys(habitsMap.otros || {}).join(',')})`);
+      } else {
+        const otrosArr = otrosObj.values || [];
+        if (otrosArr.length > 6) {
+          issues.push(`housing.habits.otros:len=${otrosArr.length}`);
+        } else if (otrosArr.length > 0 && typeof otrosArr[0]?.stringValue !== 'string') {
+          issues.push(`housing.habits.otros[0]:not_string`);
+        }
+      }
+    }
+  }
+
+  // Validate ALL paymentTransactions fields against isValidPaymentTransaction
+  const txReq = [
+    'id', 'userId', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency',
+    'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest',
+  ];
+  const txAllowed = new Set([
+    ...txReq, 'businessName', 'subtotalEur', 'taxAmountEur', 'taxBehavior',
+    'taxRatePercent', 'taxCountry', 'stripeCalculationId', 'createdAt',
+  ]);
+  for (const rk of txReq) {
+    if (!(rk in params.txFields)) issues.push(`tx.missing:${rk}`);
+  }
+  for (const tk of Object.keys(params.txFields)) {
+    if (!txAllowed.has(tk)) issues.push(`tx.unexpected:${tk}`);
+  }
+  const txId = getFirestoreStr(params.txFields.id) || '';
+  if (!isValidFirestoreIdStr(txId)) issues.push(`tx.id_invalid`);
+  const txUser = getFirestoreStr(params.txFields.userId) || '';
+  if (!isValidFirestoreIdStr(txUser) || txUser !== params.uid) issues.push(`tx.userId_invalid`);
+  const txListing = getFirestoreStr(params.txFields.listingId) || '';
+  if (!isValidFirestoreIdStr(txListing) || txListing !== params.listingId) issues.push(`tx.listingId_invalid`);
+  const txSection = getFirestoreStr(params.txFields.section) || '';
+  if (txSection !== 'pisos' && txSection !== 'guia') issues.push(`tx.section=${txSection}`);
+  const txTitle = getFirestoreStr(params.txFields.listingTitle) || '';
+  if (txTitle.length < 1 || txTitle.length > 160) issues.push(`tx.listingTitle:len=${txTitle.length}`);
+  const txAmt = getFirestoreNum(params.txFields.amountEur);
+  if (txAmt === null || txAmt < 0 || txAmt > 9999) issues.push(`tx.amountEur:val=${txAmt ?? 'null'}`);
+  if (getFirestoreStr(params.txFields.currency) !== 'EUR') issues.push(`tx.currency_invalid`);
+  const txStatus = getFirestoreStr(params.txFields.paymentStatus) || '';
+  if (txStatus !== 'succeeded' && txStatus !== 'failed') issues.push(`tx.paymentStatus=${txStatus}`);
+  const txMethod = getFirestoreStr(params.txFields.paymentMethod) || '';
+  if (!['google_pay', 'stripe_element', 'card_fallback', 'free_tariff'].includes(txMethod)) {
+    issues.push(`tx.paymentMethod=${txMethod}`);
+  }
+  const txEnv = getFirestoreStr(params.txFields.environment) || '';
+  if (txEnv !== 'TEST' && txEnv !== 'PRODUCTION') issues.push(`tx.environment=${txEnv}`);
+  const txGw = getFirestoreStr(params.txFields.gateway) || '';
+  if (txGw.length < 2 || txGw.length > 60) issues.push(`tx.gateway:len=${txGw.length}`);
+  const txGwId = getFirestoreStr(params.txFields.gatewayTransactionId) || '';
+  if (txGwId.length < 4 || txGwId.length > 128) issues.push(`tx.gatewayTransactionId:len=${txGwId.length}`);
+  const txDig = getFirestoreStr(params.txFields.tokenDigest) || '';
+  if (txDig.length < 16 || txDig.length > 128) issues.push(`tx.tokenDigest:len=${txDig.length}`);
+  if ('businessName' in params.txFields) {
+    const txb = getFirestoreStr(params.txFields.businessName);
+    if (txb === null || txb.length > 120) issues.push(`tx.businessName:len=${txb?.length ?? 'null'}`);
+  }
+  if ('taxCountry' in params.txFields) {
+    const txc = getFirestoreStr(params.txFields.taxCountry);
+    if (txc === null || txc.length < 2 || txc.length > 8) {
+      issues.push(`tx.taxCountry:len=${txc?.length ?? 'null'}`);
+    }
+  }
+  const txRate = getFirestoreNum(params.txFields.taxRatePercent);
+  if ('taxRatePercent' in params.txFields && (txRate === null || txRate < 0 || txRate > 100)) {
+    issues.push(`tx.taxRatePercent:val=${txRate ?? 'null'}`);
+  }
+  const txSub = getFirestoreNum(params.txFields.subtotalEur);
+  if ('subtotalEur' in params.txFields && (txSub === null || txSub < 0 || txSub > 9999)) {
+    issues.push(`tx.subtotalEur:val=${txSub ?? 'null'}`);
+  }
+  const txTax = getFirestoreNum(params.txFields.taxAmountEur);
+  if ('taxAmountEur' in params.txFields && (txTax === null || txTax < 0 || txTax > 9999)) {
+    issues.push(`tx.taxAmountEur:val=${txTax ?? 'null'}`);
+  }
+  const txCalc = 'stripeCalculationId' in params.txFields ? getFirestoreStr(params.txFields.stripeCalculationId) : '';
+  if ('stripeCalculationId' in params.txFields && (txCalc === null || txCalc.length > 128)) {
+    issues.push(`tx.stripeCalculationId:len=${txCalc?.length ?? 'null'}`);
+  }
+
+  // Extra checks that were previously skipped in local diagnosis
+  if ('authorFaculty' in raw) {
+    const af = getFirestoreStr(raw.authorFaculty);
+    if (af === null || af.length > 120) {
+      issues.push(`housing.authorFaculty:len=${af?.length ?? 'null'}`);
+    }
+  }
+  if ('rejectionReason' in raw) {
+    const rr = getFirestoreStr(raw.rejectionReason);
+    if (rr === null || rr.length > 300) {
+      issues.push(`housing.rejectionReason:len=${rr?.length ?? 'null'}`);
+    }
+  }
+  if ('taxBehavior' in params.txFields) {
+    const tb = getFirestoreStr(params.txFields.taxBehavior);
+    if (tb !== 'inclusive' && tb !== 'exclusive') {
+      issues.push(`tx.taxBehavior=${tb ?? 'null'}`);
+    }
+  }
+
+  if (issues.length === 0) {
+    const zLen = ((raw.zoneTags?.arrayValue as { values?: unknown[] } | undefined)?.values || []).length;
+    const oLen = (((raw.habits?.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)?.fields?.otros?.arrayValue as { values?: unknown[] } | undefined)?.values || []).length;
+    issues.push(
+      `schema_ok_locally(txKeys=${Object.keys(params.txFields).sort().join('|')},txAmtType=${Object.keys(params.txFields.amountEur || {}).join('')}:${txAmt},zLen=${zLen},oLen=${oLen},idMatch=${existingId === params.listingId})`
+    );
+  }
+  return issues;
+}
+
+const SAFE_ENUM_KEYS = new Set([
+  'type',
+  'status',
+  'authorRole',
+  'section',
+  'currency',
+  'paymentStatus',
+  'paymentMethod',
+  'environment',
+  'taxBehavior',
+  'taxCountry',
+  'gateway',
+]);
+
+const SAFE_NUM_KEYS = new Set([
+  'age',
+  'budget',
+  'amountEur',
+  'subtotalEur',
+  'taxAmountEur',
+  'taxRatePercent',
+  'paidAmountEur',
+]);
+
+function summarizeFirestoreValueNoPii(
+  key: string,
+  val: Record<string, unknown> | undefined
+): string {
+  if (!val) return 'missing';
+  const typeKeys = Object.keys(val);
+  const typeKey = typeKeys[0] || 'empty';
+  if (typeKey === 'stringValue') {
+    const s = typeof val.stringValue === 'string' ? val.stringValue : '';
+    const cpLen = Array.from(s).length;
+    if (SAFE_ENUM_KEYS.has(key)) {
+      const safe = s.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+      return `str(${safe},len=${s.length})`;
+    }
+    return cpLen === s.length ? `str(len=${s.length})` : `str(utf16=${s.length},cp=${cpLen})`;
+  }
+  if (typeKey === 'integerValue') {
+    const n = Number(val.integerValue);
+    return SAFE_NUM_KEYS.has(key) ? `int(${n})` : `int(ok=${Number.isFinite(n)})`;
+  }
+  if (typeKey === 'doubleValue') {
+    const n = Number(val.doubleValue);
+    return SAFE_NUM_KEYS.has(key) ? `dbl(${n})` : `dbl(ok=${Number.isFinite(n)})`;
+  }
+  if (typeKey === 'booleanValue') {
+    return `bool(${String(val.booleanValue)})`;
+  }
+  if (typeKey === 'timestampValue') {
+    return `ts(ok=${typeof val.timestampValue === 'string' && val.timestampValue.length > 0})`;
+  }
+  if (typeKey === 'arrayValue') {
+    const vals = ((val.arrayValue as { values?: Array<Record<string, unknown>> } | undefined)?.values) || [];
+    const itemTypes = vals.map((item) => Object.keys(item || {})[0] || 'empty');
+    return `arr(len=${vals.length},t=${itemTypes.slice(0, 3).join('/') || 'none'})`;
+  }
+  if (typeKey === 'mapValue') {
+    const mf = (val.mapValue as { fields?: Record<string, Record<string, unknown>> } | undefined)?.fields || {};
+    const inner = Object.keys(mf)
+      .sort()
+      .map((mk) => `${mk}:${summarizeFirestoreValueNoPii(mk, mf[mk])}`)
+      .join(';');
+    return `map({${inner}})`;
+  }
+  return typeKey;
+}
+
+function summarizeFirestoreFieldsNoPii(
+  fields: Record<string, Record<string, unknown>> | undefined
+): string {
+  if (!fields) return 'none';
+  return Object.keys(fields)
+    .sort()
+    .map((k) => `${k}=${summarizeFirestoreValueNoPii(k, fields[k])}`)
+    .join(', ');
+}
+
+async function runNonMutatingCommitProbe(params: {
+  commitUrl: string;
+  idToken: string;
+  writes: Array<Record<string, unknown>>;
+}): Promise<string> {
+  try {
+    const pRes = await fetch(params.commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes: params.writes }),
+    });
+    const pText = await pRes.text().catch(() => '');
+    let statusTag = '';
+    let msg = '';
+    try {
+      const parsed = JSON.parse(pText) as { error?: { status?: string; message?: string } };
+      statusTag = parsed.error?.status || '';
+      msg = (parsed.error?.message || '').slice(0, 120);
+    } catch {
+      msg = pText.slice(0, 120);
+    }
+    return `HTTP_${pRes.status}${statusTag ? `_${statusTag}` : ''}${msg ? `(${msg})` : ''}`;
+  } catch (err) {
+    return `PROBE_ERR(${err instanceof Error ? err.message.slice(0, 80) : 'unknown'})`;
+  }
+}
+
 async function commitPaidListingTransaction(params: {
   idToken: string;
   collectionName: 'housing' | 'spots';
@@ -520,18 +927,26 @@ async function commitPaidListingTransaction(params: {
   gateway: string;
   gatewayTransactionId: string;
   tokenDigest: string;
+  listingType?: string;
+  authorRole?: string;
+  previousStatus?: string;
+  rawFields?: Record<string, Record<string, unknown>>;
 }): Promise<void> {
   const cfg = getFirebaseProjectConfig();
   const docPrefix = `projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents`;
   const listingPath = `${docPrefix}/${params.collectionName}/${params.listingId}`;
   const txPath = `${docPrefix}/paymentTransactions/${params.transactionId}`;
 
+  const safeTitle = (params.listingTitle || '').trim().slice(0, 160) || (params.section === 'pisos' ? 'Piso en alquiler' : 'Local en Guía');
+  const safeBusinessName = (params.businessName || '').trim().slice(0, 120);
+  const safeTaxCountry = (params.taxCountry || '').trim().toUpperCase().slice(0, 8);
+
   const txFields: Record<string, Record<string, unknown>> = {
     id: { stringValue: params.transactionId },
     userId: { stringValue: params.uid },
     section: { stringValue: params.section },
     listingId: { stringValue: params.listingId },
-    listingTitle: { stringValue: params.listingTitle },
+    listingTitle: { stringValue: safeTitle },
     amountEur: toFirestoreNumber(params.amountEur),
     currency: { stringValue: 'EUR' },
     paymentStatus: { stringValue: 'succeeded' },
@@ -541,69 +956,173 @@ async function commitPaidListingTransaction(params: {
     gatewayTransactionId: { stringValue: params.gatewayTransactionId },
     tokenDigest: { stringValue: params.tokenDigest },
   };
-  if (params.businessName) {
-    txFields.businessName = { stringValue: params.businessName };
+  if (safeBusinessName) {
+    txFields.businessName = { stringValue: safeBusinessName };
   }
-  if (typeof params.subtotalEur === 'number') {
+  if (typeof params.subtotalEur === 'number' && Number.isFinite(params.subtotalEur) && params.subtotalEur >= 0 && params.subtotalEur <= 9999) {
     txFields.subtotalEur = toFirestoreNumber(roundEur(params.subtotalEur));
   }
-  if (typeof params.taxAmountEur === 'number') {
+  if (typeof params.taxAmountEur === 'number' && Number.isFinite(params.taxAmountEur) && params.taxAmountEur >= 0 && params.taxAmountEur <= 9999) {
     txFields.taxAmountEur = toFirestoreNumber(roundEur(params.taxAmountEur));
   }
-  if (params.taxBehavior) {
+  if (params.taxBehavior === 'inclusive' || params.taxBehavior === 'exclusive') {
     txFields.taxBehavior = { stringValue: params.taxBehavior };
   }
-  if (typeof params.taxRatePercent === 'number') {
+  if (typeof params.taxRatePercent === 'number' && Number.isFinite(params.taxRatePercent) && params.taxRatePercent >= 0 && params.taxRatePercent <= 100) {
     txFields.taxRatePercent = toFirestoreNumber(Math.round(params.taxRatePercent * 100) / 100);
   }
-  if (params.taxCountry) {
-    txFields.taxCountry = { stringValue: params.taxCountry.slice(0, 8) };
+  if (safeTaxCountry.length >= 2 && safeTaxCountry.length <= 8) {
+    txFields.taxCountry = { stringValue: safeTaxCountry };
   }
-  if (params.stripeCalculationId) {
-    txFields.stripeCalculationId = { stringValue: params.stripeCalculationId.slice(0, 128) };
+  if (params.stripeCalculationId && params.stripeCalculationId.trim()) {
+    txFields.stripeCalculationId = { stringValue: params.stripeCalculationId.trim().slice(0, 128) };
   }
 
-  const commitBody = {
-    writes: [
+  const txWrite: Record<string, unknown> = {
+    currentDocument: { exists: false },
+    update: {
+      name: txPath,
+      fields: txFields,
+    },
+    updateTransforms: [
       {
-        currentDocument: { exists: false },
-        update: {
-          name: txPath,
-          fields: txFields,
-        },
-        updateTransforms: [
-          {
-            fieldPath: 'createdAt',
-            setToServerValue: 'REQUEST_TIME',
-          },
-        ],
-      },
-      {
-        currentDocument: { exists: true },
-        update: {
-          name: listingPath,
-          fields: {
-            status: { stringValue: 'active' },
-            paymentTransactionId: { stringValue: params.transactionId },
-            paidAmountEur: toFirestoreNumber(params.amountEur),
-          },
-        },
-        updateMask: {
-          fieldPaths: ['status', 'paymentTransactionId', 'paidAmountEur'],
-        },
-        updateTransforms: [
-          {
-            fieldPath: 'paidAt',
-            setToServerValue: 'REQUEST_TIME',
-          },
-          {
-            fieldPath: 'updatedAt',
-            setToServerValue: 'REQUEST_TIME',
-          },
-        ],
+        fieldPath: 'createdAt',
+        setToServerValue: 'REQUEST_TIME',
       },
     ],
   };
+
+  const listingWrite: Record<string, unknown> = {
+    currentDocument: { exists: true },
+    update: {
+      name: listingPath,
+      fields: {
+        status: { stringValue: 'active' },
+        paymentTransactionId: { stringValue: params.transactionId },
+        paidAmountEur: toFirestoreNumber(params.amountEur),
+      },
+    },
+    updateMask: {
+      fieldPaths: ['status', 'paymentTransactionId', 'paidAmountEur'],
+    },
+    updateTransforms: [
+      {
+        fieldPath: 'paidAt',
+        setToServerValue: 'REQUEST_TIME',
+      },
+      {
+        fieldPath: 'updatedAt',
+        setToServerValue: 'REQUEST_TIME',
+      },
+    ],
+  };
+
+  const commitBody = {
+    writes: [txWrite, listingWrite],
+  };
+
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    const txRef = adminDb.collection('paymentTransactions').doc(params.transactionId);
+    const listingRef = adminDb.collection(params.collectionName).doc(params.listingId);
+    const notifId = `mn-paid-${params.section}-${params.listingId}-${Date.now()}`.slice(0, 120);
+    const notifRef = adminDb.collection('moderatorNotifications').doc(notifId);
+
+    const adminTxDoc: Record<string, unknown> = {
+      id: params.transactionId,
+      userId: params.uid,
+      section: params.section,
+      listingId: params.listingId,
+      listingTitle: safeTitle,
+      amountEur: params.amountEur,
+      currency: 'EUR',
+      paymentStatus: 'succeeded',
+      paymentMethod: params.paymentMethod,
+      environment: params.environment,
+      gateway: params.gateway,
+      gatewayTransactionId: params.gatewayTransactionId,
+      tokenDigest: params.tokenDigest,
+      createdAt: FieldValue.serverTimestamp(),
+    };
+    if (safeBusinessName) {
+      adminTxDoc.businessName = safeBusinessName;
+    }
+    if (typeof params.subtotalEur === 'number' && Number.isFinite(params.subtotalEur) && params.subtotalEur >= 0 && params.subtotalEur <= 9999) {
+      adminTxDoc.subtotalEur = roundEur(params.subtotalEur);
+    }
+    if (typeof params.taxAmountEur === 'number' && Number.isFinite(params.taxAmountEur) && params.taxAmountEur >= 0 && params.taxAmountEur <= 9999) {
+      adminTxDoc.taxAmountEur = roundEur(params.taxAmountEur);
+    }
+    if (params.taxBehavior === 'inclusive' || params.taxBehavior === 'exclusive') {
+      adminTxDoc.taxBehavior = params.taxBehavior;
+    }
+    if (typeof params.taxRatePercent === 'number' && Number.isFinite(params.taxRatePercent) && params.taxRatePercent >= 0 && params.taxRatePercent <= 100) {
+      adminTxDoc.taxRatePercent = Math.round(params.taxRatePercent * 100) / 100;
+    }
+    if (safeTaxCountry.length >= 2 && safeTaxCountry.length <= 8) {
+      adminTxDoc.taxCountry = safeTaxCountry;
+    }
+    if (params.stripeCalculationId && params.stripeCalculationId.trim()) {
+      adminTxDoc.stripeCalculationId = params.stripeCalculationId.trim().slice(0, 128);
+    }
+
+    const sectionLabel = params.section === 'pisos' ? 'Pisos' : 'Guía Estudiantil';
+    const notifDoc = buildAdminModeratorNotificationDoc({
+      notificationId: notifId,
+      type: 'publication_paid',
+      section: params.section,
+      targetId: params.listingId,
+      targetTitle: safeTitle,
+      actorUid: params.uid,
+      businessName: safeBusinessName,
+      amountEur: params.amountEur,
+      targetStatus: 'active',
+      message: `${safeBusinessName || 'Un empresario'} ha pagado ${params.amountEur.toFixed(2)} € y publicado «${safeTitle}» en ${sectionLabel}.`,
+    });
+
+    await adminDb.runTransaction(async (tx) => {
+      const [existingTxSnap, existingListingSnap] = await Promise.all([
+        tx.get(txRef),
+        tx.get(listingRef),
+      ]);
+      if (!existingListingSnap.exists) {
+        throw Object.assign(new Error('El anuncio borrador no existe en la base de datos.'), {
+          statusCode: 404,
+        });
+      }
+      const data = existingListingSnap.data() || {};
+      if (data.userId !== params.uid) {
+        throw Object.assign(new Error('No eres el propietario de este anuncio.'), {
+          statusCode: 403,
+        });
+      }
+      if (data.authorRole !== 'business') {
+        throw Object.assign(new Error('Solo las cuentas de empresario requieren pago para publicar.'), {
+          statusCode: 403,
+        });
+      }
+      if (data.status === 'active') {
+        return;
+      }
+      if (data.status !== 'pendiente_pago') {
+        throw Object.assign(new Error('La publicación no está en estado pendiente de pago.'), {
+          statusCode: 400,
+        });
+      }
+      if (!existingTxSnap.exists) {
+        tx.set(txRef, adminTxDoc);
+      }
+      tx.update(listingRef, {
+        status: 'active',
+        paymentTransactionId: params.transactionId,
+        paidAmountEur: params.amountEur,
+        paidAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(notifRef, notifDoc);
+    });
+    return;
+  }
 
   const commitUrl = `${getFirestoreBaseUrl()}:commit`;
   const res = await fetch(commitUrl, {
@@ -617,15 +1136,106 @@ async function commitPaidListingTransaction(params: {
 
   if (!res.ok) {
     const errText = await res.text();
-    console.error('Firestore atomic payment commit failed:', res.status, errText);
+    const ruleIssues = diagnoseCommitRuleFailure({
+      collectionName: params.collectionName,
+      listingId: params.listingId,
+      uid: params.uid,
+      rawFields: params.rawFields,
+      txFields,
+      amountEur: params.amountEur,
+      projectId: cfg.projectId,
+      firestoreDatabaseId: cfg.firestoreDatabaseId,
+    });
+    let userDiag = 'user=unfetched';
+    let feesDiag = 'fees=unfetched';
+    let probesDiag = 'probes=skipped';
+    try {
+      const [uRes, fRes] = await Promise.all([
+        fetch(`${getFirestoreBaseUrl()}/users/${encodeURIComponent(params.uid)}`, {
+          headers: { Authorization: `Bearer ${params.idToken}` },
+        }),
+        fetch(`${getFirestoreBaseUrl()}/appSettings/publicationFees`, {
+          headers: { Authorization: `Bearer ${params.idToken}` },
+        }),
+      ]);
+      if (uRes.ok) {
+        const uJson = (await uRes.json()) as { fields?: Record<string, Record<string, unknown>> };
+        const uf = uJson.fields || {};
+        userDiag = `user(status=${uRes.status},role=${getFirestoreStr(uf.role) ?? 'missing'},isBanned=${String(uf.isBanned?.booleanValue ?? 'missing')})`;
+      } else {
+        userDiag = `user(status=${uRes.status})`;
+      }
+      if (fRes.ok) {
+        const fJson = (await fRes.json()) as { fields?: Record<string, Record<string, unknown>> };
+        const ff = fJson.fields || {};
+        feesDiag = `fees(status=${fRes.status},pisos=${getFirestoreNum(ff.precio_publicacion_pisos) ?? 'missing'},guia=${getFirestoreNum(ff.precio_publicacion_guia) ?? 'missing'})`;
+      } else {
+        feesDiag = `fees(status=${fRes.status})`;
+      }
+    } catch {
+      // ignore diag fetch error
+    }
+
+    if (res.status === 403) {
+      // Guaranteed-failing verify precondition on the caller's own user doc prevents any accidental partial write.
+      // Note: because paymentTransactions allow create and housing/spots allow update have mutual getAfter checks,
+      // solo probes are expected to return 403 without their counterpart; branch1Probe checks base isValidHousing/isValidSpot.
+      const rollbackVerify: Record<string, unknown> = {
+        verify: `${docPrefix}/users/${params.uid}`,
+        currentDocument: { updateTime: '1970-01-01T00:00:00Z' },
+      };
+      const branch1NoOpWrite: Record<string, unknown> = {
+        currentDocument: { exists: true },
+        update: {
+          name: listingPath,
+          fields: {},
+        },
+        updateMask: {
+          fieldPaths: [],
+        },
+        updateTransforms: [
+          {
+            fieldPath: 'updatedAt',
+            setToServerValue: 'REQUEST_TIME',
+          },
+        ],
+      };
+      const [txOnlyRes, listingOnlyRes, branch1Res] = await Promise.all([
+        runNonMutatingCommitProbe({
+          commitUrl,
+          idToken: params.idToken,
+          writes: [txWrite, rollbackVerify],
+        }),
+        runNonMutatingCommitProbe({
+          commitUrl,
+          idToken: params.idToken,
+          writes: [listingWrite, rollbackVerify],
+        }),
+        runNonMutatingCommitProbe({
+          commitUrl,
+          idToken: params.idToken,
+          writes: [branch1NoOpWrite, rollbackVerify],
+        }),
+      ]);
+      probesDiag = `txOnly=${txOnlyRes} | listingOnly=${listingOnlyRes} | branch1NoOp=${branch1Res}`;
+    }
+
+    const existingSummary = summarizeFirestoreFieldsNoPii(params.rawFields);
+    const txSummary = summarizeFirestoreFieldsNoPii(txFields);
+
+    const adminDiag = getAdminStatusDiag();
+    const diag = `admin=${adminDiag}, section=${params.section}, type=${params.listingType || 'n/a'}, role=${
+      params.authorRole || 'n/a'
+    }, prevStatus=${params.previousStatus || 'n/a'}, amountEur=${params.amountEur}, db=${
+      cfg.firestoreDatabaseId
+    }, ${userDiag}, ${feesDiag}, ruleCheck=[${ruleIssues.join(', ')}], probes=[${probesDiag}], existingShape=[${existingSummary}], txShape=[${txSummary}]`;
+    console.error('Firestore atomic payment commit failed:', res.status, diag, errText);
     throw Object.assign(new Error('No se pudo activar la publicación tras validar el pago.'), {
       statusCode: res.status === 403 ? 403 : 500,
-      details: `Firestore :commit HTTP ${res.status}: ${errText.slice(0, 260)}`,
+      details: `Firestore :commit HTTP ${res.status} (${diag}): ${errText.slice(0, 260)}`,
     });
   }
 }
-
-const ALLOWED_PAID_HOUSING_ROLES = new Set(['student', 'client', 'business', 'moderator']);
 
 async function verifyAuthenticatedPaidListing(params: {
   req: ApiRequest;
@@ -644,6 +1254,7 @@ async function verifyAuthenticatedPaidListing(params: {
     status: string;
     title: string;
     businessName: string;
+    rawFields: Record<string, Record<string, unknown>>;
   };
   authoritativeAmountEur: number;
   amountCents: number;
@@ -693,31 +1304,11 @@ async function verifyAuthenticatedPaidListing(params: {
     });
   }
 
-  if (section === 'guia') {
-    if (listing.authorRole !== 'business') {
-      throw Object.assign(new Error('Solo las cuentas de empresario requieren pago en Guía.'), {
-        statusCode: 400,
-        details: `authorRole=${listing.authorRole}`,
-      });
-    }
-  } else {
-    const validRole = ALLOWED_PAID_HOUSING_ROLES.has(listing.authorRole);
-    const isPaidOffering = listing.type === 'offering' || listing.authorRole === 'business';
-    if (!validRole) {
-      throw Object.assign(new Error('Rol de publicación inválido.'), {
-        statusCode: 400,
-        details: `authorRole=${listing.authorRole}`,
-      });
-    }
-    if (!isPaidOffering) {
-      throw Object.assign(
-        new Error('Los anuncios de búsqueda de habitación son gratuitos y no requieren pago.'),
-        {
-          statusCode: 400,
-          details: `type=${listing.type}, authorRole=${listing.authorRole}`,
-        }
-      );
-    }
+  if (listing.authorRole !== 'business') {
+    throw Object.assign(new Error('Solo las cuentas de empresario requieren pago.'), {
+      statusCode: 400,
+      details: `authorRole=${listing.authorRole}`,
+    });
   }
 
   return {
@@ -1062,6 +1653,10 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
       gateway: 'stripe',
       gatewayTransactionId: pi.id,
       tokenDigest,
+      listingType: ctx.listing.type,
+      authorRole: ctx.listing.authorRole,
+      previousStatus: ctx.listing.status,
+      rawFields: ctx.listing.rawFields,
     });
 
     sendJson(res, 200, {

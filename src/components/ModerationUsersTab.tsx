@@ -13,9 +13,12 @@ import {
 } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, query } from 'firebase/firestore';
 import {
+  EXPIRY_SWEEP_INTERVAL_MS,
   extractPresenceTimestampMillis,
+  isPresenceDocOnline,
   PRESENCE_COLLECTION,
-  PRESENCE_TTL_MS,
+  summarizeOnlinePresence,
+  type NormalizedPresenceDoc,
 } from '../hooks/useOnlineUsers';
 import { db } from '../lib/firebase';
 import {
@@ -31,9 +34,7 @@ import type {
 } from '../types/unilife';
 import { RankBadge } from './RankBadge';
 
-interface LivePresenceRecord extends PresenceSession {
-  lastSeenMs: number;
-}
+type LivePresenceRecord = NormalizedPresenceDoc;
 
 interface ModerationUsersTabProps {
   currentUser: User;
@@ -98,7 +99,7 @@ export function ModerationUsersTab({
   onNotify,
 }: ModerationUsersTabProps) {
   const [liveUsers, setLiveUsers] = useState<UserProfile[]>(initialUsers);
-  const [presenceByUid, setPresenceByUid] = useState<Record<string, LivePresenceRecord>>({});
+  const [presenceDocs, setPresenceDocs] = useState<LivePresenceRecord[]>([]);
   const [emailsByUid, setEmailsByUid] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -129,25 +130,27 @@ export function ModerationUsersTab({
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
-        const nextMap: Record<string, LivePresenceRecord> = {};
+        const nextDocs: LivePresenceRecord[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data({ serverTimestamps: 'estimate' }) as Partial<PresenceSession>;
-          const key = typeof data.uid === 'string' && data.uid ? data.uid : docSnap.id;
-          if (key.startsWith('guest_')) return;
+          const isGuest = docSnap.id.startsWith('guest_');
+          const key = !isGuest && typeof data.uid === 'string' && data.uid ? data.uid : docSnap.id;
           const lastSeenMs = extractPresenceTimestampMillis(
             data.lastSeen,
             docSnap.metadata.hasPendingWrites
           );
-          nextMap[key] = {
-            uid: key,
+          nextDocs.push({
+            docId: docSnap.id,
+            uid: isGuest ? undefined : key,
             displayName: typeof data.displayName === 'string' ? data.displayName : undefined,
-            role: data.role || 'student',
+            role: data.role || (isGuest ? 'guest' : 'student'),
             isOnline: data.isOnline === true,
             lastSeen: data.lastSeen,
             lastSeenMs,
-          };
+            isGuest,
+          });
         });
-        setPresenceByUid(nextMap);
+        setPresenceDocs(nextDocs);
         setNowMs(Date.now());
       },
       (err) => {
@@ -200,29 +203,30 @@ export function ModerationUsersTab({
     };
   }, [isModerator, userUidsKey]);
 
-  // 4. Reactive 15s clock tick so relative times & 2-min online status stay fresh
+  // 4. Reactive clock tick synced with Header so relative times & online TTL expire together
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 15_000);
+    }, EXPIRY_SWEEP_INTERVAL_MS);
     return () => {
       window.clearInterval(timer);
     };
   }, []);
 
-  const isUserOnline = (uid: string): boolean => {
-    const p = presenceByUid[uid];
-    if (!p || !p.isOnline || !p.lastSeenMs) return false;
-    return nowMs - p.lastSeenMs < PRESENCE_TTL_MS;
-  };
+  const presenceSummary = useMemo(
+    () => summarizeOnlinePresence(presenceDocs, nowMs),
+    [presenceDocs, nowMs]
+  );
+  const presenceByUid = presenceSummary.latestByUid;
+
+  const isUserOnline = (uid: string): boolean => isPresenceDocOnline(presenceByUid[uid], nowMs);
 
   const onlineRegisteredCount = useMemo(() => {
     let count = 0;
     for (const u of liveUsers) {
-      if (isUserOnline(u.uid)) count += 1;
+      if (isPresenceDocOnline(presenceByUid[u.uid], nowMs)) count += 1;
     }
     return count;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveUsers, presenceByUid, nowMs]);
 
   const filteredAndSortedUsers = useMemo(() => {
@@ -298,12 +302,20 @@ export function ModerationUsersTab({
               <span>Total registrados: {liveUsers.length}</span>
             </span>
 
-            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-bold tabular-nums">
+            <span
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/12 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-bold tabular-nums"
+              title={`Registrados en línea: ${presenceSummary.registeredOnline} · Invitados en línea: ${presenceSummary.guestOnline} · Total: ${presenceSummary.totalOnline}`}
+            >
               <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22c55e] opacity-75" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
               </span>
-              <span>En línea ahora: {onlineRegisteredCount}</span>
+              <span>
+                En línea ahora: {onlineRegisteredCount}
+                {presenceSummary.guestOnline > 0
+                  ? ` (+${presenceSummary.guestOnline} inv. · ${presenceSummary.totalOnline} total)`
+                  : ''}
+              </span>
             </span>
 
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold">

@@ -122,57 +122,57 @@ export function renderAvatarThumb(req: ThumbRenderRequest): string | null {
     const { camera } = ctx;
     switch (req.category) {
       case 'hair':
-        camera.position.set(0.28, 2.04, 1.46);
-        camera.lookAt(0, 1.97, 0.02);
+        camera.position.set(0.22, 2.02, 0.94);
+        camera.lookAt(0, 1.94, 0.01);
         break;
       case 'head':
-        camera.position.set(0.14, 1.93, 1.28);
-        camera.lookAt(0, 1.9, 0.05);
+        camera.position.set(0.12, 1.92, 0.84);
+        camera.lookAt(0, 1.89, 0.02);
         break;
       case 'eyes':
-        camera.position.set(0.0, 1.94, 0.72);
-        camera.lookAt(0, 1.942, 0.27);
+        camera.position.set(0.0, 1.91, 0.44);
+        camera.lookAt(0, 1.905, 0.14);
         break;
       case 'brows':
-        camera.position.set(0.0, 2.02, 0.92);
-        camera.lookAt(0, 2.01, 0.25);
+        camera.position.set(0.0, 1.96, 0.52);
+        camera.lookAt(0, 1.945, 0.14);
         break;
       case 'mouth':
-        camera.position.set(0.0, 1.78, 0.88);
-        camera.lookAt(0, 1.78, 0.25);
+        camera.position.set(0.0, 1.815, 0.48);
+        camera.lookAt(0, 1.812, 0.14);
         break;
       case 'beard':
-        camera.position.set(0.12, 1.84, 1.15);
-        camera.lookAt(0, 1.82, 0.1);
+        camera.position.set(0.1, 1.83, 0.72);
+        camera.lookAt(0, 1.82, 0.04);
         break;
       case 'top':
-        camera.position.set(0.22, 1.28, 1.25);
-        camera.lookAt(0, 1.22, 0);
+        camera.position.set(0.22, 1.38, 1.12);
+        camera.lookAt(0, 1.33, 0);
         break;
       case 'pants':
-        camera.position.set(0.24, 0.65, 1.42);
-        camera.lookAt(0, 0.6, 0);
+        camera.position.set(0.24, 0.68, 1.36);
+        camera.lookAt(0, 0.64, 0);
         break;
       case 'shoes':
-        camera.position.set(0.52, 0.32, 0.7);
-        camera.lookAt(0.1, 0.15, 0.06);
+        camera.position.set(0.46, 0.28, 0.62);
+        camera.lookAt(0.09, 0.15, 0.04);
         break;
       case 'accessory': {
         const acc = req.patch.accesoriosIds?.[0];
         if (acc === 'pulsera_fiesta' || acc === 'pulsera_neon') {
-          camera.position.set(0.46, 0.96, 0.72);
-          camera.lookAt(0.22, 0.92, 0);
+          camera.position.set(0.42, 1.08, 0.62);
+          camera.lookAt(0.21, 1.04, 0);
         } else if (acc === 'pendientes_aro' || acc === 'pendientes_estrella') {
-          camera.position.set(-0.82, 1.86, 0.76);
-          camera.lookAt(-0.28, 1.83, 0);
+          camera.position.set(-0.56, 1.85, 0.46);
+          camera.lookAt(-0.14, 1.83, 0);
         } else {
-          camera.position.set(0.22, 1.97, 1.38);
-          camera.lookAt(0, 1.95, 0.05);
+          camera.position.set(0.18, 1.96, 0.88);
+          camera.lookAt(0, 1.92, 0.02);
         }
         break;
       }
       case 'body':
-        camera.position.set(0.26, 1.25, 2.25);
+        camera.position.set(0.26, 1.24, 2.2);
         camera.lookAt(0, 1.12, 0);
         break;
     }

@@ -68,6 +68,7 @@ import {
 } from '../services/firestoreService';
 import type { CustomExamDatesMap } from '../lib/examCatalog2627';
 import { AcademicGradesCard } from './AcademicGradesCard';
+import { AccountSecurityCard } from './AccountSecurityCard';
 import { AvatarStudioModal } from './AvatarStudio';
 import { useOptionalAvatar } from '../context/AvatarContext';
 import { Avatar3DCanvas } from './avatar3d/Avatar3DCanvas';
@@ -132,6 +133,7 @@ interface PerfilSectionProps {
   userAvatarConfig?: AvatarConfig;
   unlockedGestures?: GestoDesbloqueado[];
   onAvatarPointsUpdated?: (newBalance: number, unlockedId: AvatarGestureId) => void;
+  onLockBiometric?: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -166,6 +168,7 @@ export function PerfilSection({
   userAvatarConfig,
   unlockedGestures = [],
   onAvatarPointsUpdated,
+  onLockBiometric,
   onNotify,
 }: PerfilSectionProps) {
   const avatarCtx = useOptionalAvatar();
@@ -693,6 +696,12 @@ export function PerfilSection({
             </div>
           )}
         </div>
+
+        <AccountSecurityCard
+          user={user}
+          onLockNow={onLockBiometric}
+          onNotify={onNotify}
+        />
       </section>
     );
   }
@@ -1281,6 +1290,14 @@ export function PerfilSection({
               {saving ? 'Guardando...' : 'Guardar perfil y hábitos'}
             </button>
           </form>
+
+          {isOwnProfile && (
+            <AccountSecurityCard
+              user={user}
+              onLockNow={onLockBiometric}
+              onNotify={onNotify}
+            />
+          )}
 
           {/* Graduation / Unsubscribe Card */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

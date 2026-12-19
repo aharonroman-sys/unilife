@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -12,6 +13,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Building2,
+  CheckCircle2,
   Compass,
   GraduationCap,
   Home,
@@ -60,6 +62,7 @@ export function AuthModal({
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [registerRole, setRegisterRole] = useState<'student' | 'business' | null>(null);
   const [showEmailLogin, setShowEmailLogin] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
 
   // Student fields
   const [name, setName] = useState('');
@@ -77,6 +80,7 @@ export function AuthModal({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [studentEmailError, setStudentEmailError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,7 +88,9 @@ export function AuthModal({
       setMode(initialMode);
       setRegisterRole(null);
       setShowEmailLogin(false);
+      setShowForgotPassword(false);
       setErrorMsg(null);
+      setResetSentMsg(null);
       setStudentEmailError(null);
     }
   }, [isOpen, initialMode]);
@@ -254,13 +260,74 @@ export function AuthModal({
       }
       onClose();
     } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
       const raw = err instanceof Error ? err.message : String(err);
-      if (raw.includes('operation-not-allowed')) {
+      if (code === 'auth/operation-not-allowed' || raw.includes('operation-not-allowed')) {
         setErrorMsg(
           'El acceso por correo/contraseña aún no está activado en Firebase Console (Authentication → Sign-in method). Usa el botón de Google o actívalo en la consola.'
         );
+      } else if (
+        mode === 'login' &&
+        (code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/user-not-found')
+      ) {
+        setErrorMsg('Correo o contraseña incorrectos.');
+      } else if (code === 'auth/invalid-email') {
+        setErrorMsg('El correo electrónico no tiene un formato válido.');
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg('Demasiados intentos seguidos. Espera unos minutos o restablece tu contraseña.');
+      } else if (code === 'auth/network-request-failed') {
+        setErrorMsg('Sin conexión. Revisa tu red e inténtalo de nuevo.');
       } else {
         setErrorMsg(raw);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim();
+    const neutralMessage =
+      'Si existe una cuenta asociada a ese correo, te hemos enviado un enlace para restablecer tu contraseña. Revisa tu bandeja de entrada y spam.';
+
+    setErrorMsg(null);
+    setResetSentMsg(null);
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg('Introduce un correo electrónico válido para enviarte el enlace.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      setResetSentMsg(neutralMessage);
+    } catch (err: unknown) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      // Never reveal whether the email address exists
+      if (code === 'auth/user-not-found') {
+        setResetSentMsg(neutralMessage);
+      } else if (code === 'auth/invalid-email') {
+        setErrorMsg('El correo electrónico no tiene un formato válido.');
+      } else if (code === 'auth/too-many-requests') {
+        setErrorMsg('Demasiadas solicitudes. Espera unos minutos antes de volver a intentarlo.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setErrorMsg(
+          'El restablecimiento por correo no está habilitado en Firebase Console. Si entras con Google, gestiona tu contraseña desde Google.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setErrorMsg('Sin conexión. Revisa tu red e inténtalo de nuevo.');
+      } else {
+        setErrorMsg('No se pudo procesar la solicitud ahora. Inténtalo de nuevo en unos minutos.');
       }
     } finally {
       setBusy(false);
@@ -281,7 +348,9 @@ export function AuthModal({
             type="button"
             onClick={() => {
               setMode('login');
+              setShowForgotPassword(false);
               setErrorMsg(null);
+              setResetSentMsg(null);
               setStudentEmailError(null);
             }}
             className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
@@ -295,7 +364,9 @@ export function AuthModal({
             onClick={() => {
               setMode('register');
               setRegisterRole(null);
+              setShowForgotPassword(false);
               setErrorMsg(null);
+              setResetSentMsg(null);
               setStudentEmailError(null);
             }}
             className={`flex-1 py-2 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer ${
@@ -310,6 +381,13 @@ export function AuthModal({
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {resetSentMsg && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-start gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{resetSentMsg}</span>
           </div>
         )}
 
@@ -338,14 +416,19 @@ export function AuthModal({
             <div className="border-t border-slate-100 pt-3">
               <button
                 type="button"
-                onClick={() => setShowEmailLogin(!showEmailLogin)}
+                onClick={() => {
+                  setShowEmailLogin(!showEmailLogin);
+                  setShowForgotPassword(false);
+                  setErrorMsg(null);
+                  setResetSentMsg(null);
+                }}
                 className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Mail className="w-3.5 h-3.5" />
                 <span>{showEmailLogin ? 'Ocultar acceso con correo' : 'O entrar con correo y contraseña'}</span>
               </button>
 
-              {showEmailLogin && (
+              {showEmailLogin && !showForgotPassword && (
                 <form onSubmit={handleEmailSubmit} className="mt-3 space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -361,9 +444,22 @@ export function AuthModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Contraseña
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Contraseña
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotPassword(true);
+                          setErrorMsg(null);
+                          setResetSentMsg(null);
+                        }}
+                        className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                      >
+                        ¿Olvidaste tu contraseña?
+                      </button>
+                    </div>
                     <input
                       type="password"
                       required
@@ -380,6 +476,48 @@ export function AuthModal({
                     className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
                     {busy ? 'Entrando...' : 'Entrar con correo'}
+                  </button>
+                </form>
+              )}
+
+              {showEmailLogin && showForgotPassword && (
+                <form onSubmit={handlePasswordReset} className="mt-3 space-y-3">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Escribe tu correo electrónico y te enviaremos un enlace para restablecer tu
+                    contraseña. Si entras con Google, tu contraseña se gestiona desde tu cuenta de
+                    Google.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Correo electrónico
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="tu@correo.com"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    {busy ? 'Enviando...' : 'Enviar enlace de restablecimiento'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowForgotPassword(false);
+                      setErrorMsg(null);
+                      setResetSentMsg(null);
+                    }}
+                    className="w-full py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Volver a iniciar sesión</span>
                   </button>
                 </form>
               )}

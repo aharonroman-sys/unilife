@@ -70,6 +70,9 @@ import type {
   Meetup,
   MeetupAttendee,
   MeetupCategory,
+  ModeratorNotification,
+  ModeratorNotificationSection,
+  ModeratorNotificationType,
   ModerationReport,
   NoClassNotice,
   NoteType,
@@ -1130,6 +1133,112 @@ export function subscribeUserPenaltyHistory(
   );
 }
 
+function getModNotificationMillis(n: ModeratorNotification): number {
+  const ts = n.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /(\d{13})/.exec(n.id);
+  return match ? Number(match[1]) : 0;
+}
+
+function buildModeratorNotificationData(params: {
+  id: string;
+  type: ModeratorNotificationType;
+  section: ModeratorNotificationSection;
+  targetId: string;
+  targetTitle: string;
+  actorUid: string;
+  businessName?: string;
+  amountEur?: number;
+  targetStatus: ModeratorNotification['targetStatus'];
+  message: string;
+}): Record<string, unknown> {
+  const fallbackTitle =
+    params.section === 'pisos'
+      ? 'Piso en alquiler'
+      : params.section === 'guia'
+      ? 'Local en Guía Estudiantil'
+      : 'Fiesta universitaria';
+  const docData: Record<string, unknown> = {
+    id: params.id,
+    type: params.type,
+    section: params.section,
+    targetId: params.targetId,
+    targetTitle: (params.targetTitle || '').trim().slice(0, 160) || fallbackTitle,
+    actorUid: params.actorUid,
+    targetStatus: params.targetStatus,
+    message: params.message.trim().slice(0, 300),
+    read: false,
+    createdAt: serverTimestamp(),
+  };
+  const cleanBiz = (params.businessName || '').trim().slice(0, 120);
+  if (cleanBiz) {
+    docData.businessName = cleanBiz;
+  }
+  if (typeof params.amountEur === 'number' && Number.isFinite(params.amountEur)) {
+    docData.amountEur = Math.round(Math.max(0, Math.min(9999, params.amountEur)) * 100) / 100;
+  }
+  return docData;
+}
+
+export function subscribeModeratorNotifications(
+  onData: (items: ModeratorNotification[]) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'moderatorNotifications'),
+    (snapshot) => {
+      const items: ModeratorNotification[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as ModeratorNotification;
+        items.push({ ...data, id: data.id || d.id });
+      });
+      items.sort((a, b) => getModNotificationMillis(b) - getModNotificationMillis(a));
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'moderatorNotifications');
+    }
+  );
+}
+
+export async function markModeratorNotificationRead(
+  notificationId: string,
+  read = true
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'moderatorNotifications', notificationId), {
+      read,
+      readAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `moderatorNotifications/${notificationId}`);
+  }
+}
+
+export async function markAllModeratorNotificationsRead(notificationIds: string[]): Promise<void> {
+  if (notificationIds.length === 0) return;
+  const batch = writeBatch(db);
+  for (const id of notificationIds.slice(0, 200)) {
+    batch.update(doc(db, 'moderatorNotifications', id), {
+      read: true,
+      readAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'moderatorNotifications');
+  }
+}
+
+export async function deleteModeratorNotification(notificationId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'moderatorNotifications', notificationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `moderatorNotifications/${notificationId}`);
+  }
+}
+
 export function subscribePublicCollection<T>(
   colName: string,
   isModerator: boolean,
@@ -1258,7 +1367,7 @@ export async function createHousingListing(payload: {
 }): Promise<string> {
   const isUpdate = Boolean(payload.existingDraftId);
   const id = payload.existingDraftId || `h-${Date.now()}`;
-  const requiresPayment = payload.authorRole === 'business' || payload.type === 'offering';
+  const isBusiness = payload.authorRole === 'business';
   const batch = writeBatch(db);
   const commonFields: Record<string, unknown> = {
     type: payload.type,
@@ -1332,7 +1441,7 @@ export async function createHousingListing(payload: {
       id,
       userId: payload.userId,
       authorRole: payload.authorRole || 'student',
-      status: requiresPayment ? 'pendiente_pago' : 'active',
+      status: isBusiness ? 'pendiente_pago' : 'active',
       createdAt: serverTimestamp(),
     };
     batch.set(doc(db, 'housing', id), listingDoc);
@@ -1342,11 +1451,30 @@ export async function createHousingListing(payload: {
       instagram: payload.instagram.trim().replace(/^@/, '').slice(0, 60),
       updatedAt: serverTimestamp(),
     });
+    if (isBusiness) {
+      const notifId = `mn-req-pisos-${id}`.slice(0, 120);
+      const displayTitle = (payload.title?.trim() || payload.barrio.trim() || 'Piso en alquiler').slice(0, 120);
+      const bizLabel = (payload.businessName?.trim() || payload.name.trim() || 'Un empresario').slice(0, 80);
+      batch.set(
+        doc(db, 'moderatorNotifications', notifId),
+        buildModeratorNotificationData({
+          id: notifId,
+          type: 'publication_request',
+          section: 'pisos',
+          targetId: id,
+          targetTitle: displayTitle,
+          actorUid: payload.userId,
+          businessName: bizLabel,
+          targetStatus: 'pendiente_pago',
+          message: `${bizLabel} ha creado una solicitud de pago en Pisos: «${displayTitle}» (pendiente de pago).`,
+        })
+      );
+    }
   }
 
   try {
     await batch.commit();
-    if (!requiresPayment && !isUpdate) {
+    if (!isBusiness && !isUpdate) {
       await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
     }
     return id;
@@ -2045,8 +2173,29 @@ export async function createSpot(payload: {
       if (payload.authorFaculty?.trim()) {
         spotData.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
       }
-      await setDoc(doc(db, 'spots', id), spotData);
-      if (!isBusiness) {
+      if (isBusiness) {
+        const batch = writeBatch(db);
+        const notifId = `mn-req-guia-${id}`.slice(0, 120);
+        const displayTitle = (payload.name.trim() || 'Local en Guía').slice(0, 120);
+        const bizLabel = (payload.businessName?.trim() || payload.author.trim() || 'Un empresario').slice(0, 80);
+        batch.set(doc(db, 'spots', id), spotData);
+        batch.set(
+          doc(db, 'moderatorNotifications', notifId),
+          buildModeratorNotificationData({
+            id: notifId,
+            type: 'publication_request',
+            section: 'guia',
+            targetId: id,
+            targetTitle: displayTitle,
+            actorUid: payload.userId,
+            businessName: bizLabel,
+            targetStatus: 'pendiente_pago',
+            message: `${bizLabel} ha creado una solicitud de pago en Guía: «${displayTitle}» (pendiente de pago).`,
+          })
+        );
+        await batch.commit();
+      } else {
+        await setDoc(doc(db, 'spots', id), spotData);
         await awardUserCredits(payload.userId, CREDIT_REWARDS.spot);
       }
     }
@@ -2413,7 +2562,12 @@ export async function moderateBusinessSubmission(
   colName: 'housing' | 'spots',
   id: string,
   decision: 'approved' | 'rejected',
-  rejectionReason?: string
+  rejectionReason?: string,
+  meta?: {
+    moderatorUid?: string;
+    targetTitle?: string;
+    businessName?: string;
+  }
 ): Promise<void> {
   const patch: Record<string, unknown> = {
     status: decision,
@@ -2425,7 +2579,33 @@ export async function moderateBusinessSubmission(
     patch.rejectionReason = deleteField();
   }
   try {
-    await updateDoc(doc(db, colName, id), patch);
+    if (meta?.moderatorUid) {
+      const batch = writeBatch(db);
+      const section: ModeratorNotificationSection = colName === 'housing' ? 'pisos' : 'guia';
+      const notifId = `mn-${decision === 'approved' ? 'ok' : 'rej'}-${section}-${id}-${Date.now()}`.slice(0, 120);
+      const label = (meta.targetTitle || id).slice(0, 120);
+      batch.update(doc(db, colName, id), patch);
+      batch.set(
+        doc(db, 'moderatorNotifications', notifId),
+        buildModeratorNotificationData({
+          id: notifId,
+          type: decision === 'approved' ? 'publication_approved' : 'publication_rejected',
+          section,
+          targetId: id,
+          targetTitle: label,
+          actorUid: meta.moderatorUid,
+          businessName: meta.businessName,
+          targetStatus: decision,
+          message:
+            decision === 'approved'
+              ? `Solicitud aprobada en ${section === 'pisos' ? 'Pisos' : 'Guía'}: «${label}».`
+              : `Solicitud rechazada en ${section === 'pisos' ? 'Pisos' : 'Guía'}: «${label}».`,
+        })
+      );
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, colName, id), patch);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `${colName}/${id}`);
   }
@@ -4391,7 +4571,30 @@ export async function createFiestaUniversitaria(payload: {
   }
 
   try {
-    await setDoc(doc(db, 'fiestasUniversitarias', id), docData);
+    if (!isModerator) {
+      const batch = writeBatch(db);
+      const notifId = `mn-req-fiestas-${id}`.slice(0, 120);
+      const bizLabel = (payload.creadorNombre?.trim() || cleanDiscoteca).slice(0, 80);
+      batch.set(doc(db, 'fiestasUniversitarias', id), docData);
+      batch.set(
+        doc(db, 'moderatorNotifications', notifId),
+        buildModeratorNotificationData({
+          id: notifId,
+          type: 'publication_request',
+          section: 'fiestas',
+          targetId: id,
+          targetTitle: cleanTitulo,
+          actorUid: payload.creadorId,
+          businessName: bizLabel,
+          amountEur: tasaAplicada,
+          targetStatus: 'pendiente_revision',
+          message: `${bizLabel} ha enviado la fiesta «${cleanTitulo}» a revisión (${tasaAplicada.toFixed(2)} €).`,
+        })
+      );
+      await batch.commit();
+    } else {
+      await setDoc(doc(db, 'fiestasUniversitarias', id), docData);
+    }
     return { id, estado };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `fiestasUniversitarias/${id}`);
@@ -4403,6 +4606,9 @@ export async function moderateFiestaUniversitaria(params: {
   action: 'aprobar' | 'rechazar' | 'ocultar' | 'republicar';
   tasaAplicada?: number;
   motivoRechazo?: string;
+  moderatorUid?: string;
+  targetTitle?: string;
+  businessName?: string;
 }): Promise<void> {
   const docRef = doc(db, 'fiestasUniversitarias', params.fiestaId);
   const patch: Record<string, unknown> = {
@@ -4427,7 +4633,46 @@ export async function moderateFiestaUniversitaria(params: {
   }
 
   try {
-    await updateDoc(docRef, patch);
+    if (params.moderatorUid) {
+      const batch = writeBatch(db);
+      const label = (params.targetTitle || params.fiestaId).slice(0, 120);
+      const isApprove = params.action === 'aprobar' || params.action === 'republicar';
+      const notifId = `mn-${isApprove ? 'ok' : 'rej'}-fiestas-${params.fiestaId}-${Date.now()}`.slice(0, 120);
+      const targetStatus: ModeratorNotification['targetStatus'] =
+        params.action === 'aprobar'
+          ? 'aprobada_pendiente_pago'
+          : params.action === 'republicar'
+          ? 'publicada'
+          : 'rechazada';
+      const fee = sanitizeEurFee(params.tasaAplicada, 19.99);
+      const msg =
+        params.action === 'aprobar'
+          ? `Fiesta «${label}» aprobada (pago Stripe habilitado por ${fee.toFixed(2)} €).`
+          : params.action === 'republicar'
+          ? `Fiesta «${label}» republicada en Inicio.`
+          : params.action === 'ocultar'
+          ? `Fiesta «${label}» ocultada de Inicio.`
+          : `Fiesta «${label}» rechazada por moderación.`;
+      batch.update(docRef, patch);
+      batch.set(
+        doc(db, 'moderatorNotifications', notifId),
+        buildModeratorNotificationData({
+          id: notifId,
+          type: isApprove ? 'publication_approved' : 'publication_rejected',
+          section: 'fiestas',
+          targetId: params.fiestaId,
+          targetTitle: label,
+          actorUid: params.moderatorUid,
+          businessName: params.businessName,
+          amountEur: params.action === 'aprobar' ? fee : undefined,
+          targetStatus,
+          message: msg,
+        })
+      );
+      await batch.commit();
+    } else {
+      await updateDoc(docRef, patch);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `fiestasUniversitarias/${params.fiestaId}`);
   }
@@ -4497,6 +4742,10 @@ export interface FiestaCheckoutCreateResult {
   simulatedTest?: boolean;
   stripeNotConfigured?: boolean;
   canSimulateTest?: boolean;
+  paymentMode?: 'elements' | 'checkout';
+  paymentIntentId?: string;
+  clientSecret?: string;
+  currency?: string;
   mode?: 'TEST' | 'PRODUCTION';
   amountEur?: number;
   error?: string;
@@ -4504,6 +4753,8 @@ export interface FiestaCheckoutCreateResult {
 
 export async function createFiestaStripeCheckoutSession(payload: {
   fiestaId: string;
+  paymentMode?: 'elements' | 'checkout';
+  attemptKey?: string;
   simulateTestCheckout?: boolean;
 }): Promise<FiestaCheckoutCreateResult> {
   const currentUser = auth.currentUser;
@@ -4522,6 +4773,8 @@ export async function createFiestaStripeCheckoutSession(payload: {
     body: JSON.stringify({
       fiestaId: payload.fiestaId,
       origin,
+      ...(payload.paymentMode ? { paymentMode: payload.paymentMode } : {}),
+      ...(payload.attemptKey ? { attemptKey: payload.attemptKey } : {}),
       ...(payload.simulateTestCheckout ? { simulateTestCheckout: true } : {}),
     }),
   });
@@ -4536,7 +4789,7 @@ export async function createFiestaStripeCheckoutSession(payload: {
 
   if (!parsed) {
     throw new Error(
-      `Respuesta inesperada del servidor al iniciar Stripe Checkout (HTTP ${res.status}).`
+      `Respuesta inesperada del servidor al iniciar Stripe (HTTP ${res.status}).`
     );
   }
 
@@ -4553,7 +4806,8 @@ export async function createFiestaStripeCheckoutSession(payload: {
 
 export async function verifyFiestaStripeCheckout(payload: {
   fiestaId: string;
-  sessionId: string;
+  sessionId?: string;
+  paymentIntentId?: string;
 }): Promise<{
   success: true;
   fiestaId: string;
@@ -4570,7 +4824,7 @@ export async function verifyFiestaStripeCheckout(payload: {
   }>(
     '/api/payments/stripe/verify-fiesta-checkout',
     payload,
-    'No se pudo verificar la sesión de pago de Stripe.'
+    'No se pudo verificar el pago de Stripe.'
   );
   return data;
 }

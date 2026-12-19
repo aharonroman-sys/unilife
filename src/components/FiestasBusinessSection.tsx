@@ -1,5 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
+import {
+  Elements,
+  PaymentElement,
+  useElements,
+  useStripe,
+} from '@stripe/react-stripe-js';
+import { loadStripe, type Stripe as StripeJs } from '@stripe/stripe-js';
 import {
   AlertCircle,
   Calendar,
@@ -7,10 +14,12 @@ import {
   Clock,
   CreditCard,
   ExternalLink,
+  Lock,
   MapPin,
   MousePointerClick,
   PartyPopper,
   Send,
+  ShieldCheck,
   Sparkles,
   Ticket,
   Trash2,
@@ -21,13 +30,168 @@ import {
   createFiestaUniversitaria,
   deleteFiestaUniversitaria,
   getSafeExternalHref,
+  verifyFiestaStripeCheckout,
 } from '../services/firestoreService';
 import type {
   FiestaUniversitaria,
   PublicationFeesConfig,
   UserProfile,
 } from '../types/unilife';
+import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
+
+let cachedFiestaStripePromise: Promise<StripeJs | null> | null = null;
+let cachedFiestaStripePubKey = '';
+
+function getFiestaStripeJsPromise(): Promise<StripeJs | null> | null {
+  const pubKey = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '').trim();
+  if (!/^pk_(test|live)_[a-zA-Z0-9]+$/.test(pubKey)) return null;
+  if (cachedFiestaStripePromise && cachedFiestaStripePubKey === pubKey) {
+    return cachedFiestaStripePromise;
+  }
+  cachedFiestaStripePubKey = pubKey;
+  cachedFiestaStripePromise = loadStripe(pubKey);
+  return cachedFiestaStripePromise;
+}
+
+function formatFiestaEur(amount: number): string {
+  return new Intl.NumberFormat('es-ES', {
+    style: 'currency',
+    currency: 'EUR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+function translateFiestaStripeError(error: {
+  code?: string;
+  decline_code?: string;
+  message?: string;
+}): string {
+  const code = error.decline_code || error.code || '';
+  switch (code) {
+    case 'card_declined':
+      return 'Tu tarjeta ha sido rechazada. Prueba con otra tarjeta o verifica los datos.';
+    case 'insufficient_funds':
+      return 'Fondos insuficientes en la tarjeta.';
+    case 'expired_card':
+      return 'La tarjeta ha caducado. Usa una fecha de caducidad futura.';
+    case 'incorrect_cvc':
+      return 'El código de seguridad (CVC) no es correcto.';
+    case 'incorrect_number':
+    case 'invalid_number':
+      return 'El número de tarjeta no es válido.';
+    case 'incomplete_number':
+      return 'Introduce el número de tarjeta completo.';
+    case 'incomplete_expiry':
+      return 'Introduce la fecha de caducidad completa.';
+    case 'incomplete_cvc':
+      return 'Introduce el código CVC completo.';
+    case 'processing_error':
+      return 'Error temporal al procesar la tarjeta. Inténtalo de nuevo.';
+    default:
+      return error.message || 'No se pudo confirmar el pago con Stripe.';
+  }
+}
+
+interface FiestaStripePaymentFormProps {
+  fiestaId: string;
+  paymentIntentId: string;
+  amountEur: number;
+  processing: boolean;
+  setProcessing: (value: boolean) => void;
+  onError: (msg: string | null) => void;
+  onSuccess: () => void;
+}
+
+function FiestaStripePaymentForm({
+  fiestaId,
+  paymentIntentId,
+  amountEur,
+  processing,
+  setProcessing,
+  onError,
+  onSuccess,
+}: FiestaStripePaymentFormProps) {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [elementReady, setElementReady] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!stripe || !elements || processing) return;
+
+    onError(null);
+    setProcessing(true);
+
+    try {
+      const confirmResult = await stripe.confirmPayment({
+        elements,
+        confirmParams: {
+          return_url: window.location.origin,
+        },
+        redirect: 'if_required',
+      });
+
+      if (confirmResult.error) {
+        onError(translateFiestaStripeError(confirmResult.error));
+        return;
+      }
+
+      const confirmedIntent = confirmResult.paymentIntent;
+      if (!confirmedIntent || confirmedIntent.status !== 'succeeded') {
+        const statusText = confirmedIntent?.status || 'sin confirmar';
+        onError(
+          `El pago todavía no se ha completado (estado: ${statusText}). Tu fiesta sigue pendiente de pago.`
+        );
+        return;
+      }
+
+      await verifyFiestaStripeCheckout({
+        fiestaId,
+        paymentIntentId: confirmedIntent.id || paymentIntentId,
+      });
+
+      onSuccess();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'No se pudo verificar y publicar la fiesta tras el pago.';
+      onError(msg);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-3">
+        <PaymentElement
+          onReady={() => setElementReady(true)}
+          options={{
+            layout: 'tabs',
+          }}
+        />
+      </div>
+
+      <button
+        type="submit"
+        disabled={!stripe || !elements || !elementReady || processing}
+        className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+      >
+        <Lock className="w-4 h-4" />
+        <span>
+          {processing
+            ? 'Procesando y verificando pago...'
+            : !elementReady
+              ? 'Cargando formulario seguro de Stripe...'
+              : `Pagar ${formatFiestaEur(amountEur)} y Publicar`}
+        </span>
+      </button>
+    </form>
+  );
+}
 
 interface FiestasBusinessSectionProps {
   user: User | null;
@@ -68,9 +232,37 @@ export function FiestasBusinessSection({
   const [submitting, setSubmitting] = useState(false);
 
   const [payingFiestaId, setPayingFiestaId] = useState<string | null>(null);
-  const [testFallbackFiestaId, setTestFallbackFiestaId] = useState<string | null>(null);
   const [paymentErrorById, setPaymentErrorById] = useState<Record<string, string>>({});
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [checkoutModal, setCheckoutModal] = useState<{
+    fiesta: FiestaUniversitaria;
+    clientSecret: string;
+    paymentIntentId: string;
+    amountEur: number;
+    mode: 'TEST' | 'PRODUCTION';
+  } | null>(null);
+  const [modalProcessing, setModalProcessing] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [isDarkTheme, setIsDarkTheme] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const update = () => {
+      setIsDarkTheme(document.documentElement.classList.contains('dark'));
+    };
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  const stripePromise = useMemo(() => getFiestaStripeJsPromise(), []);
 
   const baseFee = Number(publicationFees?.precio_publicacion_fiesta ?? 19.99);
 
@@ -122,52 +314,57 @@ export function FiestasBusinessSection({
     }
   };
 
-  const handleStartStripeCheckout = async (fiesta: FiestaUniversitaria, simulateTest = false) => {
+  const handleStartStripeCheckout = async (fiesta: FiestaUniversitaria) => {
     if (!user) return;
     setPayingFiestaId(fiesta.id);
+    setModalError(null);
     setPaymentErrorById((prev) => {
       const next = { ...prev };
       delete next[fiesta.id];
       return next;
     });
     try {
+      const feeEur = Number(fiesta.tasaAplicada ?? baseFee);
+      if (feeEur > 0 && !stripePromise) {
+        const msg =
+          'Stripe Elements no está configurado en el cliente (falta VITE_STRIPE_PUBLISHABLE_KEY). La fiesta sigue pendiente de pago.';
+        setPaymentErrorById((prev) => ({ ...prev, [fiesta.id]: msg }));
+        onNotify(msg, 'error');
+        return;
+      }
+
+      const attemptKey = `${fiesta.id}_${Date.now()}`;
       const res = await createFiestaStripeCheckoutSession({
         fiestaId: fiesta.id,
-        simulateTestCheckout: simulateTest,
+        paymentMode: 'elements',
+        attemptKey,
       });
 
       if (res.stripeNotConfigured) {
-        if (res.canSimulateTest) {
-          setTestFallbackFiestaId(fiesta.id);
-          onNotify(
-            'Stripe no tiene clave secreta configurada. Puedes completar una simulación en modo TEST.',
-            'info'
-          );
-        } else {
-          const msg = res.error || 'Stripe no está configurado en el servidor.';
-          setPaymentErrorById((prev) => ({ ...prev, [fiesta.id]: msg }));
-          onNotify(msg, 'error');
-        }
+        const msg =
+          res.error ||
+          'Stripe no está configurado en el servidor. La fiesta sigue pendiente de pago.';
+        setPaymentErrorById((prev) => ({ ...prev, [fiesta.id]: msg }));
+        onNotify(msg, 'error');
         return;
       }
 
-      if (res.freeTariff || res.alreadyPublished || res.simulatedTest) {
-        setTestFallbackFiestaId(null);
-        onNotify(
-          res.simulatedTest
-            ? 'Pago simulado en modo TEST completado. ¡Tu fiesta ya está publicada en Inicio!'
-            : '¡Tu fiesta ya está publicada en Inicio!',
-          'success'
-        );
+      if (res.freeTariff || res.alreadyPublished) {
+        onNotify('¡Tu fiesta ya está publicada en Inicio!', 'success');
         return;
       }
 
-      if (res.url) {
-        window.location.href = res.url;
-        return;
+      if (!res.clientSecret || !res.paymentIntentId) {
+        throw new Error('Stripe no devolvió los datos necesarios para abrir el formulario de pago.');
       }
 
-      throw new Error('Stripe Checkout no devolvió una URL de pago válida.');
+      setCheckoutModal({
+        fiesta,
+        clientSecret: res.clientSecret,
+        paymentIntentId: res.paymentIntentId,
+        amountEur: typeof res.amountEur === 'number' ? res.amountEur : feeEur,
+        mode: res.mode === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo iniciar el pago con Stripe.';
       setPaymentErrorById((prev) => ({ ...prev, [fiesta.id]: msg }));
@@ -481,37 +678,19 @@ export function FiestasBusinessSection({
                           <button
                             type="button"
                             disabled={isPaying}
-                            onClick={() => void handleStartStripeCheckout(fiesta, false)}
+                            onClick={() => void handleStartStripeCheckout(fiesta)}
                             className="shrink-0 min-h-[42px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                           >
                             <CreditCard className="w-4 h-4" />
                             <span>
                               {isPaying
-                                ? 'Conectando con Stripe...'
+                                ? 'Preparando pago seguro...'
                                 : feeEur === 0
                                   ? 'Activar publicación gratuita (0,00 €)'
                                   : `Pagar Tasa con Stripe (${feeEur.toFixed(2)} €) para Publicar`}
                             </span>
                           </button>
                         </div>
-
-                        {testFallbackFiestaId === fiesta.id && (
-                          <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <p className="text-xs text-amber-900">
-                              <strong>Entorno de Pruebas (TEST):</strong> No hay clave{' '}
-                              <code className="font-mono">STRIPE_SECRET_KEY</code> activa en el
-                              servidor. Puedes simular el pago para probar la publicación automática.
-                            </p>
-                            <button
-                              type="button"
-                              disabled={isPaying}
-                              onClick={() => void handleStartStripeCheckout(fiesta, true)}
-                              className="shrink-0 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
-                            >
-                              Simular pago Stripe (Modo TEST)
-                            </button>
-                          </div>
-                        )}
 
                         {paymentErr && (
                           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2">
@@ -552,6 +731,120 @@ export function FiestasBusinessSection({
           )}
         </div>
       </div>
+
+      {/* In-app Stripe Elements Modal (no iframe redirect) */}
+      <Modal
+        isOpen={Boolean(checkoutModal)}
+        onClose={() => {
+          if (modalProcessing) return;
+          setCheckoutModal(null);
+          setModalError(null);
+        }}
+        title="Pagar promoción de fiesta"
+        maxWidthClass="max-w-lg"
+        dismissible={!modalProcessing}
+        dark={isDarkTheme}
+      >
+        {checkoutModal && stripePromise && (
+          <div className="p-4 sm:p-5 space-y-4">
+            <div
+              className={`rounded-2xl border p-4 space-y-2 ${
+                isDarkTheme
+                  ? 'border-white/15 bg-white/5'
+                  : 'border-slate-200 bg-slate-50'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className={`text-xs font-semibold ${isDarkTheme ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Fiesta aprobada
+                  </p>
+                  <p className={`font-display font-bold truncate ${isDarkTheme ? 'text-white' : 'text-slate-900'}`}>
+                    {checkoutModal.fiesta.titulo}
+                  </p>
+                  <p className={`text-xs ${isDarkTheme ? 'text-slate-300' : 'text-slate-600'}`}>
+                    {checkoutModal.fiesta.discoteca}
+                  </p>
+                </div>
+                {checkoutModal.mode === 'TEST' && (
+                  <span className="shrink-0 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold">
+                    Modo TEST (pruebas)
+                  </span>
+                )}
+              </div>
+              <div
+                className={`pt-2 border-t flex items-center justify-between text-sm ${
+                  isDarkTheme ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <span className={`font-medium ${isDarkTheme ? 'text-slate-300' : 'text-slate-600'}`}>
+                  Tarifa de promoción (IVA incl.)
+                </span>
+                <span
+                  className={`font-display font-extrabold tabular-nums ${
+                    isDarkTheme ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  {formatFiestaEur(checkoutModal.amountEur)}
+                </span>
+              </div>
+            </div>
+
+            {modalError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{modalError}</span>
+              </div>
+            )}
+
+            <Elements
+              key={checkoutModal.clientSecret}
+              stripe={stripePromise}
+              options={{
+                clientSecret: checkoutModal.clientSecret,
+                locale: 'es',
+                appearance: {
+                  theme: isDarkTheme ? 'night' : 'stripe',
+                  variables: {
+                    colorPrimary: '#2563EB',
+                    borderRadius: '10px',
+                  },
+                },
+              }}
+            >
+              <FiestaStripePaymentForm
+                fiestaId={checkoutModal.fiesta.id}
+                paymentIntentId={checkoutModal.paymentIntentId}
+                amountEur={checkoutModal.amountEur}
+                processing={modalProcessing}
+                setProcessing={setModalProcessing}
+                onError={(msg) => {
+                  setModalError(msg);
+                  if (msg) {
+                    setPaymentErrorById((prev) => ({
+                      ...prev,
+                      [checkoutModal.fiesta.id]: msg,
+                    }));
+                  }
+                }}
+                onSuccess={() => {
+                  setCheckoutModal(null);
+                  setModalError(null);
+                  onNotify(
+                    '¡Pago verificado en Stripe! Tu fiesta ya está publicada en Inicio.',
+                    'success'
+                  );
+                }}
+              />
+            </Elements>
+
+            <div className={`flex items-center justify-center gap-1.5 text-[11px] ${isDarkTheme ? 'text-slate-400' : 'text-slate-500'}`}>
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Pago cifrado con Stripe · Se activa al confirmar en servidor</span>
+            </div>
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }

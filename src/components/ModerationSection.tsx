@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Bell,
   Building2,
   Calendar,
   CalendarOff,
@@ -47,10 +48,13 @@ import {
   deleteCollaborationProposal,
   deleteContentItem,
   deleteFiestaUniversitaria,
+  deleteModeratorNotification,
   deleteModerationReport,
   deleteNoClassNotice,
   getLocalTodayISODate,
   getSafeExternalHref,
+  markAllModeratorNotificationsRead,
+  markModeratorNotificationRead,
   moderateBusinessSubmission,
   moderateFiestaUniversitaria,
   resolveModerationReport,
@@ -73,6 +77,7 @@ import type {
   LeaderboardEntry,
   LocalSpot,
   Meetup,
+  ModeratorNotification,
   ModerationReport,
   NoClassNotice,
   PaymentTransaction,
@@ -114,6 +119,7 @@ interface ModerationSectionProps {
   noClassNotices?: NoClassNotice[];
   publicationFees?: PublicationFeesConfig;
   paymentTransactions?: PaymentTransaction[];
+  moderatorNotifications?: ModeratorNotification[];
   fiestas?: FiestaUniversitaria[];
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
@@ -130,6 +136,7 @@ interface ModerationSectionProps {
 }
 
 type ModTab =
+  | 'notifications'
   | 'reports'
   | 'polls'
   | 'fiestas'
@@ -173,6 +180,7 @@ export function ModerationSection({
   noClassNotices = [],
   publicationFees = DEFAULT_PUBLICATION_FEES,
   paymentTransactions = [],
+  moderatorNotifications = [],
   fiestas = [],
   users,
   leaderboard,
@@ -397,6 +405,29 @@ export function ModerationSection({
     return list;
   }, [housing, spots]);
 
+  const awaitingPaymentBusinessRequests = useMemo(() => {
+    const list: Array<
+      | { kind: 'housing'; key: string; item: HousingListing }
+      | { kind: 'spots'; key: string; item: LocalSpot }
+    > = [];
+    for (const h of housing) {
+      if (!h.isSeedPreview && h.status === 'pendiente_pago') {
+        list.push({ kind: 'housing', key: `housing:${h.id}`, item: h });
+      }
+    }
+    for (const s of spots) {
+      if (!s.isSeedPreview && s.status === 'pendiente_pago') {
+        list.push({ kind: 'spots', key: `spots:${s.id}`, item: s });
+      }
+    }
+    return list;
+  }, [housing, spots]);
+
+  const unreadModNotificationsCount = useMemo(
+    () => moderatorNotifications.filter((n) => !n.read).length,
+    [moderatorNotifications]
+  );
+
   const reviewedBusinessRequests = useMemo(() => {
     const list: Array<
       | { kind: 'housing'; key: string; item: HousingListing }
@@ -578,8 +609,9 @@ export function ModerationSection({
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5 sm:mb-6">
         {[
           { label: 'Reportes pendientes', value: pendingReports.length, highlight: pendingReports.length > 0 },
+          { label: 'Notificaciones sin leer', value: unreadModNotificationsCount, highlight: unreadModNotificationsCount > 0 },
           { label: 'Fiestas por revisar', value: fiestasAnalytics.pending.length, highlight: fiestasAnalytics.pending.length > 0 },
-          { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length, highlight: pendingBusinessRequests.length > 0 },
+          { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length, highlight: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length > 0 },
           { label: 'Usuarios registrados', value: users.length, highlight: false },
           { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
           { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
@@ -1030,6 +1062,11 @@ export function ModerationSection({
         <div className="flex items-center gap-1 min-w-max">
           {(
             [
+              {
+                id: 'notifications',
+                label: 'Notificaciones',
+                badge: unreadModNotificationsCount,
+              },
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
               ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
               {
@@ -1040,7 +1077,7 @@ export function ModerationSection({
               {
                 id: 'business-requests',
                 label: 'Solicitudes de Empresarios',
-                badge: pendingBusinessRequests.length,
+                badge: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length,
               },
               { id: 'content', label: `Contenido (${unifiedContent.length})` },
               { id: 'users', label: `Usuarios registrados (${users.length})` },
@@ -1372,6 +1409,9 @@ export function ModerationSection({
                                   fiestaId: fiesta.id,
                                   action: 'aprobar',
                                   tasaAplicada: parsedFee,
+                                  moderatorUid: user.uid,
+                                  targetTitle: fiesta.titulo,
+                                  businessName: fiesta.creadorNombre || fiesta.discoteca,
                                 });
                                 onNotify(
                                   `Fiesta aprobada. Pago Stripe habilitado por ${parsedFee.toFixed(
@@ -1401,6 +1441,9 @@ export function ModerationSection({
                                     fiestaId: fiesta.id,
                                     action: 'rechazar',
                                     motivoRechazo: rejectVal,
+                                    moderatorUid: user.uid,
+                                    targetTitle: fiesta.titulo,
+                                    businessName: fiesta.creadorNombre || fiesta.discoteca,
                                   });
                                   onNotify('Solicitud rechazada', 'info');
                                 } catch {
@@ -1726,6 +1769,9 @@ export function ModerationSection({
                                     await moderateFiestaUniversitaria({
                                       fiestaId: f.id,
                                       action: isPublished ? 'ocultar' : 'republicar',
+                                      moderatorUid: user.uid,
+                                      targetTitle: f.titulo,
+                                      businessName: f.creadorNombre || f.discoteca,
                                     });
                                     onNotify(
                                       isPublished
@@ -1775,6 +1821,171 @@ export function ModerationSection({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 0: MODERATOR PUBLICATION NOTIFICATIONS */}
+      {tab === 'notifications' && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+                <Bell className="w-5 h-5 text-[#2563EB]" />
+              </div>
+              <div>
+                <h2 className="font-display font-bold text-base sm:text-lg text-slate-900">
+                  Notificaciones de Solicitudes de Publicación
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Avisos en tiempo real cuando un empresario solicita publicar en Pisos, Guía o
+                  Fiestas, y cuando una solicitud se aprueba, rechaza o queda pagada.
+                </p>
+              </div>
+            </div>
+            {unreadModNotificationsCount > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const unreadIds = moderatorNotifications.filter((n) => !n.read).map((n) => n.id);
+                    await markAllModeratorNotificationsRead(unreadIds);
+                    onNotify('Todas las notificaciones marcadas como leídas', 'info');
+                  } catch {
+                    onNotify('No se pudieron marcar las notificaciones', 'error');
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                Marcar todas como leídas ({unreadModNotificationsCount})
+              </button>
+            )}
+          </div>
+
+          {moderatorNotifications.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <Bell className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+              <p className="font-bold text-slate-900">Sin notificaciones todavía</p>
+              <p className="text-sm text-slate-500 mt-1">
+                Cuando un empresario cree un borrador de pago en Pisos o Guía o envíe una fiesta a
+                revisión, aparecerá aquí al instante.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {moderatorNotifications.map((notif) => {
+                const ts = notif.createdAt as { toMillis?: () => number; seconds?: number } | undefined;
+                const ms =
+                  ts && typeof ts.toMillis === 'function'
+                    ? ts.toMillis()
+                    : ts && typeof ts.seconds === 'number'
+                    ? ts.seconds * 1000
+                    : 0;
+                const dateLabel = ms
+                  ? new Date(ms).toLocaleString('es-ES', {
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Reciente';
+                const sectionLabel =
+                  notif.section === 'pisos'
+                    ? 'Pisos'
+                    : notif.section === 'guia'
+                    ? 'Guía'
+                    : 'Fiestas';
+                const badgeClass =
+                  notif.type === 'publication_paid'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : notif.type === 'publication_rejected'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : notif.type === 'publication_approved'
+                    ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200';
+                const typeLabel =
+                  notif.type === 'publication_paid'
+                    ? 'Pagada y publicada'
+                    : notif.type === 'publication_rejected'
+                    ? 'Rechazada'
+                    : notif.type === 'publication_approved'
+                    ? 'Aprobada'
+                    : 'Nueva solicitud';
+
+                return (
+                  <div
+                    key={notif.id}
+                    className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      notif.read
+                        ? 'bg-white border-slate-200 opacity-80'
+                        : 'bg-blue-50/40 border-blue-200 shadow-xs'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                        {!notif.read && (
+                          <span className="w-2 h-2 rounded-full bg-[#2563EB] shrink-0" />
+                        )}
+                        <span className={`px-2 py-0.5 rounded-md border ${badgeClass}`}>
+                          {typeLabel}
+                        </span>
+                        <span className="text-slate-600">{sectionLabel}</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="text-slate-500">{dateLabel}</span>
+                        {typeof notif.amountEur === 'number' && (
+                          <span className="text-emerald-700 font-bold tabular-nums">
+                            {notif.amountEur.toFixed(2)} €
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900">{notif.message}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab(notif.section === 'fiestas' ? 'fiestas' : 'business-requests');
+                          if (!notif.read) {
+                            void markModeratorNotificationRead(notif.id, true).catch(() => undefined);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {notif.section === 'fiestas' ? 'Ver en Fiestas' : 'Ver en Solicitudes'}
+                      </button>
+                      {!notif.read && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await markModeratorNotificationRead(notif.id, true);
+                            } catch {
+                              onNotify('No se pudo marcar como leída', 'error');
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Marcar leída
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await deleteModeratorNotification(notif.id);
+                          } catch {
+                            onNotify('No se pudo borrar la notificación', 'error');
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1915,6 +2126,73 @@ export function ModerationSection({
       {/* TAB 1B: BUSINESS REQUESTS PRE-MODERATION */}
       {tab === 'business-requests' && (
         <div className="space-y-5">
+          {awaitingPaymentBusinessRequests.length > 0 && (
+            <div className="bg-white rounded-2xl border border-amber-200 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-bold text-sm sm:text-base text-slate-900">
+                    Borradores de empresarios pendientes de pago ({awaitingPaymentBusinessRequests.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Anuncios de pago creados en Pisos y Guía que esperan confirmación de Stripe para
+                    activarse automáticamente.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2.5">
+                {awaitingPaymentBusinessRequests.map((req) => {
+                  const isHousing = req.kind === 'housing';
+                  const title = isHousing
+                    ? req.item.title || `${req.item.barrio} · ${req.item.budget}€/mes`
+                    : req.item.name;
+                  const bizName =
+                    req.item.businessName || (isHousing ? req.item.name : req.item.author) || 'Empresario';
+                  const fee = isHousing
+                    ? publicationFees.precio_publicacion_pisos
+                    : publicationFees.precio_publicacion_guia;
+                  return (
+                    <div
+                      key={`await-${req.key}`}
+                      className="rounded-xl border border-amber-200/80 bg-amber-50/40 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">
+                            Pendiente de pago · {fee.toFixed(2)} €
+                          </span>
+                          <span className="font-semibold text-[#2563EB]">
+                            {isHousing ? 'Pisos' : 'Guía Estudiantil'}
+                          </span>
+                          <span className="text-slate-500">{bizName}</span>
+                        </div>
+                        <p className="font-bold text-slate-900 truncate">{title}</p>
+                        {(req.item.businessEmail || req.item.businessPhone) && (
+                          <p className="text-slate-500 truncate">
+                            {[req.item.businessEmail, req.item.businessPhone].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await deleteContentItem(req.kind, req.item.id);
+                            onNotify('Borrador eliminado', 'info');
+                          } catch {
+                            onNotify('No se pudo eliminar el borrador', 'error');
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold shrink-0 cursor-pointer"
+                      >
+                        Eliminar borrador
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {pendingBusinessRequests.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
               <Building2 className="w-9 h-9 text-emerald-500 mx-auto mb-2" />
@@ -2077,7 +2355,13 @@ export function ModerationSection({
                               await moderateBusinessSubmission(
                                 req.kind,
                                 req.item.id,
-                                'approved'
+                                'approved',
+                                undefined,
+                                {
+                                  moderatorUid: user.uid,
+                                  targetTitle: h ? h.title || h.barrio : s?.name,
+                                  businessName: bizName,
+                                }
                               );
                               onNotify('Solicitud aprobada y publicada en la web');
                             } catch {
@@ -2102,7 +2386,12 @@ export function ModerationSection({
                                 req.kind,
                                 req.item.id,
                                 'rejected',
-                                reasonVal
+                                reasonVal,
+                                {
+                                  moderatorUid: user.uid,
+                                  targetTitle: h ? h.title || h.barrio : s?.name,
+                                  businessName: bizName,
+                                }
                               );
                               onNotify('Solicitud rechazada', 'info');
                             } catch {

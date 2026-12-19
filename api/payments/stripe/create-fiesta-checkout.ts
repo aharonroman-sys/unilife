@@ -368,6 +368,61 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       appInfo: { name: 'UniLife Algeciras', url: 'https://unilife-rosy.vercel.app' },
     });
 
+    const paymentMode = body.paymentMode === 'elements' ? 'elements' : 'checkout';
+
+    if (paymentMode === 'elements') {
+      const rawAttempt =
+        typeof body.attemptKey === 'string'
+          ? body.attemptKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40)
+          : '';
+      const idempotencyKey = rawAttempt
+        ? `unilife_fiesta_pi_${uid}_${fiestaId}_${amountCents}_${rawAttempt}`
+        : undefined;
+
+      const paymentIntent = await stripe.paymentIntents.create(
+        {
+          amount: amountCents,
+          currency: 'eur',
+          automatic_payment_methods: { enabled: true },
+          description: `UniLife Algeciras - Promoción Fiesta Universitaria: ${titulo} (${discoteca}) · IVA incluido`,
+          metadata: {
+            tipo: 'fiesta_universitaria',
+            fiestaId,
+            creadorId: uid,
+            tasaEur: tasaAplicada.toFixed(2),
+            environment: mode,
+          },
+        },
+        idempotencyKey ? { idempotencyKey } : undefined
+      );
+
+      // Save pending PaymentIntent ID on draft document so owner/moderator can track it
+      await fetch(`${fiestaUrl}?updateMask.fieldPaths=stripeSessionId`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            stripeSessionId: { stringValue: paymentIntent.id },
+          },
+        }),
+      }).catch(() => undefined);
+
+      sendJson(res, 200, {
+        success: true,
+        paymentMode: 'elements',
+        fiestaId,
+        paymentIntentId: paymentIntent.id,
+        clientSecret: paymentIntent.client_secret,
+        amountEur: tasaAplicada,
+        currency: 'EUR',
+        mode,
+      });
+      return;
+    }
+
     const appOrigin = resolveSafeOrigin(req, body.origin);
     const successUrl = `${appOrigin}/?fiesta_checkout=success&fiestaId=${encodeURIComponent(
       fiestaId
@@ -418,6 +473,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     sendJson(res, 200, {
       success: true,
+      paymentMode: 'checkout',
       fiestaId,
       sessionId: session.id,
       url: session.url,

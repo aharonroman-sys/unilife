@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AvatarProvider } from './context/AvatarContext';
 import { AcademiaSection } from './components/AcademiaSection';
 import { AuthModal } from './components/AuthModal';
+import { BiometricLockOverlay } from './components/BiometricLockOverlay';
 import { ClasesSection } from './components/ClasesSection';
 import { FiestasBusinessSection } from './components/FiestasBusinessSection';
 import { GuiaSection } from './components/GuiaSection';
@@ -35,6 +36,13 @@ import {
   SEED_TUTORS,
 } from './data/campusData';
 import { auth, testConnection } from './lib/firebase';
+import {
+  clearBiometricSessionState,
+  getBiometricLockConfig,
+  setBiometricManualLock,
+  setBiometricSessionUnlocked,
+  shouldStartBiometricLocked,
+} from './lib/biometricLock';
 import { GOOGLE_MAPS_API_KEY } from './lib/maps';
 import { useOnlineUsers } from './hooks/useOnlineUsers';
 import {
@@ -65,6 +73,7 @@ import {
   subscribeFiestasUniversitarias,
   subscribeLeaderboard,
   subscribeMeetupAttendees,
+  subscribeModeratorNotifications,
   subscribePaymentTransactions,
   subscribePublicCollection,
   subscribePublicationFees,
@@ -98,6 +107,7 @@ import type {
   LocalSpot,
   Meetup,
   MeetupAttendee,
+  ModeratorNotification,
   ModerationReport,
   NavTab,
   NoClassNotice,
@@ -232,10 +242,16 @@ export default function App() {
   const [userAvatar, setUserAvatar] = useState<AvatarUsuario | null>(null);
   const [unlockedGestures, setUnlockedGestures] = useState<GestoDesbloqueado[]>([]);
   const [avatarsByUid, setAvatarsByUid] = useState<Record<string, AvatarUsuario>>({});
+  const [moderatorNotifications, setModeratorNotifications] = useState<ModeratorNotification[]>([]);
+  const [biometricLocked, setBiometricLocked] = useState(false);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
+  const shownModNotifIdsRef = useRef<Set<string>>(new Set());
+  const modNotifsLoadedRef = useRef<boolean>(false);
   const syncedSelfCreditsRef = useRef<string>('');
   const handledFiestaCheckoutRef = useRef<string | null>(null);
+  const hiddenAtRef = useRef<number | null>(null);
+  const prevAuthUidRef = useRef<string | null>(null);
 
   const openAuthModal = useCallback((mode: 'login' | 'register' = 'login') => {
     setAuthInitialMode(mode);
@@ -285,6 +301,15 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
+        const previousUid = prevAuthUidRef.current;
+        prevAuthUidRef.current = firebaseUser.uid;
+        // If user just signed in fresh via modal (not a cold session restore), keep unlocked;
+        // otherwise respect persisted local biometric lock state.
+        if (previousUid === null && shouldStartBiometricLocked(firebaseUser.uid)) {
+          setBiometricLocked(true);
+        } else {
+          setBiometricLocked(false);
+        }
         try {
           const res = await refreshProfile(firebaseUser);
           if (
@@ -304,6 +329,11 @@ export default function App() {
           }
         }
       } else {
+        if (prevAuthUidRef.current) {
+          clearBiometricSessionState(prevAuthUidRef.current);
+        }
+        prevAuthUidRef.current = null;
+        setBiometricLocked(false);
         setUserProfile(null);
         setUserPrivate(null);
         setIsModerator(false);
@@ -313,6 +343,31 @@ export default function App() {
     });
     return () => unsub();
   }, [notify, refreshProfile]);
+
+  // Re-lock active session if tab stays hidden > 2 minutes while biometric lock is enabled
+  useEffect(() => {
+    if (!user) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+        return;
+      }
+      const hiddenAt = hiddenAtRef.current;
+      hiddenAtRef.current = null;
+      if (!hiddenAt) return;
+      const cfg = getBiometricLockConfig(user.uid);
+      if (
+        cfg &&
+        cfg.rpId === window.location.hostname &&
+        Date.now() - hiddenAt > 2 * 60 * 1000
+      ) {
+        setBiometricManualLock(user.uid, true);
+        setBiometricLocked(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [user]);
 
   // Real-time Firestore subscriptions (open read-only catalog for visitors + live updates)
   useEffect(() => {
@@ -337,7 +392,25 @@ export default function App() {
       unsubs.push(subscribeAllUsers(setAllUsers));
       unsubs.push(subscribeAnonymousSuggestions(setAnonymousSuggestions));
       unsubs.push(subscribeCollaborations(setCollaborations));
+      unsubs.push(
+        subscribeModeratorNotifications((items) => {
+          setModeratorNotifications(items);
+          if (!modNotifsLoadedRef.current) {
+            modNotifsLoadedRef.current = true;
+            for (const item of items) shownModNotifIdsRef.current.add(item.id);
+            return;
+          }
+          for (const item of items) {
+            if (item.read || shownModNotifIdsRef.current.has(item.id)) continue;
+            shownModNotifIdsRef.current.add(item.id);
+            notify(item.message, item.type === 'publication_paid' ? 'success' : 'info');
+          }
+        })
+      );
     } else {
+      modNotifsLoadedRef.current = false;
+      shownModNotifIdsRef.current.clear();
+      setModeratorNotifications([]);
       setReports([]);
       setAllUsers([]);
       setAnonymousSuggestions([]);
@@ -928,10 +1001,11 @@ export default function App() {
   const pendingReportsCount = useMemo(
     () =>
       reports.filter((r) => r.status === 'pending').length +
-      liveHousing.filter((h) => h.status === 'pending').length +
-      liveSpots.filter((s) => s.status === 'pending').length +
-      liveFiestas.filter((f) => f.estado === 'pendiente_revision').length,
-    [reports, liveHousing, liveSpots, liveFiestas]
+      liveHousing.filter((h) => h.status === 'pending' || h.status === 'pendiente_pago').length +
+      liveSpots.filter((s) => s.status === 'pending' || s.status === 'pendiente_pago').length +
+      liveFiestas.filter((f) => f.estado === 'pendiente_revision').length +
+      moderatorNotifications.filter((n) => !n.read).length,
+    [reports, liveHousing, liveSpots, liveFiestas, moderatorNotifications]
   );
 
   const navigateLegalRoute = useCallback((route: LegalRoute) => {
@@ -1004,7 +1078,7 @@ export default function App() {
   const presenceDisplayName =
     userProfile?.businessName || userProfile?.name || user?.displayName || undefined;
 
-  const { onlineCount } = useOnlineUsers({
+  const { onlineCount, registeredOnlineCount, guestOnlineCount } = useOnlineUsers({
     user,
     authReady,
     role: presenceRole,
@@ -1046,6 +1120,8 @@ export default function App() {
         isBusinessUser={isBusinessUser}
         pendingReportsCount={pendingReportsCount}
         onlineCount={onlineCount}
+        registeredOnlineCount={registeredOnlineCount}
+        guestOnlineCount={guestOnlineCount}
         onOpenAuth={() => openAuthModal('login')}
         onOpenRegister={() => openAuthModal('register')}
       />
@@ -1267,6 +1343,11 @@ export default function App() {
               userAvatarConfig={effectiveAvatarConfig}
               unlockedGestures={unlockedGestures}
               onAvatarPointsUpdated={handleAvatarPointsUpdated}
+              onLockBiometric={() => {
+                if (!user) return;
+                setBiometricManualLock(user.uid, true);
+                setBiometricLocked(true);
+              }}
               onNotify={notify}
             />
           )}
@@ -1281,6 +1362,7 @@ export default function App() {
               noClassNotices={campusNotices}
               publicationFees={publicationFees}
               paymentTransactions={paymentTransactions}
+              moderatorNotifications={moderatorNotifications}
               fiestas={liveFiestas}
               users={allUsers}
               leaderboard={liveLeaderboard}
@@ -1347,12 +1429,32 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onOpenLegal={(route) => navigateLegalRoute(route)}
         onAuthCompleted={({ role }) => {
+          const currentUid = auth.currentUser?.uid;
+          if (currentUid) {
+            setBiometricSessionUnlocked(currentUid, true);
+          }
+          setBiometricLocked(false);
           if (role === 'business') {
             setActiveTab('pisos');
           }
         }}
         onNotify={notify}
       />
+
+      {user && biometricLocked && (
+        <BiometricLockOverlay
+          uid={user.uid}
+          accountLabel={user.email || userProfile?.name || user.displayName || 'Tu cuenta'}
+          onUnlocked={() => setBiometricLocked(false)}
+          onSignOutFallback={async () => {
+            clearBiometricSessionState(user.uid);
+            setBiometricLocked(false);
+            await signOut(auth).catch(() => undefined);
+            setAuthInitialMode('login');
+            setAuthModalOpen(true);
+          }}
+        />
+      )}
 
       <ProfileOnboardingModal
         isOpen={Boolean(

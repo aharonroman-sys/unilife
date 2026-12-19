@@ -20,6 +20,8 @@ interface HeaderProps {
   isBusinessUser: boolean;
   pendingReportsCount: number;
   onlineCount: number;
+  registeredOnlineCount?: number;
+  guestOnlineCount?: number;
   onOpenAuth: () => void;
   onOpenRegister?: () => void;
 }
@@ -40,14 +42,21 @@ export function Header({
   isBusinessUser,
   pendingReportsCount,
   onlineCount,
+  registeredOnlineCount,
+  guestOnlineCount,
   onOpenAuth,
   onOpenRegister,
 }: HeaderProps) {
-  const safeOnlineCount = Math.max(1, onlineCount);
-  const onlineFullLabel =
+  const safeOnlineCount = Math.max(0, onlineCount);
+  const breakdownSuffix =
+    typeof registeredOnlineCount === 'number' && typeof guestOnlineCount === 'number'
+      ? ` (${registeredOnlineCount} registrados · ${guestOnlineCount} invitados)`
+      : '';
+  const onlineShortLabel =
     safeOnlineCount === 1
       ? '1 persona conectada'
       : `${safeOnlineCount} personas conectadas`;
+  const onlineFullLabel = onlineShortLabel + breakdownSuffix;
   const navItems: { id: NavTab; label: string }[] = isBusinessUser
     ? [
         { id: 'pisos', label: 'Pisos' },
@@ -164,7 +173,7 @@ export function Header({
               <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
             </span>
             <span className="2xl:hidden">{safeOnlineCount} en línea</span>
-            <span className="hidden 2xl:inline">{onlineFullLabel}</span>
+            <span className="hidden 2xl:inline">{onlineShortLabel}</span>
           </div>
 
           {/* Dual Focus Toggle: Modo Study vs Modo Party (students/visitors only) */}

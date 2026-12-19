@@ -178,7 +178,7 @@ export function PisosSection({
     error: null,
   });
 
-  const requiresListingPayment = isBusinessUser || subTab === 'offering';
+  const requiresListingPayment = isBusinessUser;
   const pisosFeeEur =
     typeof paymentConfig.pisosFeeEur === 'number'
       ? paymentConfig.pisosFeeEur
@@ -539,7 +539,7 @@ export function PisosSection({
     }
 
     const effectiveType = isBusinessUser ? 'offering' : subTab;
-    const mustPayBeforePublish = isBusinessUser || effectiveType === 'offering';
+    const mustPayBeforePublish = isBusinessUser;
     const listingTitle = formTitle.trim() || `Piso en ${formBarrio} (${formBudget}€/mes)`;
 
     setSubmitting(true);
@@ -653,9 +653,7 @@ export function PisosSection({
       }
 
       if (effectiveType === 'offering') {
-        // Save as pendiente_pago draft (never active) so the server can create/confirm the PaymentIntent.
-        const createdOrUpdatedId = await createHousingListing({
-          existingDraftId: pendingDraftId || undefined,
+        await createHousingListing({
           type: 'offering',
           userId: user.uid,
           title: formTitle,
@@ -682,12 +680,8 @@ export function PisosSection({
           instagram: formInstagram,
         });
 
-        setPendingDraftId(createdOrUpdatedId);
-        setCheckoutTarget({
-          id: createdOrUpdatedId,
-          title: listingTitle,
-          isDraftSaved: true,
-        });
+        setModalOpen(false);
+        onNotify('Anuncio publicado en tiempo real');
         return;
       }
 
@@ -762,23 +756,14 @@ export function PisosSection({
         </button>
       </div>
 
-      {(() => {
-        const visibleSubmissions = isBusinessUser
-          ? mySubmissions
-          : mySubmissions.filter((sub) => sub.status === 'pendiente_pago');
-        if (visibleSubmissions.length === 0) return null;
-        return (
-          <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-[#2563EB]" />
-              <span>
-                {isBusinessUser
-                  ? `Tus anuncios de Pisos (${visibleSubmissions.length})`
-                  : `Habitaciones pendientes de pago (${visibleSubmissions.length})`}
-              </span>
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {visibleSubmissions.map((sub) => {
+      {isBusinessUser && mySubmissions.length > 0 && (
+        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Building2 className="w-4 h-4 text-[#2563EB]" />
+            <span>Tus anuncios de Pisos ({mySubmissions.length})</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {mySubmissions.map((sub) => {
               const isUnpaid = sub.status === 'pendiente_pago';
               const isPublished = sub.status === 'approved' || sub.status === 'active';
               const titleText = sub.title || `${sub.name} (${sub.barrio})`;
@@ -839,10 +824,9 @@ export function PisosSection({
                 </div>
               );
             })}
-            </div>
           </div>
-        );
-      })()}
+        </div>
+      )}
 
       {/* Segmented Switch + Sort */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
