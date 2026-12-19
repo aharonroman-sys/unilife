@@ -343,6 +343,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const listingFields = listingJson.fields || {};
     const ownerUid = parseFirestoreString(listingFields.userId);
     const authorRole = parseFirestoreString(listingFields.authorRole);
+    const listingType = parseFirestoreString(listingFields.type);
     const listingStatus = parseFirestoreString(listingFields.status);
     const businessName = parseFirestoreString(listingFields.businessName).slice(0, 120);
     const listingTitle = (
@@ -360,10 +361,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       });
       return;
     }
-    if (authorRole !== 'business') {
+    const allowedHousingRoles = new Set(['student', 'client', 'business', 'moderator']);
+    if (section === 'guia') {
+      if (authorRole !== 'business') {
+        sendJson(res, 400, {
+          success: false,
+          error: `Solo las cuentas de empresario requieren pago en Guía (authorRole=${authorRole}).`,
+        });
+        return;
+      }
+    } else if (
+      !allowedHousingRoles.has(authorRole) ||
+      (listingType !== 'offering' && authorRole !== 'business')
+    ) {
       sendJson(res, 400, {
         success: false,
-        error: `Solo las cuentas de empresario requieren pago (authorRole=${authorRole}).`,
+        error:
+          'Solo las publicaciones de habitación libre (offering) requieren pago en Pisos.',
       });
       return;
     }

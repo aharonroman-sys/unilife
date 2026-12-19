@@ -828,12 +828,21 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && (
           (isBusinessAccount()
+            && incoming().type == 'offering'
             && incoming().status == 'pendiente_pago'
             && incoming().get('authorRole', 'business') == 'business'
             && !('paymentTransactionId' in incoming())
             && !('paidAmountEur' in incoming())
             && !('paidAt' in incoming()))
           || (!isBusinessAccount()
+            && incoming().type == 'offering'
+            && incoming().status == 'pendiente_pago'
+            && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator']
+            && !('paymentTransactionId' in incoming())
+            && !('paidAmountEur' in incoming())
+            && !('paidAt' in incoming()))
+          || (!isBusinessAccount()
+            && incoming().type == 'seeking'
             && incoming().status == 'active'
             && incoming().get('authorRole', 'student') in ['student', 'client', 'moderator'])
         )
@@ -848,13 +857,16 @@ service cloud.firestore {
         && (
           (isOwner(existing().userId) && isNotBanned()
             && incoming().status == existing().status
+            && incoming().type == existing().type
             && incoming().get('authorRole', '') == existing().get('authorRole', '')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'name', 'age', 'faculty', 'authorFaculty', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'name', 'age', 'faculty', 'authorFaculty', 'businessName', 'businessEmail', 'businessPhone', 'schedule', 'conditions', 'budget', 'barrio', 'zoneTags', 'locationName', 'lat', 'lng', 'photo', 'bio', 'habits', 'updatedAt']))
           || (isOwner(existing().userId) && isNotBanned()
             && existing().status == 'pendiente_pago'
-            && existing().get('authorRole', '') == 'business'
+            && existing().type == 'offering'
+            && existing().get('authorRole', '') in ['student', 'client', 'business', 'moderator']
             && incoming().status == 'active'
-            && incoming().get('authorRole', '') == 'business'
+            && incoming().type == 'offering'
+            && incoming().get('authorRole', '') == existing().get('authorRole', '')
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentTransactionId', 'paidAmountEur', 'paidAt', 'updatedAt'])
             && incoming().paymentTransactionId is string
             && incoming().paidAmountEur == expectedPublicationFee('pisos')

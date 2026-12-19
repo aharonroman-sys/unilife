@@ -1258,7 +1258,7 @@ export async function createHousingListing(payload: {
 }): Promise<string> {
   const isUpdate = Boolean(payload.existingDraftId);
   const id = payload.existingDraftId || `h-${Date.now()}`;
-  const isBusiness = payload.authorRole === 'business';
+  const requiresPayment = payload.authorRole === 'business' || payload.type === 'offering';
   const batch = writeBatch(db);
   const commonFields: Record<string, unknown> = {
     type: payload.type,
@@ -1332,7 +1332,7 @@ export async function createHousingListing(payload: {
       id,
       userId: payload.userId,
       authorRole: payload.authorRole || 'student',
-      status: isBusiness ? 'pendiente_pago' : 'active',
+      status: requiresPayment ? 'pendiente_pago' : 'active',
       createdAt: serverTimestamp(),
     };
     batch.set(doc(db, 'housing', id), listingDoc);
@@ -1346,7 +1346,7 @@ export async function createHousingListing(payload: {
 
   try {
     await batch.commit();
-    if (!isBusiness && !isUpdate) {
+    if (!requiresPayment && !isUpdate) {
       await awardUserCredits(payload.userId, CREDIT_REWARDS.housing);
     }
     return id;

@@ -159,9 +159,82 @@ export function PisosSection({
   const [formConditions, setFormConditions] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [pendingDraftId, setPendingDraftId] = useState<string | null>(null);
-  const [checkoutTarget, setCheckoutTarget] = useState<{ id: string; title: string } | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<{
+    id: string;
+    title: string;
+    isDraftSaved: boolean;
+  } | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<{
+    loaded: boolean;
+    environment: 'TEST' | 'PRODUCTION';
+    stripeElementsReady: boolean;
+    pisosFeeEur: number | null;
+    error: string | null;
+  }>({
+    loaded: false,
+    environment: 'TEST',
+    stripeElementsReady: false,
+    pisosFeeEur: null,
+    error: null,
+  });
 
-  const pisosFeeEur = publicationFees.precio_publicacion_pisos;
+  const requiresListingPayment = isBusinessUser || subTab === 'offering';
+  const pisosFeeEur =
+    typeof paymentConfig.pisosFeeEur === 'number'
+      ? paymentConfig.pisosFeeEur
+      : publicationFees.precio_publicacion_pisos;
+  const hasClientStripePubKey = /^pk_(test|live)_[a-zA-Z0-9]+$/.test(
+    (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '').trim()
+  );
+  const isStripeCheckoutReady = Boolean(
+    paymentConfig.stripeElementsReady && hasClientStripePubKey
+  );
+
+  useEffect(() => {
+    if (!modalOpen || !requiresListingPayment) return;
+    let cancelled = false;
+    fetch('/api/payments/config')
+      .then(async (res) => {
+        const contentType = res.headers.get('content-type') || '';
+        const text = await res.text();
+        if (!contentType.includes('application/json') && /^\s*</.test(text)) {
+          throw new Error('Configuración de pagos no disponible.');
+        }
+        return JSON.parse(text) as {
+          environment?: string;
+          stripeElementsReady?: boolean;
+          fees?: { precio_publicacion_pisos?: number };
+        };
+      })
+      .then((cfg) => {
+        if (cancelled) return;
+        const fee = cfg.fees?.precio_publicacion_pisos;
+        setPaymentConfig({
+          loaded: true,
+          environment: cfg.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+          stripeElementsReady: Boolean(cfg.stripeElementsReady),
+          pisosFeeEur:
+            typeof fee === 'number' && Number.isFinite(fee) && fee >= 0
+              ? Math.round(fee * 100) / 100
+              : null,
+          error: null,
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPaymentConfig({
+          loaded: true,
+          environment: 'TEST',
+          stripeElementsReady: false,
+          pisosFeeEur: null,
+          error: 'No se pudo conectar con la pasarela de pago Stripe.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, requiresListingPayment]);
 
   const openPublishModal = () => {
     if (!user) {
@@ -464,36 +537,168 @@ export function PisosSection({
       onNotify('Escribe al menos 10 caracteres en la descripción', 'error');
       return;
     }
+
+    const effectiveType = isBusinessUser ? 'offering' : subTab;
+    const mustPayBeforePublish = isBusinessUser || effectiveType === 'offering';
+    const listingTitle = formTitle.trim() || `Piso en ${formBarrio} (${formBudget}€/mes)`;
+
     setSubmitting(true);
     try {
-      const effectiveType = isBusinessUser ? 'offering' : subTab;
-      const businessDisplayName = (
-        formName ||
-        userProfile?.businessName ||
-        userProfile?.name ||
-        user.displayName ||
-        'Propietario'
-      ).trim();
-      const createdOrUpdatedId = await createHousingListing({
-        existingDraftId: isBusinessUser ? pendingDraftId || undefined : undefined,
-        type: effectiveType,
-        userId: user.uid,
-        title: effectiveType === 'offering' ? formTitle : undefined,
-        name: isBusinessUser ? businessDisplayName : formName,
-        age: isBusinessUser ? 30 : formAge,
-        faculty: isBusinessUser ? 'Propietario / Inmobiliaria' : formFaculty,
-        authorFaculty: isBusinessUser ? undefined : userProfile?.faculty,
-        authorRole: isBusinessUser ? 'business' : userProfile?.role || 'student',
-        ...(isBusinessUser
-          ? {
-              businessName: businessDisplayName,
-              businessEmail:
-                formBusinessEmail.trim() || userProfile?.businessEmail || user.email || '',
-              businessPhone: formWhatsapp.trim() || userProfile?.businessPhone || '',
-              schedule: formSchedule.trim(),
-              conditions: formConditions.trim(),
+      if (mustPayBeforePublish) {
+        let cfgReady = isStripeCheckoutReady;
+        let cfgFee = pisosFeeEur;
+        let cfgLoaded = paymentConfig.loaded;
+
+        if (!cfgLoaded || !cfgReady) {
+          try {
+            const res = await fetch('/api/payments/config');
+            const contentType = res.headers.get('content-type') || '';
+            const text = await res.text();
+            if (!contentType.includes('application/json') && /^\s*</.test(text)) {
+              throw new Error('Respuesta no JSON desde /api/payments/config');
             }
-          : {}),
+            const cfg = JSON.parse(text) as {
+              environment?: string;
+              stripeElementsReady?: boolean;
+              fees?: { precio_publicacion_pisos?: number };
+            };
+            const serverFee = cfg.fees?.precio_publicacion_pisos;
+            cfgFee =
+              typeof serverFee === 'number' && Number.isFinite(serverFee) && serverFee >= 0
+                ? Math.round(serverFee * 100) / 100
+                : pisosFeeEur;
+            cfgReady = Boolean(cfg.stripeElementsReady && hasClientStripePubKey);
+            cfgLoaded = true;
+            setPaymentConfig({
+              loaded: true,
+              environment: cfg.environment === 'PRODUCTION' ? 'PRODUCTION' : 'TEST',
+              stripeElementsReady: Boolean(cfg.stripeElementsReady),
+              pisosFeeEur: cfgFee,
+              error: null,
+            });
+          } catch {
+            setPaymentConfig({
+              loaded: true,
+              environment: 'TEST',
+              stripeElementsReady: false,
+              pisosFeeEur: null,
+              error: 'No se pudo conectar con la pasarela de pago Stripe.',
+            });
+            onNotify(
+              'La pasarela de pago Stripe no está disponible. El anuncio no se ha publicado y tus datos siguen guardados.',
+              'error'
+            );
+            return;
+          }
+        }
+
+        if (cfgFee > 0 && !cfgReady) {
+          onNotify(
+            'Stripe no está configurado en este entorno. Por seguridad, el anuncio no se ha publicado de forma gratuita.',
+            'error'
+          );
+          return;
+        }
+      }
+
+      if (isBusinessUser) {
+        const businessDisplayName = (
+          formName ||
+          userProfile?.businessName ||
+          userProfile?.name ||
+          user.displayName ||
+          'Propietario'
+        ).trim();
+        const createdOrUpdatedId = await createHousingListing({
+          existingDraftId: pendingDraftId || undefined,
+          type: 'offering',
+          userId: user.uid,
+          title: formTitle,
+          name: businessDisplayName,
+          age: 30,
+          faculty: 'Propietario / Inmobiliaria',
+          authorRole: 'business',
+          businessName: businessDisplayName,
+          businessEmail:
+            formBusinessEmail.trim() || userProfile?.businessEmail || user.email || '',
+          businessPhone: formWhatsapp.trim() || userProfile?.businessPhone || '',
+          schedule: formSchedule.trim(),
+          conditions: formConditions.trim(),
+          budget: formBudget,
+          barrio: formBarrio,
+          zoneTags: formZoneTags,
+          locationName: formLocation?.locationName,
+          lat: formLocation?.lat,
+          lng: formLocation?.lng,
+          photo: formPhoto,
+          bio: formBio,
+          habits: {
+            ritmo: 'Horario comercial',
+            ambiente: 'Trato profesional',
+            orden: 'Normal',
+            otros: [],
+          },
+          whatsapp: formWhatsapp,
+          instagram: formInstagram,
+        });
+
+        // Keep form data & photos intact until Stripe confirms payment.
+        setPendingDraftId(createdOrUpdatedId);
+        setCheckoutTarget({
+          id: createdOrUpdatedId,
+          title: listingTitle,
+          isDraftSaved: true,
+        });
+        return;
+      }
+
+      if (effectiveType === 'offering') {
+        // Save as pendiente_pago draft (never active) so the server can create/confirm the PaymentIntent.
+        const createdOrUpdatedId = await createHousingListing({
+          existingDraftId: pendingDraftId || undefined,
+          type: 'offering',
+          userId: user.uid,
+          title: formTitle,
+          name: formName,
+          age: formAge,
+          faculty: formFaculty,
+          authorFaculty: userProfile?.faculty,
+          authorRole: userProfile?.role || 'student',
+          budget: formBudget,
+          barrio: formBarrio,
+          zoneTags: formZoneTags,
+          locationName: formLocation?.locationName,
+          lat: formLocation?.lat,
+          lng: formLocation?.lng,
+          photo: formPhoto,
+          bio: formBio,
+          habits: {
+            ritmo: formRitmo,
+            ambiente: formAmbiente,
+            orden: formOrden,
+            otros: formOtros,
+          },
+          whatsapp: formWhatsapp,
+          instagram: formInstagram,
+        });
+
+        setPendingDraftId(createdOrUpdatedId);
+        setCheckoutTarget({
+          id: createdOrUpdatedId,
+          title: listingTitle,
+          isDraftSaved: true,
+        });
+        return;
+      }
+
+      await createHousingListing({
+        type: 'seeking',
+        userId: user.uid,
+        name: formName,
+        age: formAge,
+        faculty: formFaculty,
+        authorFaculty: userProfile?.faculty,
+        authorRole: userProfile?.role || 'student',
         budget: formBudget,
         barrio: formBarrio,
         zoneTags: formZoneTags,
@@ -502,37 +707,21 @@ export function PisosSection({
         lng: formLocation?.lng,
         photo: formPhoto,
         bio: formBio,
-        habits: isBusinessUser
-          ? {
-              ritmo: 'Horario comercial',
-              ambiente: 'Trato profesional',
-              orden: 'Normal',
-              otros: [],
-            }
-          : {
-              ritmo: formRitmo,
-              ambiente: formAmbiente,
-              orden: formOrden,
-              otros: formOtros,
-            },
+        habits: {
+          ritmo: formRitmo,
+          ambiente: formAmbiente,
+          orden: formOrden,
+          otros: formOtros,
+        },
         whatsapp: formWhatsapp,
         instagram: formInstagram,
       });
 
-      if (isBusinessUser) {
-        // Keep form data & photos intact until Google Pay confirms!
-        setPendingDraftId(createdOrUpdatedId);
-        setCheckoutTarget({
-          id: createdOrUpdatedId,
-          title: formTitle.trim() || `Piso en ${formBarrio} (${formBudget}€/mes)`,
-        });
-      } else {
-        setModalOpen(false);
-        onNotify('Anuncio publicado en tiempo real');
-      }
+      setModalOpen(false);
+      onNotify('Anuncio publicado en tiempo real');
     } catch {
       onNotify(
-        isBusinessUser
+        mustPayBeforePublish
           ? 'No se pudo preparar el anuncio para el pago. Tus datos siguen guardados.'
           : 'Error al publicar el anuncio',
         'error'
@@ -573,14 +762,23 @@ export function PisosSection({
         </button>
       </div>
 
-      {isBusinessUser && mySubmissions.length > 0 && (
-        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-[#2563EB]" />
-            <span>Tus anuncios de Pisos ({mySubmissions.length})</span>
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {mySubmissions.map((sub) => {
+      {(() => {
+        const visibleSubmissions = isBusinessUser
+          ? mySubmissions
+          : mySubmissions.filter((sub) => sub.status === 'pendiente_pago');
+        if (visibleSubmissions.length === 0) return null;
+        return (
+          <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#2563EB]" />
+              <span>
+                {isBusinessUser
+                  ? `Tus anuncios de Pisos (${visibleSubmissions.length})`
+                  : `Habitaciones pendientes de pago (${visibleSubmissions.length})`}
+              </span>
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {visibleSubmissions.map((sub) => {
               const isUnpaid = sub.status === 'pendiente_pago';
               const isPublished = sub.status === 'approved' || sub.status === 'active';
               const titleText = sub.title || `${sub.name} (${sub.barrio})`;
@@ -628,6 +826,7 @@ export function PisosSection({
                           setCheckoutTarget({
                             id: sub.id,
                             title: titleText,
+                            isDraftSaved: true,
                           })
                         }
                         className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -640,9 +839,10 @@ export function PisosSection({
                 </div>
               );
             })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Segmented Switch + Sort */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
@@ -1340,17 +1540,32 @@ export function PisosSection({
         }
       >
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
-          {isBusinessUser && (
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex items-center justify-between gap-3">
-              <div>
-                <p className="font-bold text-[#2563EB]">Tarifa de publicación en Pisos</p>
-                <p className="text-slate-600 mt-0.5">
-                  Pago único mediante Google Pay / Google Wallet tras completar este formulario.
-                </p>
+          {requiresListingPayment && (
+            <div className="space-y-2">
+              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-500/12 border border-blue-200 dark:border-blue-500/35 text-xs text-slate-800 dark:text-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-[#2563EB] dark:text-blue-400">
+                    Tarifa de publicación: {formatEur(pisosFeeEur)}
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                    Pago único con Stripe Elements (IVA incluido) antes de publicar el anuncio.
+                    {paymentConfig.loaded && paymentConfig.environment === 'TEST' && (
+                      <span className="ml-1 inline-block font-semibold text-amber-700 dark:text-amber-300">
+                        · Modo TEST
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <span className="shrink-0 font-display text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
+                  {formatEur(pisosFeeEur)}
+                </span>
               </div>
-              <span className="shrink-0 font-display text-base font-extrabold text-slate-900 tabular-nums">
-                {formatEur(pisosFeeEur)}
-              </span>
+              {paymentConfig.loaded && pisosFeeEur > 0 && !isStripeCheckoutReady && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-500/40 text-xs text-amber-900 dark:text-amber-200">
+                  {paymentConfig.error ||
+                    'Stripe no está completamente configurado en este entorno. No podrás publicar gratis en silencio hasta que la pasarela esté activa.'}
+                </div>
+              )}
             </div>
           )}
 
@@ -1710,13 +1925,13 @@ export function PisosSection({
             disabled={submitting}
             className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            {isBusinessUser && <Wallet className="w-4 h-4" />}
+            {requiresListingPayment && <Wallet className="w-4 h-4" />}
             <span>
               {submitting
-                ? isBusinessUser
+                ? requiresListingPayment
                   ? 'Preparando pago...'
                   : 'Publicando...'
-                : isBusinessUser
+                : requiresListingPayment
                 ? pisosFeeEur > 0
                   ? `Continuar al pago (${formatEur(pisosFeeEur)})`
                   : 'Publicar gratis (0,00 €)'
@@ -1994,6 +2209,8 @@ export function PisosSection({
         listingId={checkoutTarget?.id || ''}
         listingTitle={checkoutTarget?.title || ''}
         amountEur={pisosFeeEur}
+        requireStripeElements={true}
+        isDraftSaved={checkoutTarget?.isDraftSaved ?? true}
         onClose={() => setCheckoutTarget(null)}
         onSuccess={() => {
           setCheckoutTarget(null);

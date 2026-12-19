@@ -285,6 +285,7 @@ async function fetchListingDocument(
 ): Promise<{
   userId: string;
   authorRole: string;
+  type: string;
   status: string;
   title: string;
   businessName: string;
@@ -317,6 +318,7 @@ async function fetchListingDocument(
   return {
     userId: parseFirestoreString(fields.userId),
     authorRole: parseFirestoreString(fields.authorRole),
+    type: parseFirestoreString(fields.type),
     status: parseFirestoreString(fields.status),
     title: fallbackTitle.slice(0, 160),
     businessName: parseFirestoreString(fields.businessName).slice(0, 120),
@@ -623,7 +625,9 @@ async function commitPaidListingTransaction(params: {
   }
 }
 
-async function verifyAuthenticatedBusinessListing(params: {
+const ALLOWED_PAID_HOUSING_ROLES = new Set(['student', 'client', 'business', 'moderator']);
+
+async function verifyAuthenticatedPaidListing(params: {
   req: ApiRequest;
   sectionRaw: unknown;
   listingIdRaw: unknown;
@@ -636,6 +640,7 @@ async function verifyAuthenticatedBusinessListing(params: {
   listing: {
     userId: string;
     authorRole: string;
+    type: string;
     status: string;
     title: string;
     businessName: string;
@@ -687,11 +692,32 @@ async function verifyAuthenticatedBusinessListing(params: {
       details: `Owner mismatch (${listing.userId} !== ${uid})`,
     });
   }
-  if (listing.authorRole !== 'business') {
-    throw Object.assign(new Error('Solo las cuentas de empresario requieren pago.'), {
-      statusCode: 400,
-      details: `authorRole=${listing.authorRole}`,
-    });
+
+  if (section === 'guia') {
+    if (listing.authorRole !== 'business') {
+      throw Object.assign(new Error('Solo las cuentas de empresario requieren pago en Guía.'), {
+        statusCode: 400,
+        details: `authorRole=${listing.authorRole}`,
+      });
+    }
+  } else {
+    const validRole = ALLOWED_PAID_HOUSING_ROLES.has(listing.authorRole);
+    const isPaidOffering = listing.type === 'offering' || listing.authorRole === 'business';
+    if (!validRole) {
+      throw Object.assign(new Error('Rol de publicación inválido.'), {
+        statusCode: 400,
+        details: `authorRole=${listing.authorRole}`,
+      });
+    }
+    if (!isPaidOffering) {
+      throw Object.assign(
+        new Error('Los anuncios de búsqueda de habitación son gratuitos y no requieren pago.'),
+        {
+          statusCode: 400,
+          details: `type=${listing.type}, authorRole=${listing.authorRole}`,
+        }
+      );
+    }
   }
 
   return {
@@ -820,7 +846,7 @@ export async function handleStripeCreateIntent(req: ApiRequest, res: ApiResponse
     }
 
     const body = await parseJsonBody(req);
-    const ctx = await verifyAuthenticatedBusinessListing({
+    const ctx = await verifyAuthenticatedPaidListing({
       req,
       sectionRaw: body.section,
       listingIdRaw: body.listingId,
@@ -943,7 +969,7 @@ export async function handleStripeConfirmListing(req: ApiRequest, res: ApiRespon
       return;
     }
 
-    const ctx = await verifyAuthenticatedBusinessListing({
+    const ctx = await verifyAuthenticatedPaidListing({
       req,
       sectionRaw: body.section,
       listingIdRaw: body.listingId,
