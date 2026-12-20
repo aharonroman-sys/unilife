@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { Compass, Map as MapIcon, RotateCcw } from 'lucide-react';
+import { GOOGLE_MAPS_API_KEY } from '../lib/maps';
 
 interface GuiaRouteBannerProps {
   showMap: boolean;
@@ -17,6 +18,7 @@ const ROUTE_PATH = 'M 74 122 C 135 120, 175 64, 245 74 C 318 85, 368 122, 435 10
 
 export function GuiaRouteBanner({ showMap, onToggleMap }: GuiaRouteBannerProps) {
   const [replayKey, setReplayKey] = useState(0);
+  const hasMaps = Boolean(GOOGLE_MAPS_API_KEY);
 
   return (
     <div className="mb-4 sm:mb-6 rounded-2xl border border-slate-200 bg-white overflow-hidden">
@@ -35,7 +37,7 @@ export function GuiaRouteBanner({ showMap, onToggleMap }: GuiaRouteBannerProps) 
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0 w-full sm:w-auto">
+        <div className={`${hasMaps ? 'grid grid-cols-2' : 'flex'} sm:flex items-center gap-2 shrink-0 w-full sm:w-auto`}>
           <button
             type="button"
             onClick={() => setReplayKey((k) => k + 1)}
@@ -44,18 +46,20 @@ export function GuiaRouteBanner({ showMap, onToggleMap }: GuiaRouteBannerProps) 
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Trazar de nuevo</span>
           </button>
-          <button
-            type="button"
-            onClick={onToggleMap}
-            className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-              showMap
-                ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                : 'bg-white text-[#2563EB] border-blue-200 hover:bg-blue-50'
-            }`}
-          >
-            <MapIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{showMap ? 'Ocultar mapa' : 'Abrir mapa Google'}</span>
-          </button>
+          {hasMaps && (
+            <button
+              type="button"
+              onClick={onToggleMap}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                showMap
+                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                  : 'bg-white text-[#2563EB] border-blue-200 hover:bg-blue-50'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{showMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -264,31 +264,77 @@ export function computeUserActivityCreditsMap(data: {
   return totals;
 }
 
+export function getItemCreditReward(
+  colName: string,
+  data?: { status?: string; authorRole?: string }
+): number {
+  if (!data) return 0;
+  if (data.status !== 'active' && data.status !== 'approved') return 0;
+  if (data.authorRole === 'business') return 0;
+  switch (colName) {
+    case 'notes':
+      return CREDIT_REWARDS.note;
+    case 'meetups':
+      return CREDIT_REWARDS.meetup;
+    case 'carpools':
+      return CREDIT_REWARDS.carpool;
+    case 'tutors':
+      return CREDIT_REWARDS.tutor;
+    case 'reviews':
+      return CREDIT_REWARDS.review;
+    case 'housing':
+      return CREDIT_REWARDS.housing;
+    case 'spots':
+      return CREDIT_REWARDS.spot;
+    default:
+      return 0;
+  }
+}
+
+export const DEFAULT_TICKET_PURCHASE_POINTS = 50;
+export const MIN_TICKET_PURCHASE_POINTS = 0;
+export const MAX_TICKET_PURCHASE_POINTS = 1000;
+
+export function sanitizeTicketPurchasePoints(
+  raw: unknown,
+  fallback: number = DEFAULT_TICKET_PURCHASE_POINTS
+): number {
+  const num = typeof raw === 'string' ? Number(raw.trim().replace(',', '.')) : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(MAX_TICKET_PURCHASE_POINTS, Math.max(MIN_TICKET_PURCHASE_POINTS, Math.round(num)));
+}
+
 export function resolveRealUserCredits(params: {
   storedCredits?: number;
   activityCredits: number;
+  ticketPurchaseCredits?: number;
   totalPenaltiesDeducted: number;
+  gesturesSpent?: number;
   creditsManuallyAdjusted?: boolean;
 }): number {
-  const { storedCredits, activityCredits, totalPenaltiesDeducted, creditsManuallyAdjusted } = params;
+  const {
+    storedCredits,
+    activityCredits,
+    ticketPurchaseCredits = 0,
+    totalPenaltiesDeducted,
+    gesturesSpent = 0,
+    creditsManuallyAdjusted,
+  } = params;
   const safeActivity = Math.max(0, Math.round(activityCredits || 0));
+  const safeTickets = Math.max(0, Math.round(ticketPurchaseCredits || 0));
   const safeDeducted = Math.max(0, Math.round(totalPenaltiesDeducted || 0));
+  const safeSpent = Math.max(0, Math.round(gesturesSpent || 0));
+
+  // Derive strictly from persisted active non-seed items + confirmed ticket purchases
+  // minus penalties and unlocked gestures (no create -> delete farming).
+  const derivedBalance = Math.max(0, safeActivity + safeTickets - safeDeducted - safeSpent);
 
   if (creditsManuallyAdjusted && typeof storedCredits === 'number') {
-    return Math.max(0, Math.round(storedCredits));
+    const safeStored = Math.max(0, Math.round(storedCredits));
+    // Moderators may grant bonus points; deleteContentItem subtracts deleted item rewards directly.
+    return safeStored;
   }
 
-  if (
-    typeof storedCredits !== 'number' ||
-    (storedCredits === 0 && safeDeducted === 0 && safeActivity > 0)
-  ) {
-    return Math.max(0, safeActivity - safeDeducted);
-  }
-
-  if (storedCredits === 0 && safeDeducted > 0 && safeActivity > safeDeducted) {
-    return safeActivity - safeDeducted;
-  }
-
-  return Math.max(0, Math.round(storedCredits));
+  return derivedBalance;
 }
 

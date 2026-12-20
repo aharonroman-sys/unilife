@@ -867,7 +867,7 @@ export function AcademiaSection({
       setRevTags([]);
       setActiveSubjectId(targetSubj.id);
       setSubjectTab('reviews');
-      onNotify('Opinión publicada (+15 Créditos UniLife)');
+      onNotify('Opinión publicada (+15 pts UniLife)');
     } catch {
       onNotify('Error al publicar opinión', 'error');
     } finally {

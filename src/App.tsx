@@ -17,6 +17,7 @@ import {
 } from './components/LegalPages';
 import { MobileNav } from './components/MobileNav';
 import { ModerationSection } from './components/ModerationSection';
+import { NotFoundPage } from './components/NotFoundPage';
 import { PerfilSection } from './components/PerfilSection';
 import { PisosSection } from './components/PisosSection';
 import { PortadaSection } from './components/PortadaSection';
@@ -25,16 +26,6 @@ import { QuedadasSection } from './components/QuedadasSection';
 import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
-import {
-  SEED_ACADEMIC_ALERTS,
-  SEED_CARPOOLS,
-  SEED_HOUSING,
-  SEED_MEETUPS,
-  SEED_NOTES,
-  SEED_REVIEWS,
-  SEED_SPOTS,
-  SEED_TUTORS,
-} from './data/campusData';
 import { auth, testConnection } from './lib/firebase';
 import {
   clearBiometricSessionState,
@@ -54,16 +45,19 @@ import {
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
 import { mergeWithOfficialCatalog } from './lib/officialSubjectsCatalog';
-import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from './data/avatarCatalog';
+import { buildItemSharePath, buildTabPath, parseAppRoute } from './lib/routing';
+import { subscribeForegroundPush } from './lib/pushNotifications';
+import {
+  AVATAR_GESTURES_CATALOG,
+  DEFAULT_AVATAR_CONFIG,
+  normalizeAvatarConfig,
+} from './data/avatarCatalog';
 import {
   DEFAULT_PUBLICATION_FEES,
   ensureUserProfile,
   getCarpoolPassengers,
   getMeetupAttendees,
-  isBootstrappedModeratorEmail,
-  isFirestoreEmpty,
   markUserNotificationSeen,
-  seedCampusDatabase,
   subscribeAllAvatars,
   subscribeAllUsers,
   subscribeAnonymousSuggestions,
@@ -83,6 +77,7 @@ import {
   subscribeUserNotifications,
   subscribeUserOwnCollection,
   subscribeUserProfile,
+  subscribeUserTicketPurchases,
   syncUserCreditsAndLeaderboard,
   toggleCarpoolJoin,
   toggleMeetupJoin,
@@ -118,6 +113,7 @@ import type {
   StudyNote,
   Subject,
   SubjectReview,
+  TicketPurchaseRecord,
   ToastMessage,
   TutorOffer,
   UserPrivateInfo,
@@ -129,18 +125,17 @@ function getDefaultFocusModeByDay(): AppFocusMode {
   return day === 0 || day >= 5 ? 'party' : 'study';
 }
 
-function resolveLegalRouteFromPath(pathname: string): LegalRoute {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/privacidad') return '/privacidad';
-  if (clean === '/eliminar-cuenta') return '/eliminar-cuenta';
-  return null;
-}
-
 export default function App() {
+  const initialRoute = useMemo(() => parseAppRoute(window.location.pathname), []);
   const [legalRoute, setLegalRoute] = useState<LegalRoute>(() =>
-    resolveLegalRouteFromPath(window.location.pathname)
+    initialRoute.kind === 'legal' ? initialRoute.legalRoute : null
   );
-  const [activeTab, setActiveTab] = useState<NavTab>('inicio');
+  const [notFoundPath, setNotFoundPath] = useState<string | null>(() =>
+    initialRoute.kind === 'not-found' ? initialRoute.pathname : null
+  );
+  const [activeTab, setActiveTab] = useState<NavTab>(() =>
+    initialRoute.kind === 'tab' ? initialRoute.tab : 'inicio'
+  );
   const [focusMode, setFocusMode] = useState<AppFocusMode>(getDefaultFocusModeByDay);
   const [manualThemeMode, setManualThemeMode] = useState<ManualThemeMode>(getStoredThemeMode);
   const [themeTokens, setThemeTokens] = useState(() =>
@@ -163,7 +158,11 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
-  const [focusTarget, setFocusTarget] = useState<DeepLinkFocusTarget | null>(null);
+  const [focusTarget, setFocusTarget] = useState<DeepLinkFocusTarget | null>(() =>
+    initialRoute.kind === 'tab' && initialRoute.focusTarget
+      ? { ...initialRoute.focusTarget, nonce: Date.now() }
+      : null
+  );
 
   // Progressive Day / Night Theme clock + DOM CSS variable sync
   useEffect(() => {
@@ -199,7 +198,21 @@ export default function App() {
 
   useEffect(() => {
     const syncFromUrl = () => {
-      setLegalRoute(resolveLegalRouteFromPath(window.location.pathname));
+      const parsed = parseAppRoute(window.location.pathname);
+      if (parsed.kind === 'legal') {
+        setLegalRoute(parsed.legalRoute);
+        setNotFoundPath(null);
+      } else if (parsed.kind === 'not-found') {
+        setLegalRoute(null);
+        setNotFoundPath(parsed.pathname);
+      } else {
+        setLegalRoute(null);
+        setNotFoundPath(null);
+        setActiveTab(parsed.tab);
+        if (parsed.focusTarget) {
+          setFocusTarget({ ...parsed.focusTarget, nonce: Date.now() });
+        }
+      }
     };
     window.addEventListener('popstate', syncFromUrl);
     return () => {
@@ -208,6 +221,7 @@ export default function App() {
   }, []);
 
   // Live Firestore states
+  const [loadedCols, setLoadedCols] = useState<Record<string, boolean>>({});
   const [liveHousing, setLiveHousing] = useState<HousingListing[]>([]);
   const [myLiveHousing, setMyLiveHousing] = useState<HousingListing[]>([]);
   const [liveSubjects, setLiveSubjects] = useState<Subject[]>([]);
@@ -241,6 +255,7 @@ export default function App() {
   const [verifyingFiestaCheckout, setVerifyingFiestaCheckout] = useState(false);
   const [userAvatar, setUserAvatar] = useState<AvatarUsuario | null>(null);
   const [unlockedGestures, setUnlockedGestures] = useState<GestoDesbloqueado[]>([]);
+  const [myTicketPurchases, setMyTicketPurchases] = useState<TicketPurchaseRecord[]>([]);
   const [avatarsByUid, setAvatarsByUid] = useState<Record<string, AvatarUsuario>>({});
   const [moderatorNotifications, setModeratorNotifications] = useState<ModeratorNotification[]>([]);
   const [biometricLocked, setBiometricLocked] = useState(false);
@@ -282,6 +297,14 @@ export default function App() {
     );
   };
 
+  // Listen to foreground FCM push messages (graceful no-op if not configured)
+  useEffect(() => {
+    return subscribeForegroundPush(({ title, body }) => {
+      const msg = body ? `${title}: ${body}` : title;
+      notify(msg, 'info');
+    });
+  }, [notify]);
+
   const refreshProfile = useCallback(async (firebaseUser: User) => {
     const res = await ensureUserProfile(
       firebaseUser.uid,
@@ -311,17 +334,7 @@ export default function App() {
           setBiometricLocked(false);
         }
         try {
-          const res = await refreshProfile(firebaseUser);
-          if (
-            res.isModerator &&
-            isBootstrappedModeratorEmail(firebaseUser.email, firebaseUser.emailVerified)
-          ) {
-            const empty = await isFirestoreEmpty();
-            if (empty) {
-              await seedCampusDatabase(firebaseUser.uid);
-              notify('Catálogo inicial UCA sincronizado en tiempo real en Firestore');
-            }
-          }
+          await refreshProfile(firebaseUser);
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';
           if (msg !== 'AUTH_STUDENT_DOMAIN_REQUIRED') {
@@ -372,16 +385,49 @@ export default function App() {
   // Real-time Firestore subscriptions (open read-only catalog for visitors + live updates)
   useEffect(() => {
     if (!authReady) return;
+    const markReady = (col: string) => () => {
+      setLoadedCols((prev) => (prev[col] ? prev : { ...prev, [col]: true }));
+    };
+    const reportSubError = (colLabel: string) => (err: unknown) => {
+      console.error(`[firestore] Error loading ${colLabel}:`, err);
+    };
     const unsubs = [
-      subscribePublicCollection<HousingListing>('housing', isModerator, setLiveHousing),
-      subscribePublicCollection<Subject>('subjects', isModerator, setLiveSubjects),
-      subscribePublicCollection<SubjectReview>('reviews', isModerator, setLiveReviews),
-      subscribePublicCollection<StudyNote>('notes', isModerator, setLiveNotes),
-      subscribePublicCollection<TutorOffer>('tutors', isModerator, setLiveTutors),
-      subscribePublicCollection<Meetup>('meetups', isModerator, setLiveMeetups),
-      subscribePublicCollection<LocalSpot>('spots', isModerator, setLiveSpots),
-      subscribePublicCollection<CarpoolRide>('carpools', isModerator, setLiveCarpools),
-      subscribePublicCollection<AcademicAlert>('academicAlerts', isModerator, setLiveAcademicAlerts),
+      subscribePublicCollection<HousingListing>('housing', isModerator, setLiveHousing, {
+        onReady: markReady('housing'),
+        onError: reportSubError('housing'),
+      }),
+      subscribePublicCollection<Subject>('subjects', isModerator, setLiveSubjects, {
+        onReady: markReady('subjects'),
+        onError: reportSubError('subjects'),
+      }),
+      subscribePublicCollection<SubjectReview>('reviews', isModerator, setLiveReviews, {
+        onReady: markReady('reviews'),
+        onError: reportSubError('reviews'),
+      }),
+      subscribePublicCollection<StudyNote>('notes', isModerator, setLiveNotes, {
+        onReady: markReady('notes'),
+        onError: reportSubError('notes'),
+      }),
+      subscribePublicCollection<TutorOffer>('tutors', isModerator, setLiveTutors, {
+        onReady: markReady('tutors'),
+        onError: reportSubError('tutors'),
+      }),
+      subscribePublicCollection<Meetup>('meetups', isModerator, setLiveMeetups, {
+        onReady: markReady('meetups'),
+        onError: reportSubError('meetups'),
+      }),
+      subscribePublicCollection<LocalSpot>('spots', isModerator, setLiveSpots, {
+        onReady: markReady('spots'),
+        onError: reportSubError('spots'),
+      }),
+      subscribePublicCollection<CarpoolRide>('carpools', isModerator, setLiveCarpools, {
+        onReady: markReady('carpools'),
+        onError: reportSubError('carpools'),
+      }),
+      subscribePublicCollection<AcademicAlert>('academicAlerts', isModerator, setLiveAcademicAlerts, {
+        onReady: markReady('academicAlerts'),
+        onError: reportSubError('academicAlerts'),
+      }),
       subscribeLeaderboard(isModerator, setLiveLeaderboard),
       subscribeCampusNotices(isModerator, setCampusNotices),
       subscribePublicationFees(setPublicationFees),
@@ -390,8 +436,16 @@ export default function App() {
     if (user && isModerator) {
       unsubs.push(subscribeReports(setReports));
       unsubs.push(subscribeAllUsers(setAllUsers));
-      unsubs.push(subscribeAnonymousSuggestions(setAnonymousSuggestions));
-      unsubs.push(subscribeCollaborations(setCollaborations));
+      unsubs.push(
+        subscribeAnonymousSuggestions(setAnonymousSuggestions, () => {
+          notify('No se pudieron cargar las sugerencias anónimas desde Firestore', 'error');
+        })
+      );
+      unsubs.push(
+        subscribeCollaborations(setCollaborations, () => {
+          notify('No se pudieron cargar las colaboraciones desde Firestore', 'error');
+        })
+      );
       unsubs.push(
         subscribeModeratorNotifications((items) => {
           setModeratorNotifications(items);
@@ -422,6 +476,7 @@ export default function App() {
       unsubs.push(subscribeAllAvatars(true, setAvatarsByUid));
       unsubs.push(subscribeUserAvatar(user.uid, setUserAvatar));
       unsubs.push(subscribeUnlockedGestures(user.uid, setUnlockedGestures));
+      unsubs.push(subscribeUserTicketPurchases(user.uid, setMyTicketPurchases));
       unsubs.push(
         subscribeUserProfile(user.uid, (fresh) => {
           if (fresh) setUserProfile(fresh);
@@ -447,7 +502,7 @@ export default function App() {
             shownNotifIdsRef.current.add(notif.id);
             if (notif.type === 'credit_penalty') {
               notify(
-                `Se te han restado ${notif.creditsDeducted} créditos UniLife por: ${notif.reason}`,
+                `Se te han restado ${notif.creditsDeducted} pts UniLife por: ${notif.reason}`,
                 'penalty'
               );
             }
@@ -464,6 +519,7 @@ export default function App() {
       setPaymentTransactions([]);
       setUserAvatar(null);
       setUnlockedGestures([]);
+      setMyTicketPurchases([]);
       setAvatarsByUid({});
     }
 
@@ -555,17 +611,27 @@ export default function App() {
     return source.filter((s) => s.userId === user.uid);
   }, [user, isModerator, liveSpots, myLiveSpots]);
 
-  const hasSeedPreviewOnly = liveSubjects.length === 0;
-  const housing = liveHousing.length > 0 ? liveHousing : SEED_HOUSING;
+  const coreCatalogLoaded = Boolean(
+    loadedCols.housing &&
+      loadedCols.subjects &&
+      loadedCols.reviews &&
+      loadedCols.notes &&
+      loadedCols.tutors &&
+      loadedCols.meetups &&
+      loadedCols.spots &&
+      loadedCols.carpools &&
+      loadedCols.academicAlerts
+  );
+  const hasSeedPreviewOnly = false;
+  const housing = liveHousing;
   const subjects = useMemo(() => mergeWithOfficialCatalog(liveSubjects), [liveSubjects]);
-  const reviews = liveReviews.length > 0 ? liveReviews : SEED_REVIEWS;
-  const notes = liveNotes.length > 0 ? liveNotes : SEED_NOTES;
-  const tutors = liveTutors.length > 0 ? liveTutors : SEED_TUTORS;
-  const meetups = liveMeetups.length > 0 ? liveMeetups : SEED_MEETUPS;
-  const spots = liveSpots.length > 0 ? liveSpots : SEED_SPOTS;
-  const carpools = liveCarpools.length > 0 ? liveCarpools : SEED_CARPOOLS;
-  const academicAlerts =
-    liveAcademicAlerts.length > 0 ? liveAcademicAlerts : SEED_ACADEMIC_ALERTS;
+  const reviews = liveReviews;
+  const notes = liveNotes;
+  const tutors = liveTutors;
+  const meetups = liveMeetups;
+  const spots = liveSpots;
+  const carpools = liveCarpools;
+  const academicAlerts = liveAcademicAlerts;
 
   const favorites = userProfile?.favorites || [];
 
@@ -909,12 +975,34 @@ export default function App() {
     [liveNotes, liveMeetups, liveCarpools, liveTutors, liveReviews, liveHousing, liveSpots]
   );
 
+  const gesturesSpent = useMemo(
+    () =>
+      unlockedGestures.reduce((sum, g) => {
+        const storedCost = typeof g.costePuntos === 'number' ? g.costePuntos : null;
+        if (storedCost !== null && storedCost >= 0) return sum + storedCost;
+        const catalogItem = AVATAR_GESTURES_CATALOG.find((item) => item.id === g.gestoId);
+        return sum + (catalogItem?.costePuntos || 0);
+      }, 0),
+    [unlockedGestures]
+  );
+
+  const myTicketPurchaseCredits = useMemo(
+    () =>
+      myTicketPurchases.reduce(
+        (sum, p) => sum + (Number.isFinite(Number(p.puntosAplicados)) ? Math.max(0, Math.round(Number(p.puntosAplicados))) : 0),
+        0
+      ),
+    [myTicketPurchases]
+  );
+
   const displayCredits = useMemo(() => {
     if (!user) return 0;
     return resolveRealUserCredits({
       storedCredits: userProfile?.credits,
       activityCredits: activityByUid.get(user.uid) || 0,
+      ticketPurchaseCredits: myTicketPurchaseCredits,
       totalPenaltiesDeducted: selfTotalDeducted,
+      gesturesSpent,
       creditsManuallyAdjusted: userProfile?.creditsManuallyAdjusted,
     });
   }, [
@@ -922,11 +1010,13 @@ export default function App() {
     userProfile?.credits,
     userProfile?.creditsManuallyAdjusted,
     activityByUid,
+    myTicketPurchaseCredits,
     selfTotalDeducted,
+    gesturesSpent,
   ]);
 
   useEffect(() => {
-    if (!authReady || !user || !userProfile || hasSeedPreviewOnly || isBusinessUser) return;
+    if (!authReady || !coreCatalogLoaded || !user || !userProfile || isBusinessUser) return;
     const selfLeaderboard = liveLeaderboard.find((e) => e.uid === user.uid);
     const needsSync =
       userProfile.credits !== displayCredits ||
@@ -937,7 +1027,7 @@ export default function App() {
     if (syncedSelfCreditsRef.current === syncKey) return;
     syncedSelfCreditsRef.current = syncKey;
     void syncUserCreditsAndLeaderboard(userProfile, displayCredits);
-  }, [authReady, user, userProfile, hasSeedPreviewOnly, isBusinessUser, displayCredits, liveLeaderboard]);
+  }, [authReady, coreCatalogLoaded, user, userProfile, isBusinessUser, displayCredits, liveLeaderboard]);
 
   const effectiveAvatarConfig = useMemo(
     () =>
@@ -1009,44 +1099,36 @@ export default function App() {
   );
 
   const navigateLegalRoute = useCallback((route: LegalRoute) => {
-    const nextPath = route ?? '/';
+    const nextPath = route ?? buildTabPath(activeTab);
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath);
     }
+    setNotFoundPath(null);
     setLegalRoute(route);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [activeTab]);
 
   const handleNavigate = (tab: NavTab) => {
-    if (legalRoute !== null) {
-      if (window.location.pathname !== '/') {
-        window.history.pushState({}, '', '/');
-      }
-      setLegalRoute(null);
-    }
-    if (
+    const targetTab: NavTab =
       isBusinessUser &&
       tab !== 'pisos' &&
       tab !== 'guia' &&
       tab !== 'fiestas' &&
       tab !== 'perfil'
-    ) {
-      setActiveTab('pisos');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
+        ? 'pisos'
+        : tab;
+    const nextPath = buildTabPath(targetTab);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
     }
-    setActiveTab(tab);
+    setLegalRoute(null);
+    setNotFoundPath(null);
+    setActiveTab(targetTab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenTarget = useCallback(
     (target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
-      if (legalRoute !== null) {
-        if (window.location.pathname !== '/') {
-          window.history.pushState({}, '', '/');
-        }
-        setLegalRoute(null);
-      }
       if (
         isBusinessUser &&
         target.tab !== 'pisos' &&
@@ -1054,15 +1136,35 @@ export default function App() {
         target.tab !== 'fiestas' &&
         target.tab !== 'perfil'
       ) {
+        const fallbackPath = buildTabPath('pisos');
+        if (window.location.pathname !== fallbackPath) {
+          window.history.pushState({}, '', fallbackPath);
+        }
+        setLegalRoute(null);
+        setNotFoundPath(null);
         setActiveTab('pisos');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
+      const nextPath =
+        target.tab === 'pisos' ||
+        target.tab === 'quedadas' ||
+        target.tab === 'trayectos' ||
+        target.tab === 'guia' ||
+        target.tab === 'academia' ||
+        target.tab === 'fiestas'
+          ? buildItemSharePath(target.tab, target.id)
+          : buildTabPath(target.tab);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({}, '', nextPath);
+      }
+      setLegalRoute(null);
+      setNotFoundPath(null);
       setFocusTarget({ ...target, nonce: Date.now() });
       setActiveTab(target.tab);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [isBusinessUser, legalRoute]
+    [isBusinessUser]
   );
 
   const handleConsumeFocusTarget = useCallback(() => {
@@ -1139,24 +1241,28 @@ export default function App() {
             onNavigateLegal={(route) => navigateLegalRoute(route)}
             onNotify={notify}
           />
+        ) : notFoundPath ? (
+          <NotFoundPage
+            pathname={notFoundPath}
+            isBusinessUser={isBusinessUser}
+            onNavigate={handleNavigate}
+          />
+        ) : !authReady || !coreCatalogLoaded ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="min-h-[55vh] flex flex-col items-center justify-center gap-3 text-center px-4"
+          >
+            <div className="w-9 h-9 rounded-full border-3 border-blue-200 border-t-[#2563EB] animate-spin" />
+            <p className="text-sm font-semibold text-slate-700">
+              Cargando UniLife Algeciras…
+            </p>
+            <p className="text-xs text-slate-500">
+              Conectando con los datos en tiempo real del campus.
+            </p>
+          </div>
         ) : (
           <>
-            {isModerator && hasSeedPreviewOnly && activeTab !== 'moderacion' && (
-              <div className="mb-5 px-4 py-3 rounded-xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <span className="text-slate-700">
-                  Estás viendo la vista previa local. Publica el catálogo inicial en Firestore para
-                  que los clientes interactúen en tiempo real.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('moderacion')}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold shrink-0 self-start sm:self-auto cursor-pointer"
-                >
-                  Ir a Moderación
-                </button>
-              </div>
-            )}
-
             <div className="animate-fade-in">
               {!isBusinessUser && activeTab === 'inicio' && (
             <PortadaSection

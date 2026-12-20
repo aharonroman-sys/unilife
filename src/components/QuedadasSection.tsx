@@ -7,6 +7,7 @@ import {
   MapPin,
   PartyPopper,
   Plus,
+  Share2,
   Trash2,
   UserMinus,
   UserPlus,
@@ -15,6 +16,7 @@ import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PartyConfettiOverlay } from './PartyConfettiOverlay';
 import { getMeetupSpotsMeta } from '../lib/meetupUtils';
+import { buildAbsoluteItemUrl } from '../lib/routing';
 import {
   createMeetup,
   deleteContentItem,
@@ -135,7 +137,7 @@ export function QuedadasSection({
       setDatetime('');
       setLocation('');
       setDescription('');
-      onNotify('Plan publicado en el tablón (+20 Créditos UniLife)');
+      onNotify('Plan publicado en el tablón (+20 pts UniLife)');
     } catch {
       onNotify('Error al crear el plan', 'error');
     } finally {
@@ -201,6 +203,17 @@ export function QuedadasSection({
         ))}
       </div>
 
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+          <PartyPopper className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+          <h3 className="font-bold text-slate-900">Todavía no hay quedadas publicadas</h3>
+          <p className="text-sm text-slate-500 mt-1">
+            {filter === 'Todas'
+              ? 'Anímate a crear el primer plan del campus.'
+              : `No hay quedadas en la categoría "${filter}".`}
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {filtered.map((m, idx) => {
           const {
@@ -340,18 +353,33 @@ export function QuedadasSection({
                   </span>
                 </button>
 
-                <div className="relative z-10 flex items-center justify-between">
-                  {user && !m.isSeedPreview ? (
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    {user && !m.isSeedPreview ? (
+                      <button
+                        type="button"
+                        onClick={() => onReport('meetups', m.id, m.title)}
+                        className="text-[11px] font-medium text-slate-400 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Flag className="w-3 h-3" /> Reportar
+                      </button>
+                    ) : null}
                     <button
                       type="button"
-                      onClick={() => onReport('meetups', m.id, m.title)}
-                      className="text-[11px] font-medium text-slate-400 hover:text-rose-600 inline-flex items-center gap-1"
+                      onClick={async () => {
+                        const url = buildAbsoluteItemUrl('quedadas', m.id);
+                        try {
+                          await navigator.clipboard.writeText(url);
+                          onNotify('Enlace de la quedada copiado', 'success');
+                        } catch {
+                          onNotify(`Enlace: ${url}`, 'info');
+                        }
+                      }}
+                      className="text-[11px] font-medium text-slate-400 hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Flag className="w-3 h-3" /> Reportar
+                      <Share2 className="w-3 h-3" /> Compartir
                     </button>
-                  ) : (
-                    <span />
-                  )}
+                  </div>
                   {canDelete && (
                     <button
                       type="button"
@@ -359,7 +387,7 @@ export function QuedadasSection({
                         await deleteContentItem('meetups', m.id);
                         onNotify('Quedada eliminada', 'info');
                       }}
-                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1"
+                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" /> Eliminar
                     </button>
@@ -370,6 +398,7 @@ export function QuedadasSection({
           );
         })}
       </div>
+      )}
 
       {/* Create Meetup Modal */}
       <Modal

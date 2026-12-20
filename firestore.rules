@@ -629,7 +629,7 @@ service cloud.firestore {
 
     function isValidFiestaUniversitaria(data) {
       return data.keys().hasAll(['id', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'creadorId', 'creadorRol', 'estado', 'tasaAplicada', 'tasaPagada', 'contadorClics', 'fechaCreacion'])
-        && data.keys().hasOnly(['id', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'creadorId', 'creadorNombre', 'creadorRol', 'estado', 'tasaAplicada', 'tasaPagada', 'stripeSessionId', 'motivoRechazo', 'contadorClics', 'fechaCreacion', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'creadorId', 'creadorNombre', 'creadorRol', 'estado', 'tasaAplicada', 'tasaPagada', 'puntosEntrada', 'stripeSessionId', 'motivoRechazo', 'contadorClics', 'fechaCreacion', 'updatedAt'])
         && isValidId(data.id)
         && data.titulo is string && data.titulo.size() >= 3 && data.titulo.size() <= 140
         && data.discoteca is string && data.discoteca.size() >= 2 && data.discoteca.size() <= 120
@@ -643,11 +643,43 @@ service cloud.firestore {
         && data.estado in ['pendiente_revision', 'aprobada_pendiente_pago', 'publicada', 'rechazada']
         && data.tasaAplicada is number && data.tasaAplicada >= 0 && data.tasaAplicada <= 9999
         && data.tasaPagada is bool
+        && (!('puntosEntrada' in data) || (data.puntosEntrada is number && data.puntosEntrada >= 0 && data.puntosEntrada <= 1000))
         && (!('stripeSessionId' in data) || data.stripeSessionId == null || (data.stripeSessionId is string && data.stripeSessionId.size() <= 160))
         && (!('motivoRechazo' in data) || (data.motivoRechazo is string && data.motivoRechazo.size() <= 300))
         && data.contadorClics is number && data.contadorClics >= 0 && data.contadorClics <= 10000000
         && data.fechaCreacion is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPushToken(data) {
+      return data.keys().hasAll(['id', 'userId', 'token', 'platform', 'enabled', 'topics', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'token', 'platform', 'enabled', 'topics', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.token is string && data.token.size() >= 20 && data.token.size() <= 512
+        && data.platform in ['web']
+        && data.enabled is bool
+        && data.topics is list && data.topics.size() >= 1 && data.topics.size() <= 4
+        && data.topics[0] in ['quedadas', 'fiestas']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicketPurchase(data) {
+      return data.keys().hasAll(['id', 'fiestaId', 'fiestaTitulo', 'discoteca', 'orderId', 'userId', 'puntosAplicados', 'status', 'source', 'confirmedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'fiestaId', 'fiestaTitulo', 'discoteca', 'orderId', 'userId', 'userName', 'puntosAplicados', 'status', 'source', 'confirmedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.fiestaId)
+        && data.fiestaTitulo is string && data.fiestaTitulo.size() >= 1 && data.fiestaTitulo.size() <= 140
+        && data.discoteca is string && data.discoteca.size() >= 1 && data.discoteca.size() <= 120
+        && data.orderId is string && data.orderId.size() >= 3 && data.orderId.size() <= 120
+        && isValidId(data.userId)
+        && (!('userName' in data) || (data.userName is string && data.userName.size() <= 80))
+        && data.puntosAplicados is number && data.puntosAplicados >= 0 && data.puntosAplicados <= 1000
+        && data.status == 'confirmed'
+        && data.source in ['moderator_confirmed', 'webhook']
+        && data.confirmedByUid is string && data.confirmedByUid.size() >= 2 && data.confirmedByUid.size() <= 128
+        && data.createdAt is timestamp;
     }
 
     function isValidPaymentTransaction(data) {
@@ -1349,9 +1381,9 @@ service cloud.firestore {
     // =========================================================================
     match /suggestions/{suggestionId} {
       allow get: if isValidId(suggestionId) && isModerator();
-      allow list: if isBootstrappedModerator();
+      allow list: if isModerator();
       allow create: if isValidId(suggestionId)
-        && isNotBanned()
+        && (!isSignedIn() || isNotBanned())
         && isValidSuggestion(incoming())
         && incoming().id == suggestionId
         && incoming().status == 'new'
@@ -1422,14 +1454,14 @@ service cloud.firestore {
     // =========================================================================
     match /collaborations/{collaborationId} {
       allow get: if isValidId(collaborationId) && (isModerator() || ('userId' in existing() && isOwner(existing().userId)));
-      allow list: if isBootstrappedModerator();
+      allow list: if isModerator();
       allow create: if isValidId(collaborationId)
-        && isNotBanned()
+        && (!isSignedIn() || isNotBanned())
         && isValidCollaboration(incoming())
         && incoming().id == collaborationId
         && incoming().status == 'new'
         && incoming().createdAt == request.time
-        && (!('userId' in incoming()) || incoming().userId == request.auth.uid);
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid));
       allow update: if isValidId(collaborationId)
         && isModerator()
         && isValidCollaboration(incoming())
@@ -1516,7 +1548,7 @@ service cloud.firestore {
         && incoming().fechaCreacion == existing().fechaCreacion
         && (
           (isModerator()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'tasaAplicada', 'tasaPagada', 'stripeSessionId', 'motivoRechazo', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'tasaAplicada', 'tasaPagada', 'puntosEntrada', 'stripeSessionId', 'motivoRechazo', 'titulo', 'discoteca', 'fecha', 'imagenUrl', 'ticketUrl', 'updatedAt']))
           || (isOwner(existing().creadorId) && isNotBanned()
             && existing().estado == 'aprobada_pendiente_pago'
             && existing().tasaPagada == false
@@ -1753,6 +1785,52 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt']);
       allow delete: if isValidId(notificationId) && isModerator();
+    }
+
+    // =========================================================================
+    // FCM PUSH NOTIFICATION TOKENS (OWNER-ONLY WRITE/DELETE, NO PUBLIC READ)
+    // =========================================================================
+    match /pushTokens/{tokenId} {
+      allow get: if isValidId(tokenId) && (isOwner(existing().userId) || isModerator());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isModerator());
+      allow create: if isValidId(tokenId)
+        && isNotBanned()
+        && isValidPushToken(incoming())
+        && incoming().id == tokenId
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(tokenId)
+        && isOwner(existing().userId)
+        && isNotBanned()
+        && isValidPushToken(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['token', 'enabled', 'topics', 'updatedAt']);
+      allow delete: if isValidId(tokenId) && (isOwner(existing().userId) || isModerator());
+    }
+
+    // =========================================================================
+    // FCM PUSH DISPATCH DEDUPE LOG (SERVER/ADMIN SDK ONLY)
+    // =========================================================================
+    match /pushDispatchLog/{logId} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // CONFIRMED TICKET PURCHASES AUDIT LEDGER (IMMUTABLE, IDEMPOTENT)
+    // =========================================================================
+    match /ticketPurchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && (isOwner(existing().userId) || isModerator());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isModerator());
+      allow create: if isValidId(purchaseId)
+        && isModerator()
+        && isValidTicketPurchase(incoming())
+        && incoming().id == purchaseId
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

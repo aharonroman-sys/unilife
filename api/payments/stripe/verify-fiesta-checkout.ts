@@ -6,6 +6,7 @@ import {
   getAdminFirestore,
   getAdminStatusDiag,
 } from '../../_lib/firebaseAdmin.ts';
+import { dispatchTopicPush } from '../../_lib/pushSender.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -407,6 +408,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         );
       }
     }
+
+    // Best-effort FCM push notification for published fiesta (never blocks response)
+    const clubLabel = parseFirestoreString(fields.discoteca) || 'Algeciras';
+    void dispatchTopicPush({
+      topic: 'fiestas',
+      targetId: fiestaId,
+      title: `Nueva fiesta: ${fiestaTitle}`,
+      body: `En ${clubLabel}. Ya disponible en UniLife.`,
+      url: `/fiestas/${encodeURIComponent(fiestaId)}`,
+      excludeUid: uid,
+    }).catch(() => undefined);
 
     sendJson(res, 200, {
       success: true,

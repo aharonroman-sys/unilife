@@ -69,6 +69,7 @@ import {
 import type { CustomExamDatesMap } from '../lib/examCatalog2627';
 import { AcademicGradesCard } from './AcademicGradesCard';
 import { AccountSecurityCard } from './AccountSecurityCard';
+import { PushNotificationsCard } from './PushNotificationsCard';
 import { AvatarStudioModal } from './AvatarStudio';
 import { useOptionalAvatar } from '../context/AvatarContext';
 import { Avatar3DCanvas } from './avatar3d/Avatar3DCanvas';
@@ -697,6 +698,8 @@ export function PerfilSection({
           )}
         </div>
 
+        <PushNotificationsCard userId={user.uid} onNotify={onNotify} />
+
         <AccountSecurityCard
           user={user}
           onLockNow={onLockBiometric}
@@ -1017,7 +1020,7 @@ export function PerfilSection({
                   </h2>
                 </div>
                 <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-800 dark:text-amber-300 text-xs font-extrabold tabular-nums">
-                  {displayCredits} pts Unilife
+                  {displayCredits} pts UniLife
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
@@ -1292,11 +1295,14 @@ export function PerfilSection({
           </form>
 
           {isOwnProfile && (
-            <AccountSecurityCard
-              user={user}
-              onLockNow={onLockBiometric}
-              onNotify={onNotify}
-            />
+            <>
+              <PushNotificationsCard userId={user.uid} onNotify={onNotify} />
+              <AccountSecurityCard
+                user={user}
+                onLockNow={onLockBiometric}
+                onNotify={onNotify}
+              />
+            </>
           )}
 
           {/* Graduation / Unsubscribe Card */}
@@ -1706,21 +1712,21 @@ export function PerfilSection({
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-slate-500">
-                    Nivel de Actividad · Créditos UniLife
+                    Nivel de Actividad · pts UniLife
                   </p>
                   <div className="flex flex-wrap items-center gap-2 mt-0.5">
                     <h2 className="font-display font-extrabold text-xl text-slate-900">
                       {activityRank.title}
                     </h2>
                     <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-blue-500/12 text-[#2563EB] tabular-nums">
-                      {activityRank.credits} Créditos UniLife
+                      {activityRank.credits} pts UniLife
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-500 mt-1">
                     {activityRank.nextTitle && activityRank.nextThreshold
                       ? `Te faltan ${
                           activityRank.nextThreshold - activityRank.credits
-                        } créditos para alcanzar "${activityRank.nextTitle}".`
+                        } pts para alcanzar "${activityRank.nextTitle}".`
                       : 'Has alcanzado el rango máximo de actividad en UniLife Algeciras.'}
                   </p>
                 </div>
@@ -1739,8 +1745,8 @@ export function PerfilSection({
                 </span>
                 <span className="text-[#2563EB]">
                   {activityRank.nextThreshold
-                    ? `${activityRank.credits} / ${activityRank.nextThreshold} cr. (${activityProgressPct}%)`
-                    : `${activityRank.credits} cr. · Nivel máximo`}
+                    ? `${activityRank.credits} / ${activityRank.nextThreshold} pts (${activityProgressPct}%)`
+                    : `${activityRank.credits} pts · Nivel máximo`}
                 </span>
               </div>
               <div className="h-3 rounded-full bg-slate-100 border border-slate-200/70 overflow-hidden">
@@ -1805,10 +1811,10 @@ export function PerfilSection({
                 </div>
                 <div className="space-y-0.5">
                   <h2 className="font-display font-bold text-base text-slate-900">
-                    Canjea tus puntos Unilife por Gestos 3D
+                    Canjea tus pts UniLife por Gestos 3D
                   </h2>
                   <p className="text-xs text-slate-600">
-                    Saldo actual: <strong className="tabular-nums text-slate-900">{displayCredits} pts Unilife</strong> · Desbloquea Brindis, Selfie, Perreo, DJ Drop o Confeti para tu Avatar 3D.
+                    Saldo actual: <strong className="tabular-nums text-slate-900">{displayCredits} pts UniLife</strong> · Desbloquea Brindis, Selfie, Perreo, DJ Drop o Confeti para tu Avatar 3D.
                   </p>
                 </div>
               </div>

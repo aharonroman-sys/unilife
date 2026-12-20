@@ -291,14 +291,14 @@ export function AvatarStudio({
     const gesture = getGestureCatalogItem(gestoId);
     if (!userId) {
       onNotify?.(
-        'Completa tu registro para desbloquear gestos con puntos Unilife.',
+        'Completa tu registro para desbloquear gestos con pts UniLife.',
         'info'
       );
       return;
     }
     if (localBalance < gesture.costePuntos) {
       onNotify?.(
-        `Te faltan ${gesture.costePuntos - localBalance} pts Unilife. Participa en eventos o sube apuntes para conseguirlos.`,
+        `Te faltan ${gesture.costePuntos - localBalance} pts UniLife. Participa en eventos o sube apuntes para conseguirlos.`,
         'info'
       );
       return;
@@ -310,7 +310,7 @@ export function AvatarStudio({
       if (result.insufficientPoints) {
         onNotify?.(
           result.error ||
-            `Te faltan ${result.puntosFaltantes ?? gesture.costePuntos} pts Unilife.`,
+            `Te faltan ${result.puntosFaltantes ?? gesture.costePuntos} pts UniLife.`,
           'info'
         );
         return;
@@ -328,7 +328,7 @@ export function AvatarStudio({
       window.setTimeout(() => setCelebrateBurst(false), 3200);
       onPointsUpdated?.(nextBalance, gestoId);
       onNotify?.(
-        `¡Gesto "${gesture.nombre}" desbloqueado y equipado! Te quedan ${nextBalance} pts Unilife.`,
+        `¡Gesto "${gesture.nombre}" desbloqueado y equipado! Te quedan ${nextBalance} pts UniLife.`,
         'success'
       );
     } catch (err: unknown) {
@@ -921,7 +921,7 @@ export function AvatarStudio({
                       </h4>
                       {activePreviewMeta.categoria === 'premium' ? (
                         <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/35 text-[10px] font-extrabold tabular-nums">
-                          {activePreviewMeta.costePuntos} pts Unilife
+                          {activePreviewMeta.costePuntos} pts UniLife
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
@@ -947,7 +947,7 @@ export function AvatarStudio({
                       <span>
                         {unlockingId === previewGesture
                           ? 'Desbloqueando...'
-                          : `Desbloquear por ${activePreviewMeta.costePuntos} pts Unilife`}
+                          : `Desbloquear por ${activePreviewMeta.costePuntos} pts UniLife`}
                       </span>
                     </button>
                   ) : (
@@ -958,7 +958,7 @@ export function AvatarStudio({
                     >
                       <Lock className="w-3.5 h-3.5" />
                       <span>
-                        Te faltan {missingPoints} pts Unilife (participa en eventos o fiestas)
+                        Te faltan {missingPoints} pts UniLife (participa en eventos o fiestas)
                       </span>
                     </button>
                   ))}

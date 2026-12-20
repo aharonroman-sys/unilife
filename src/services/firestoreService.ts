@@ -36,7 +36,15 @@ import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage
 import { isUcaStudentEmail, STUDENT_EMAIL_ERROR_MESSAGE } from '../lib/authValidation';
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
-import { careerStartYearFromCurrentYear, CREDIT_REWARDS } from '../lib/ranks';
+import {
+  careerStartYearFromCurrentYear,
+  CREDIT_REWARDS,
+  DEFAULT_TICKET_PURCHASE_POINTS,
+  getItemCreditReward,
+  sanitizeTicketPurchasePoints,
+  SEEDED_ITEM_IDS,
+} from '../lib/ranks';
+import { triggerTopicPushNotification } from '../lib/pushNotifications';
 import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
 import type {
   AcademicAlert,
@@ -73,6 +81,7 @@ import type {
   ModeratorNotification,
   ModeratorNotificationSection,
   ModeratorNotificationType,
+  TicketPurchaseRecord,
   ModerationReport,
   NoClassNotice,
   NoteType,
@@ -1242,7 +1251,11 @@ export async function deleteModeratorNotification(notificationId: string): Promi
 export function subscribePublicCollection<T>(
   colName: string,
   isModerator: boolean,
-  onData: (items: T[]) => void
+  onData: (items: T[]) => void,
+  options?: {
+    onReady?: () => void;
+    onError?: (error: unknown) => void;
+  }
 ): Unsubscribe {
   const colRef = collection(db, colName);
   const q = isModerator
@@ -1250,15 +1263,29 @@ export function subscribePublicCollection<T>(
     : colName === 'housing' || colName === 'spots'
     ? query(colRef, where('status', 'in', ['active', 'approved']))
     : query(colRef, where('status', '==', 'active'));
+  let readyFired = false;
   return onSnapshot(
     q,
     (snapshot) => {
       const items: T[] = [];
       snapshot.forEach((d) => items.push({ id: d.id, ...d.data() } as T));
       onData(items);
+      if (!readyFired) {
+        readyFired = true;
+        options?.onReady?.();
+      }
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, colName);
+      if (!readyFired) {
+        readyFired = true;
+        options?.onReady?.();
+      }
+      options?.onError?.(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, colName);
+      } catch {
+        // Already reported via onError callback
+      }
     }
   );
 }
@@ -1995,6 +2022,7 @@ export async function createMeetup(payload: {
   try {
     await batch.commit();
     await awardUserCredits(payload.userId, CREDIT_REWARDS.meetup);
+    triggerTopicPushNotification('quedadas', id);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `meetups/${id}`);
   }
@@ -2527,7 +2555,29 @@ export async function submitReport(payload: {
 }
 
 export async function deleteContentItem(colName: string, id: string): Promise<void> {
+  let ownerUidToDeduct = '';
+  let rewardToDeduct = 0;
+
   try {
+    const targetRef = doc(db, colName, id);
+    try {
+      const snap = await getDoc(targetRef);
+      if (snap.exists() && !SEEDED_ITEM_IDS.has(id)) {
+        const data = snap.data() as {
+          userId?: string;
+          status?: string;
+          authorRole?: string;
+        };
+        const reward = getItemCreditReward(colName, data);
+        if (reward > 0 && typeof data.userId === 'string' && data.userId) {
+          ownerUidToDeduct = data.userId;
+          rewardToDeduct = reward;
+        }
+      }
+    } catch {
+      // Proceed with deletion even if pre-read fails
+    }
+
     if (colName === 'notes') {
       try {
         const chunksSnap = await getDocs(collection(db, 'notes', id, 'chunks'));
@@ -2536,7 +2586,32 @@ export async function deleteContentItem(colName: string, id: string): Promise<vo
         // Ignore chunk cleanup if none exist
       }
     }
-    await deleteDoc(doc(db, colName, id));
+    await deleteDoc(targetRef);
+
+    if (ownerUidToDeduct && rewardToDeduct > 0) {
+      try {
+        const userRef = doc(db, 'users', ownerUidToDeduct);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const userData = userSnap.data() as UserProfile;
+          const prevCredits =
+            typeof userData.credits === 'number'
+              ? Math.max(0, Math.round(userData.credits))
+              : 0;
+          const nextCredits = Math.max(0, prevCredits - rewardToDeduct);
+          await updateDoc(userRef, {
+            credits: nextCredits,
+            updatedAt: serverTimestamp(),
+          });
+          await syncLeaderboardEntryFromProfile({
+            ...userData,
+            credits: nextCredits,
+          });
+        }
+      } catch {
+        // Best-effort deduction; UI also derives points strictly from active items
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${colName}/${id}`);
   }
@@ -3311,7 +3386,7 @@ function saveLocalAnonymousSuggestions(items: AnonymousSuggestion[]): void {
 
 export async function createAnonymousSuggestion(
   message: string,
-  isAuthenticated: boolean
+  _isAuthenticated?: boolean
 ): Promise<void> {
   const cleanMessage = message.trim().slice(0, 800);
   if (cleanMessage.length < 5) {
@@ -3319,31 +3394,25 @@ export async function createAnonymousSuggestion(
   }
 
   const id = `sug-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  if (isAuthenticated && auth.currentUser) {
-    try {
-      await setDoc(doc(db, 'suggestions', id), {
-        id,
-        message: cleanMessage,
-        status: 'new',
-        createdAt: serverTimestamp(),
-      });
-      return;
-    } catch {
-      // Fallback to localStorage below if offline/unverified
-    }
-  }
-
-  const existing = loadLocalAnonymousSuggestions();
-  saveLocalAnonymousSuggestions([
-    {
+  try {
+    await setDoc(doc(db, 'suggestions', id), {
       id,
       message: cleanMessage,
       status: 'new',
-      createdAt: Date.now(),
-      isLocalOnly: true,
-    },
-    ...existing,
-  ]);
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    console.error('[suggestions] Error saving suggestion to Firestore:', raw);
+    if (raw.includes('PERMISSION_DENIED') || raw.includes('permission')) {
+      throw new Error(
+        'No se pudo guardar tu sugerencia por permisos de servidor. Inténtalo de nuevo más tarde.'
+      );
+    }
+    throw new Error(
+      'No se pudo guardar tu sugerencia en este momento. Comprueba tu conexión e inténtalo de nuevo.'
+    );
+  }
 }
 
 function suggestionMillis(item: AnonymousSuggestion): number {
@@ -3356,18 +3425,9 @@ function suggestionMillis(item: AnonymousSuggestion): number {
 }
 
 export function subscribeAnonymousSuggestions(
-  onData: (items: AnonymousSuggestion[]) => void
+  onData: (items: AnonymousSuggestion[]) => void,
+  onError?: (error: unknown) => void
 ): Unsubscribe {
-  const mergeWithLocal = (remote: AnonymousSuggestion[]) => {
-    const local = loadLocalAnonymousSuggestions();
-    const byId = new Map<string, AnonymousSuggestion>();
-    for (const r of remote) byId.set(r.id, r);
-    for (const l of local) {
-      if (!byId.has(l.id)) byId.set(l.id, l);
-    }
-    return Array.from(byId.values()).sort((a, b) => suggestionMillis(b) - suggestionMillis(a));
-  };
-
   return onSnapshot(
     collection(db, 'suggestions'),
     (snapshot) => {
@@ -3376,10 +3436,13 @@ export function subscribeAnonymousSuggestions(
         const data = d.data() as AnonymousSuggestion;
         list.push({ ...data, id: data.id || d.id });
       });
-      onData(mergeWithLocal(list));
+      list.sort((a, b) => suggestionMillis(b) - suggestionMillis(a));
+      onData(list);
     },
-    () => {
-      onData(mergeWithLocal([]));
+    (error) => {
+      console.error('[suggestions] Listener error:', error);
+      onError?.(error);
+      onData([]);
     }
   );
 }
@@ -3389,10 +3452,13 @@ export async function updateAnonymousSuggestionStatus(
   status: 'new' | 'reviewed',
   isLocalOnly?: boolean
 ): Promise<void> {
-  const local = loadLocalAnonymousSuggestions();
-  const updatedLocal = local.map((s) => (s.id === suggestionId ? { ...s, status } : s));
-  saveLocalAnonymousSuggestions(updatedLocal);
-  if (isLocalOnly) return;
+  if (isLocalOnly) {
+    const local = loadLocalAnonymousSuggestions();
+    saveLocalAnonymousSuggestions(
+      local.map((s) => (s.id === suggestionId ? { ...s, status } : s))
+    );
+    return;
+  }
   try {
     await updateDoc(doc(db, 'suggestions', suggestionId), { status });
   } catch (error) {
@@ -3404,9 +3470,11 @@ export async function deleteAnonymousSuggestion(
   suggestionId: string,
   isLocalOnly?: boolean
 ): Promise<void> {
-  const local = loadLocalAnonymousSuggestions().filter((s) => s.id !== suggestionId);
-  saveLocalAnonymousSuggestions(local);
-  if (isLocalOnly) return;
+  if (isLocalOnly) {
+    const local = loadLocalAnonymousSuggestions().filter((s) => s.id !== suggestionId);
+    saveLocalAnonymousSuggestions(local);
+    return;
+  }
   try {
     await deleteDoc(doc(db, 'suggestions', suggestionId));
   } catch (error) {
@@ -3829,7 +3897,7 @@ function saveLocalCollaborations(items: CollaborationProposal[]): void {
 export async function createCollaborationProposal(payload: {
   message: string;
   contact?: string;
-  isAuthenticated: boolean;
+  isAuthenticated?: boolean;
 }): Promise<void> {
   const cleanMessage = payload.message.trim().slice(0, 1000);
   if (cleanMessage.length < 5) {
@@ -3838,38 +3906,33 @@ export async function createCollaborationProposal(payload: {
   const cleanContact = (payload.contact || '').trim().slice(0, 120);
   const id = `col-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-  if (payload.isAuthenticated && auth.currentUser) {
-    try {
-      const docData: Record<string, unknown> = {
-        id,
-        message: cleanMessage,
-        status: 'new',
-        userId: auth.currentUser.uid,
-        createdAt: serverTimestamp(),
-      };
-      if (cleanContact) {
-        docData.contact = cleanContact;
-      }
-      await setDoc(doc(db, 'collaborations', id), docData);
-      return;
-    } catch {
-      // Fallback to localStorage below if offline/unverified
-    }
+  const docData: Record<string, unknown> = {
+    id,
+    message: cleanMessage,
+    status: 'new',
+    createdAt: serverTimestamp(),
+  };
+  if (cleanContact) {
+    docData.contact = cleanContact;
+  }
+  if (auth.currentUser) {
+    docData.userId = auth.currentUser.uid;
   }
 
-  const existing = loadLocalCollaborations();
-  saveLocalCollaborations([
-    {
-      id,
-      message: cleanMessage,
-      ...(cleanContact ? { contact: cleanContact } : {}),
-      ...(auth.currentUser ? { userId: auth.currentUser.uid } : {}),
-      status: 'new',
-      createdAt: Date.now(),
-      isLocalOnly: true,
-    },
-    ...existing,
-  ]);
+  try {
+    await setDoc(doc(db, 'collaborations', id), docData);
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error);
+    console.error('[collaborations] Error saving proposal to Firestore:', raw);
+    if (raw.includes('PERMISSION_DENIED') || raw.includes('permission')) {
+      throw new Error(
+        'No se pudo guardar tu propuesta por permisos de servidor. Inténtalo de nuevo más tarde.'
+      );
+    }
+    throw new Error(
+      'No se pudo guardar tu propuesta en este momento. Comprueba tu conexión e inténtalo de nuevo.'
+    );
+  }
 }
 
 function collaborationMillis(item: CollaborationProposal): number {
@@ -3882,20 +3945,9 @@ function collaborationMillis(item: CollaborationProposal): number {
 }
 
 export function subscribeCollaborations(
-  onData: (items: CollaborationProposal[]) => void
+  onData: (items: CollaborationProposal[]) => void,
+  onError?: (error: unknown) => void
 ): Unsubscribe {
-  const mergeWithLocal = (remote: CollaborationProposal[]) => {
-    const local = loadLocalCollaborations();
-    const byId = new Map<string, CollaborationProposal>();
-    for (const r of remote) byId.set(r.id, r);
-    for (const l of local) {
-      if (!byId.has(l.id)) byId.set(l.id, l);
-    }
-    return Array.from(byId.values()).sort(
-      (a, b) => collaborationMillis(b) - collaborationMillis(a)
-    );
-  };
-
   return onSnapshot(
     collection(db, 'collaborations'),
     (snapshot) => {
@@ -3904,10 +3956,13 @@ export function subscribeCollaborations(
         const data = d.data() as CollaborationProposal;
         list.push({ ...data, id: data.id || d.id });
       });
-      onData(mergeWithLocal(list));
+      list.sort((a, b) => collaborationMillis(b) - collaborationMillis(a));
+      onData(list);
     },
-    () => {
-      onData(mergeWithLocal([]));
+    (error) => {
+      console.error('[collaborations] Listener error:', error);
+      onError?.(error);
+      onData([]);
     }
   );
 }
@@ -3917,10 +3972,13 @@ export async function updateCollaborationStatus(
   status: 'new' | 'reviewed',
   isLocalOnly?: boolean
 ): Promise<void> {
-  const local = loadLocalCollaborations();
-  const updatedLocal = local.map((c) => (c.id === collaborationId ? { ...c, status } : c));
-  saveLocalCollaborations(updatedLocal);
-  if (isLocalOnly) return;
+  if (isLocalOnly) {
+    const local = loadLocalCollaborations();
+    saveLocalCollaborations(
+      local.map((c) => (c.id === collaborationId ? { ...c, status } : c))
+    );
+    return;
+  }
   try {
     await updateDoc(doc(db, 'collaborations', collaborationId), { status });
   } catch (error) {
@@ -3932,9 +3990,11 @@ export async function deleteCollaborationProposal(
   collaborationId: string,
   isLocalOnly?: boolean
 ): Promise<void> {
-  const local = loadLocalCollaborations().filter((c) => c.id !== collaborationId);
-  saveLocalCollaborations(local);
-  if (isLocalOnly) return;
+  if (isLocalOnly) {
+    const local = loadLocalCollaborations().filter((c) => c.id !== collaborationId);
+    saveLocalCollaborations(local);
+    return;
+  }
   try {
     await deleteDoc(doc(db, 'collaborations', collaborationId));
   } catch (error) {
@@ -4521,6 +4581,7 @@ export async function createFiestaUniversitaria(payload: {
   creadorNombre?: string;
   creadorRol: FiestaCreadorRol;
   tasaAplicada?: number;
+  puntosEntrada?: number;
 }): Promise<{ id: string; estado: FiestaEstado }> {
   const cleanTitulo = payload.titulo.trim().slice(0, 120);
   const cleanDiscoteca = payload.discoteca.trim().slice(0, 100);
@@ -4562,6 +4623,7 @@ export async function createFiestaUniversitaria(payload: {
     estado,
     tasaAplicada,
     tasaPagada: isModerator,
+    puntosEntrada: sanitizeTicketPurchasePoints(payload.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS),
     contadorClics: 0,
     fechaCreacion: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -4594,6 +4656,7 @@ export async function createFiestaUniversitaria(payload: {
       await batch.commit();
     } else {
       await setDoc(doc(db, 'fiestasUniversitarias', id), docData);
+      triggerTopicPushNotification('fiestas', id);
     }
     return { id, estado };
   } catch (error) {
@@ -4673,9 +4736,278 @@ export async function moderateFiestaUniversitaria(params: {
     } else {
       await updateDoc(docRef, patch);
     }
+    if (params.action === 'republicar') {
+      triggerTopicPushNotification('fiestas', params.fiestaId);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `fiestasUniversitarias/${params.fiestaId}`);
   }
+}
+
+export async function updateFiestaTicketPoints(
+  fiestaId: string,
+  rawPoints: number | string
+): Promise<number> {
+  const numeric = typeof rawPoints === 'string' ? Number(rawPoints.trim().replace(',', '.')) : Number(rawPoints);
+  if (!Number.isFinite(numeric) || !Number.isInteger(numeric)) {
+    throw new Error('Introduce un número entero de puntos válido (entre 0 y 1000).');
+  }
+  if (numeric < 0 || numeric > 1000) {
+    throw new Error('Los puntos por entrada deben estar entre 0 y 1000.');
+  }
+  const safePoints = Math.round(numeric);
+  try {
+    await updateDoc(doc(db, 'fiestasUniversitarias', fiestaId), {
+      puntosEntrada: safePoints,
+      updatedAt: serverTimestamp(),
+    });
+    return safePoints;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `fiestasUniversitarias/${fiestaId}`);
+  }
+}
+
+async function computeTicketPurchaseId(fiestaId: string, normalizedOrderId: string): Promise<string> {
+  const raw = `${fiestaId}:${normalizedOrderId.toLowerCase()}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const bytes = new TextEncoder().encode(raw);
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `tp-${hex.slice(0, 32)}`;
+  }
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `tp-${(h >>> 0).toString(16)}-${fiestaId.slice(-8)}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+export async function confirmTicketPurchase(params: {
+  fiestaId: string;
+  orderId: string;
+  userId: string;
+  moderatorUid: string;
+}): Promise<{
+  alreadyProcessed: boolean;
+  purchaseId: string;
+  puntosAplicados: number;
+  fiestaTitulo: string;
+  userName: string;
+}> {
+  const cleanFiestaId = params.fiestaId.trim();
+  const cleanOrderId = params.orderId.trim().slice(0, 120);
+  const cleanUserId = params.userId.trim();
+
+  if (!cleanFiestaId) throw new Error('Selecciona una fiesta o pub.');
+  if (!cleanUserId) throw new Error('Selecciona al estudiante que compró la entrada.');
+  if (cleanOrderId.length < 3) {
+    throw new Error('Introduce el identificador de compra o pedido (mínimo 3 caracteres).');
+  }
+
+  // Try server-side Admin SDK atomic transaction first
+  if (auth.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/fiestas/confirm-ticket-purchase', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          fiestaId: cleanFiestaId,
+          orderId: cleanOrderId,
+          userId: cleanUserId,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean;
+        fallbackRequired?: boolean;
+        alreadyProcessed?: boolean;
+        purchaseId?: string;
+        puntosAplicados?: number;
+        fiestaTitulo?: string;
+        userName?: string;
+        error?: string;
+      };
+      if (res.ok && json.success) {
+        return {
+          alreadyProcessed: json.alreadyProcessed === true,
+          purchaseId: json.purchaseId || '',
+          puntosAplicados: sanitizeTicketPurchasePoints(json.puntosAplicados, 0),
+          fiestaTitulo: json.fiestaTitulo || '',
+          userName: json.userName || '',
+        };
+      }
+      if (!json.fallbackRequired && res.status !== 503) {
+        throw new Error(json.error || 'No se pudo confirmar la compra de entrada.');
+      }
+    } catch (err) {
+      if (err instanceof Error && !err.message.includes('fetch') && !err.message.includes('administración')) {
+        throw err;
+      }
+    }
+  }
+
+  // Fallback for Preview when FIREBASE_SERVICE_ACCOUNT_JSON is not yet set:
+  // Executes the exact same deterministic-ID idempotent transaction as authenticated moderator.
+  const purchaseId = await computeTicketPurchaseId(cleanFiestaId, cleanOrderId);
+  const purchaseRef = doc(db, 'ticketPurchases', purchaseId);
+  const fiestaRef = doc(db, 'fiestasUniversitarias', cleanFiestaId);
+  const userRef = doc(db, 'users', cleanUserId);
+  const lbRef = doc(db, 'leaderboard', cleanUserId);
+
+  try {
+    return await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(purchaseRef);
+      if (existingSnap.exists()) {
+        const d = existingSnap.data();
+        return {
+          alreadyProcessed: true,
+          purchaseId,
+          puntosAplicados: sanitizeTicketPurchasePoints(d.puntosAplicados, 0),
+          fiestaTitulo: String(d.fiestaTitulo || ''),
+          userName: String(d.userName || ''),
+        };
+      }
+
+      const [fiestaSnap, userSnap, lbSnap] = await Promise.all([
+        tx.get(fiestaRef),
+        tx.get(userRef),
+        tx.get(lbRef),
+      ]);
+
+      if (!fiestaSnap.exists()) {
+        throw new Error('No se encontró la fiesta o pub seleccionado.');
+      }
+      if (!userSnap.exists()) {
+        throw new Error('No se encontró la cuenta del estudiante.');
+      }
+
+      const fData = fiestaSnap.data();
+      const uData = userSnap.data();
+      if (uData.role === 'business') {
+        throw new Error('Los puntos por compra de entrada solo aplican a estudiantes.');
+      }
+
+      const puntosAplicados = sanitizeTicketPurchasePoints(
+        fData.puntosEntrada,
+        DEFAULT_TICKET_PURCHASE_POINTS
+      );
+      const fiestaTitulo = String(fData.titulo || 'Fiesta universitaria').slice(0, 140);
+      const discoteca = String(fData.discoteca || 'Campus Algeciras').slice(0, 120);
+      const userName = String(uData.name || 'Estudiante').slice(0, 80);
+      const faculty = String(uData.faculty || 'Campus Bahía de Algeciras').slice(0, 120);
+      const prevCredits = Number.isFinite(Number(uData.credits))
+        ? Math.max(0, Math.round(Number(uData.credits)))
+        : 0;
+      const nextCredits = Math.min(100000, prevCredits + puntosAplicados);
+
+      tx.set(purchaseRef, {
+        id: purchaseId,
+        fiestaId: cleanFiestaId,
+        fiestaTitulo,
+        discoteca,
+        orderId: cleanOrderId,
+        userId: cleanUserId,
+        userName,
+        puntosAplicados,
+        status: 'confirmed',
+        source: 'moderator_confirmed',
+        confirmedByUid: params.moderatorUid,
+        createdAt: serverTimestamp(),
+      });
+
+      if (puntosAplicados > 0) {
+        tx.update(userRef, {
+          credits: nextCredits,
+          updatedAt: serverTimestamp(),
+        });
+
+        if (lbSnap.exists()) {
+          tx.update(lbRef, {
+            credits: nextCredits,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (uData.isBanned !== true) {
+          const lbDoc: Record<string, unknown> = {
+            uid: cleanUserId,
+            name: userName.length >= 2 ? userName : 'Estudiante',
+            faculty: faculty.length >= 2 ? faculty : 'Campus Bahía de Algeciras',
+            credits: nextCredits,
+            status: 'active',
+            updatedAt: serverTimestamp(),
+          };
+          if (typeof uData.careerStartAcademicYear === 'number') {
+            lbDoc.careerStartAcademicYear = uData.careerStartAcademicYear;
+          }
+          tx.set(lbRef, lbDoc);
+        }
+      }
+
+      return {
+        alreadyProcessed: false,
+        purchaseId,
+        puntosAplicados,
+        fiestaTitulo,
+        userName,
+      };
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('PERMISSION_DENIED')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `ticketPurchases/${purchaseId}`);
+  }
+}
+
+export function subscribeTicketPurchases(
+  onData: (items: TicketPurchaseRecord[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'ticketPurchases'),
+    (snapshot) => {
+      const list: TicketPurchaseRecord[] = [];
+      snapshot.forEach((d) => list.push(d.data() as TicketPurchaseRecord));
+      list.sort((a, b) => {
+        const toMs = (v: unknown) => {
+          const obj = v as { toMillis?: () => number; seconds?: number } | number | undefined;
+          if (typeof obj === 'number') return obj;
+          if (obj && typeof obj.toMillis === 'function') return obj.toMillis();
+          if (obj && typeof obj.seconds === 'number') return obj.seconds * 1000;
+          return 0;
+        };
+        return toMs(b.createdAt) - toMs(a.createdAt);
+      });
+      onData(list);
+    },
+    (err) => {
+      onData([]);
+      if (onError) onError(err);
+    }
+  );
+}
+
+export function subscribeUserTicketPurchases(
+  userId: string,
+  onData: (items: TicketPurchaseRecord[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'ticketPurchases'), where('userId', '==', userId));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: TicketPurchaseRecord[] = [];
+      snapshot.forEach((d) => list.push(d.data() as TicketPurchaseRecord));
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
 }
 
 export async function deleteFiestaUniversitaria(fiestaId: string): Promise<void> {

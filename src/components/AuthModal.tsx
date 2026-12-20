@@ -75,13 +75,25 @@ export function AuthModal({
   const [businessPhone, setBusinessPhone] = useState('');
   const [businessCategory, setBusinessCategory] = useState<BusinessCategory>('housing');
 
-  // Shared auth credentials
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  // Isolated auth credentials per flow so switching tabs/roles never leaks values
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [studentEmail, setStudentEmail] = useState('');
+  const [studentPassword, setStudentPassword] = useState('');
+  const [businessEmail, setBusinessEmail] = useState('');
+  const [businessPassword, setBusinessPassword] = useState('');
+
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [studentEmailError, setStudentEmailError] = useState<string | null>(null);
+
+  const clearFeedback = () => {
+    setErrorMsg(null);
+    setResetSentMsg(null);
+    setStudentEmailError(null);
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -89,13 +101,21 @@ export function AuthModal({
       setRegisterRole(null);
       setShowEmailLogin(false);
       setShowForgotPassword(false);
-      setErrorMsg(null);
-      setResetSentMsg(null);
-      setStudentEmailError(null);
+      setLoginEmail('');
+      setLoginPassword('');
+      setResetEmail('');
+      setStudentEmail('');
+      setStudentPassword('');
+      setBusinessEmail('');
+      setBusinessPassword('');
+      clearFeedback();
     }
   }, [isOpen, initialMode]);
 
   if (!isOpen) return null;
+
+  const isValidEmailFormat = (value: string) =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
   const handleGoogleLogin = async () => {
     setBusy(true);
@@ -201,30 +221,71 @@ export function AuthModal({
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    clearFeedback();
+
+    if (mode === 'register') {
+      if (registerRole === 'business') {
+        const cleanEmail = businessEmail.trim();
+        if (businessName.trim().length < 2) {
+          setErrorMsg('Introduce el nombre del negocio o propietario (mínimo 2 caracteres).');
+          return;
+        }
+        if (businessPhone.trim().length < 6) {
+          setErrorMsg('Introduce un teléfono o WhatsApp de contacto válido (mínimo 6 dígitos).');
+          return;
+        }
+        if (!cleanEmail || !isValidEmailFormat(cleanEmail)) {
+          setErrorMsg('Introduce un correo electrónico profesional válido.');
+          return;
+        }
+        if (businessPassword.length < 6) {
+          setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+          return;
+        }
+      } else {
+        const normalizedStudentEmail = normalizeEmail(studentEmail);
+        if (name.trim().length < 2) {
+          setErrorMsg('Introduce tu nombre y apellidos (mínimo 2 caracteres).');
+          return;
+        }
+        if (!normalizedStudentEmail || !isValidEmailFormat(normalizedStudentEmail)) {
+          setStudentEmailError('Introduce un correo electrónico válido terminado en @alum.uca.es.');
+          return;
+        }
+        if (!isUcaStudentEmail(normalizedStudentEmail)) {
+          setStudentEmailError(STUDENT_EMAIL_ERROR_MESSAGE);
+          return;
+        }
+        if (studentPassword.length < 6) {
+          setErrorMsg('La contraseña debe tener al menos 6 caracteres.');
+          return;
+        }
+      }
+    } else {
+      const cleanLoginEmail = loginEmail.trim();
+      if (!cleanLoginEmail || !isValidEmailFormat(cleanLoginEmail)) {
+        setErrorMsg('Introduce un correo electrónico válido.');
+        return;
+      }
+      if (loginPassword.length < 6) {
+        setErrorMsg('Introduce tu contraseña (mínimo 6 caracteres).');
+        return;
+      }
+    }
+
     setBusy(true);
-    setErrorMsg(null);
-    setStudentEmailError(null);
     try {
       if (mode === 'register') {
         if (registerRole === 'business') {
-          if (businessName.trim().length < 2) {
-            setErrorMsg('Introduce el nombre del negocio o propietario.');
-            setBusy(false);
-            return;
-          }
-          if (businessPhone.trim().length < 6) {
-            setErrorMsg('Introduce un teléfono o WhatsApp de contacto válido.');
-            setBusy(false);
-            return;
-          }
+          const cleanEmail = businessEmail.trim();
           setPendingRole('business');
           setPendingBusinessInfo({
             businessName: businessName.trim(),
-            businessEmail: email.trim(),
+            businessEmail: cleanEmail,
             businessPhone: businessPhone.trim(),
             businessCategory,
           });
-          const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+          const cred = await createUserWithEmailAndPassword(auth, cleanEmail, businessPassword);
           await updateProfile(cred.user, { displayName: businessName.trim() });
           await sendEmailVerification(cred.user);
           onNotify(
@@ -235,17 +296,16 @@ export function AuthModal({
           );
           onAuthCompleted?.({ role: 'business', businessCategory });
         } else {
-          const normalizedStudentEmail = normalizeEmail(email);
-          if (!isUcaStudentEmail(normalizedStudentEmail)) {
-            setStudentEmailError(STUDENT_EMAIL_ERROR_MESSAGE);
-            setBusy(false);
-            return;
-          }
+          const normalizedStudentEmail = normalizeEmail(studentEmail);
           setPendingRole('student');
           setPendingCareerYear(careerYear);
           setPendingFaculty(degree ? resolveFacultyFromDegree(degree) : faculty);
           setPendingDegree(degree);
-          const cred = await createUserWithEmailAndPassword(auth, normalizedStudentEmail, password);
+          const cred = await createUserWithEmailAndPassword(
+            auth,
+            normalizedStudentEmail,
+            studentPassword
+          );
           if (name.trim()) {
             await updateProfile(cred.user, { displayName: name.trim() });
           }
@@ -254,7 +314,7 @@ export function AuthModal({
           onAuthCompleted?.({ role: 'student' });
         }
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPassword);
         onNotify('Sesión iniciada');
         onAuthCompleted?.({});
       }
@@ -267,7 +327,7 @@ export function AuthModal({
       const raw = err instanceof Error ? err.message : String(err);
       if (code === 'auth/operation-not-allowed' || raw.includes('operation-not-allowed')) {
         setErrorMsg(
-          'El acceso por correo/contraseña aún no está activado en Firebase Console (Authentication → Sign-in method). Usa el botón de Google o actívalo en la consola.'
+          'El acceso por correo y contraseña no está activado en este momento. Usa el botón de Google.'
         );
       } else if (
         mode === 'login' &&
@@ -276,6 +336,10 @@ export function AuthModal({
           code === 'auth/user-not-found')
       ) {
         setErrorMsg('Correo o contraseña incorrectos.');
+      } else if (code === 'auth/email-already-in-use') {
+        setErrorMsg('Ya existe una cuenta registrada con ese correo. Inicia sesión en su lugar.');
+      } else if (code === 'auth/weak-password') {
+        setErrorMsg('La contraseña es demasiado débil. Usa al menos 6 caracteres.');
       } else if (code === 'auth/invalid-email') {
         setErrorMsg('El correo electrónico no tiene un formato válido.');
       } else if (code === 'auth/too-many-requests') {
@@ -283,7 +347,7 @@ export function AuthModal({
       } else if (code === 'auth/network-request-failed') {
         setErrorMsg('Sin conexión. Revisa tu red e inténtalo de nuevo.');
       } else {
-        setErrorMsg(raw);
+        setErrorMsg('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.');
       }
     } finally {
       setBusy(false);
@@ -292,7 +356,7 @@ export function AuthModal({
 
   const handlePasswordReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = email.trim();
+    const cleanEmail = resetEmail.trim();
     const neutralMessage =
       'Si existe una cuenta asociada a ese correo, te hemos enviado un enlace para restablecer tu contraseña. Revisa tu bandeja de entrada y spam.';
 
@@ -429,16 +493,16 @@ export function AuthModal({
               </button>
 
               {showEmailLogin && !showForgotPassword && (
-                <form onSubmit={handleEmailSubmit} className="mt-3 space-y-3">
+                <form noValidate onSubmit={handleEmailSubmit} className="mt-3 space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
                       Correo electrónico
                     </label>
                     <input
                       type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      autoComplete="email"
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
                       placeholder="tu@correo.com"
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                     />
@@ -451,9 +515,9 @@ export function AuthModal({
                       <button
                         type="button"
                         onClick={() => {
+                          setResetEmail(loginEmail);
                           setShowForgotPassword(true);
-                          setErrorMsg(null);
-                          setResetSentMsg(null);
+                          clearFeedback();
                         }}
                         className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
                       >
@@ -462,10 +526,9 @@ export function AuthModal({
                     </div>
                     <input
                       type="password"
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
                       placeholder="Tu contraseña"
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                     />
@@ -481,7 +544,7 @@ export function AuthModal({
               )}
 
               {showEmailLogin && showForgotPassword && (
-                <form onSubmit={handlePasswordReset} className="mt-3 space-y-3">
+                <form noValidate onSubmit={handlePasswordReset} className="mt-3 space-y-3">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     Escribe tu correo electrónico y te enviaremos un enlace para restablecer tu
                     contraseña. Si entras con Google, tu contraseña se gestiona desde tu cuenta de
@@ -493,9 +556,9 @@ export function AuthModal({
                     </label>
                     <input
                       type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      autoComplete="email"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
                       placeholder="tu@correo.com"
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                     />
@@ -511,8 +574,7 @@ export function AuthModal({
                     type="button"
                     onClick={() => {
                       setShowForgotPassword(false);
-                      setErrorMsg(null);
-                      setResetSentMsg(null);
+                      clearFeedback();
                     }}
                     className="w-full py-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center justify-center gap-1 cursor-pointer"
                   >
@@ -545,7 +607,9 @@ export function AuthModal({
                 type="button"
                 onClick={() => {
                   setRegisterRole('student');
-                  setErrorMsg(null);
+                  setBusinessEmail('');
+                  setBusinessPassword('');
+                  clearFeedback();
                 }}
                 className="group p-5 rounded-2xl border-2 border-slate-200 hover:border-[#2563EB] hover:bg-blue-50/40 dark:hover:bg-blue-500/15 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer"
               >
@@ -574,7 +638,9 @@ export function AuthModal({
                 type="button"
                 onClick={() => {
                   setRegisterRole('business');
-                  setErrorMsg(null);
+                  setStudentEmail('');
+                  setStudentPassword('');
+                  clearFeedback();
                 }}
                 className="group p-5 rounded-2xl border-2 border-slate-200 hover:border-amber-500 hover:bg-amber-50/40 dark:hover:bg-amber-500/15 text-left transition-all flex flex-col justify-between gap-4 cursor-pointer"
               >
@@ -609,8 +675,9 @@ export function AuthModal({
               type="button"
               onClick={() => {
                 setRegisterRole(null);
-                setErrorMsg(null);
-                setStudentEmailError(null);
+                setStudentEmail('');
+                setStudentPassword('');
+                clearFeedback();
               }}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
             >
@@ -647,14 +714,14 @@ export function AuthModal({
               <span className="h-px bg-slate-200 flex-1" />
             </div>
 
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
+            <form noValidate onSubmit={handleEmailSubmit} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Nombre y Apellidos
                 </label>
                 <input
                   type="text"
-                  required
+                  autoComplete="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ej. Sofía García"
@@ -730,10 +797,10 @@ export function AuthModal({
                 </label>
                 <input
                   type="email"
-                  required
-                  value={email}
+                  autoComplete="off"
+                  value={studentEmail}
                   onChange={(e) => {
-                    setEmail(e.target.value);
+                    setStudentEmail(e.target.value);
                     if (studentEmailError) setStudentEmailError(null);
                   }}
                   placeholder="nombre@alum.uca.es"
@@ -761,10 +828,9 @@ export function AuthModal({
                 </label>
                 <input
                   type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  value={studentPassword}
+                  onChange={(e) => setStudentPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
                 />
@@ -787,7 +853,9 @@ export function AuthModal({
               type="button"
               onClick={() => {
                 setRegisterRole(null);
-                setErrorMsg(null);
+                setBusinessEmail('');
+                setBusinessPassword('');
+                clearFeedback();
               }}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
             >
@@ -799,15 +867,13 @@ export function AuthModal({
               Acceso directo para propietarios y negocios locales. Sin datos académicos ni hábitos: solo tu contacto comercial para enviar solicitudes a moderación.
             </p>
 
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
+            <form noValidate onSubmit={handleEmailSubmit} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Nombre del negocio o propietario
                 </label>
                 <input
                   type="text"
-                  required
-                  minLength={2}
                   maxLength={120}
                   value={businessName}
                   onChange={(e) => setBusinessName(e.target.value)}
@@ -822,8 +888,6 @@ export function AuthModal({
                 </label>
                 <input
                   type="tel"
-                  required
-                  minLength={6}
                   maxLength={24}
                   value={businessPhone}
                   onChange={(e) => setBusinessPhone(e.target.value)}
@@ -908,9 +972,9 @@ export function AuthModal({
                 </label>
                 <input
                   type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="off"
+                  value={businessEmail}
+                  onChange={(e) => setBusinessEmail(e.target.value)}
                   placeholder="contacto@tunegocio.com"
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
                 />
@@ -921,10 +985,9 @@ export function AuthModal({
                 </label>
                 <input
                   type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  value={businessPassword}
+                  onChange={(e) => setBusinessPassword(e.target.value)}
                   placeholder="Mínimo 6 caracteres"
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none focus:ring-2 focus:ring-amber-500"
                 />

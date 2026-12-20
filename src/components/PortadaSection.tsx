@@ -255,19 +255,7 @@ function PartyPenSvg() {
   );
 }
 
-const SEED_CREDITS_STORAGE_KEY = 'unilife_seed_credits_overrides';
 
-function loadSeedCreditOverrides(): Record<string, number> {
-  try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(SEED_CREDITS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
-  } catch {
-    return {};
-  }
-}
 
 function formatShortAlertDate(isoDate: string): string {
   const parts = isoDate.split('-').map(Number);
@@ -319,9 +307,6 @@ export function PortadaSection({
   const [showAllRanking, setShowAllRanking] = useState(false);
 
   // Moderator ranking points editor state
-  const [seedCreditOverrides, setSeedCreditOverrides] = useState<Record<string, number>>(
-    loadSeedCreditOverrides
-  );
   const [editingStudentKey, setEditingStudentKey] = useState<string | null>(null);
   const [editPointsMode, setEditPointsMode] = useState<'add' | 'subtract' | 'set'>('add');
   const [editPointsValue, setEditPointsValue] = useState<number>(15);
@@ -543,19 +528,6 @@ export function PortadaSection({
 
     const isSampleItem = Boolean(isSeedPreview || SEEDED_ITEM_IDS.has(itemId));
     if (isSampleItem) {
-      const seedKey = `seed:${cleanName.toLowerCase()}`;
-      const existing = rankingMap.get(seedKey);
-      if (existing) {
-        existing.credits += reward;
-      } else {
-        rankingMap.set(seedKey, {
-          key: seedKey,
-          name: cleanName,
-          faculty: authorFaculty || 'ETSIA (Ingeniería)',
-          credits: reward,
-          isRealAccount: false,
-        });
-      }
       return;
     }
 
@@ -613,9 +585,6 @@ export function PortadaSection({
     if (student.isRealAccount && student.uid && !authoritativeUids.has(student.uid)) {
       student.credits = computedByUid.get(student.uid) || 0;
     }
-    if (!student.isRealAccount && typeof seedCreditOverrides[student.key] === 'number') {
-      student.credits = Math.max(0, Math.round(seedCreditOverrides[student.key]));
-    }
   }
 
   const rankedStudents = Array.from(rankingMap.values()).sort((a, b) => {
@@ -667,22 +636,7 @@ export function PortadaSection({
           },
         });
         onNotify?.(
-          `Puntos de ${editingStudent.name} actualizados a ${updated} cr. en tiempo real`,
-          'success'
-        );
-      } else {
-        const nextOverrides = {
-          ...seedCreditOverrides,
-          [editingStudent.key]: computedPreviewCredits,
-        };
-        setSeedCreditOverrides(nextOverrides);
-        try {
-          localStorage.setItem(SEED_CREDITS_STORAGE_KEY, JSON.stringify(nextOverrides));
-        } catch {
-          // Ignore storage issues
-        }
-        onNotify?.(
-          `Puntos de ${editingStudent.name} actualizados a ${computedPreviewCredits} cr.`,
+          `Puntos de ${editingStudent.name} actualizados a ${updated} pts en tiempo real`,
           'success'
         );
       }
@@ -1701,6 +1655,16 @@ export function PortadaSection({
                           <h3 className="font-display font-bold text-base text-slate-900 leading-snug">
                             {fiesta.titulo}
                           </h3>
+                          {(() => {
+                            const rawPts = fiesta.puntosEntrada;
+                            const pts = typeof rawPts === 'number' && Number.isFinite(rawPts) ? Math.max(0, Math.round(rawPts)) : 50;
+                            if (pts <= 0) return null;
+                            return (
+                              <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                +{pts} pts UniLife al confirmar compra de entrada
+                              </p>
+                            );
+                          })()}
                         </div>
 
                         {safeHref && (
@@ -1798,6 +1762,16 @@ export function PortadaSection({
                           <h3 className="font-party font-bold text-lg text-slate-900 leading-snug">
                             {fiesta.titulo}
                           </h3>
+                          {(() => {
+                            const rawPts = fiesta.puntosEntrada;
+                            const pts = typeof rawPts === 'number' && Number.isFinite(rawPts) ? Math.max(0, Math.round(rawPts)) : 50;
+                            if (pts <= 0) return null;
+                            return (
+                              <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                +{pts} pts UniLife al confirmar compra de entrada
+                              </p>
+                            );
+                          })()}
                         </div>
 
                         {safeHref && (
@@ -2028,7 +2002,7 @@ export function PortadaSection({
                 }
               >
                 <Trophy className={`w-4 h-4 ${isParty ? 'text-amber-500' : studyAccentText}`} />
-                <span>Ranking de Créditos UniLife</span>
+                <span>Ranking de Puntos UniLife</span>
               </h2>
               <span
                 className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${
@@ -2041,7 +2015,7 @@ export function PortadaSection({
               </span>
             </div>
             <p className="text-xs text-slate-500">
-              Gana créditos ayudando al campus: +25 apuntes · +20 quedadas, clases o coche · +15 reseñas o pisos · +10 guía.
+              Gana pts UniLife ayudando al campus: +25 apuntes · +20 quedadas, clases o coche · +15 reseñas o pisos · +10 guía.
             </p>
           </div>
 
@@ -2054,7 +2028,7 @@ export function PortadaSection({
                     : `${studyAccentPill}`
                 }`}
               >
-                Tu puesto: #{selfRankIndex + 1} · {selfRankEntry.credits} cr.
+                Tu puesto: #{selfRankIndex + 1} · {selfRankEntry.credits} pts
               </span>
             )}
             {isModerator && rankedStudents.length > 0 && (
@@ -2076,7 +2050,7 @@ export function PortadaSection({
                   : studyAccentBg
               }`}
             >
-              <span>{user ? 'Ver mis créditos' : 'Entrar y sumar créditos'}</span>
+              <span>{user ? 'Ver mis puntos' : 'Entrar y sumar pts'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -2188,7 +2162,7 @@ export function PortadaSection({
                           : `${studyAccentPill} border`
                       }`}
                     >
-                      {student.credits} cr.
+                      {student.credits} pts
                     </span>
                     {isModerator && (
                       <button
@@ -2253,7 +2227,7 @@ export function PortadaSection({
                         : `${studyAccentPill} border`
                     }`}
                   >
-                    {selfRankEntry.credits} cr.
+                    {selfRankEntry.credits} pts
                   </span>
                   {isModerator && (
                     <button
@@ -2684,7 +2658,7 @@ export function PortadaSection({
                 >
                   {rankedStudents.map((s, idx) => (
                     <option key={s.key} value={s.key}>
-                      #{idx + 1} · {s.name} ({s.credits} cr.)
+                      #{idx + 1} · {s.name} ({s.credits} pts)
                     </option>
                   ))}
                 </select>
@@ -2715,7 +2689,7 @@ export function PortadaSection({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  {editPointsMode === 'set' ? 'Nueva cantidad total de créditos' : 'Cantidad de créditos'}
+                  {editPointsMode === 'set' ? 'Nueva cantidad total de pts' : 'Cantidad de pts'}
                 </label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
                   {[5, 10, 15, 25, 50, 100].map((amt) => (
@@ -2746,10 +2720,10 @@ export function PortadaSection({
 
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-600">
-                  Actual: <strong className="tabular-nums">{editingStudent.credits} cr.</strong>
+                  Actual: <strong className="tabular-nums">{editingStudent.credits} pts</strong>
                 </span>
                 <span className="font-extrabold text-[#2563EB] tabular-nums">
-                  Nuevo saldo: {computedPreviewCredits} cr.
+                  Nuevo saldo: {computedPreviewCredits} pts
                 </span>
               </div>
 

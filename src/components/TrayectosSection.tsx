@@ -203,7 +203,7 @@ export function TrayectosSection({
         instagram,
       });
       setModalOpen(false);
-      onNotify('Trayecto publicado (+20 Créditos UniLife)');
+      onNotify('Trayecto publicado (+20 pts UniLife)');
     } catch {
       onNotify('Error al publicar el trayecto', 'error');
     } finally {

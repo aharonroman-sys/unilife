@@ -204,7 +204,7 @@ export function PlaceAutocompleteInput({
           placeholder={
             hasMapsKey
               ? placeholder
-              : 'Configura VITE_GOOGLE_MAPS_API_KEY para autocompletar direcciones'
+              : 'Filtra por zona o barrio en el selector'
           }
           className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-9 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB] disabled:opacity-60"
         />

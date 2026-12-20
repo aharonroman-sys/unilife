@@ -416,7 +416,7 @@ export interface AnonymousSuggestion {
 
 export interface DeepLinkFocusTarget {
   tab: NavTab;
-  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject';
+  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject' | 'fiesta';
   id: string;
   subjectId?: string;
   nonce: number;
@@ -510,11 +510,27 @@ export interface FiestaUniversitaria {
   estado: FiestaEstado;
   tasaAplicada: number;
   tasaPagada: boolean;
+  puntosEntrada?: number;
   stripeSessionId?: string | null;
   motivoRechazo?: string;
   contadorClics: number;
   fechaCreacion?: unknown;
   updatedAt?: unknown;
+}
+
+export interface TicketPurchaseRecord {
+  id: string;
+  fiestaId: string;
+  fiestaTitulo: string;
+  discoteca: string;
+  orderId: string;
+  userId: string;
+  userName?: string;
+  puntosAplicados: number;
+  status: 'confirmed';
+  source: 'moderator_confirmed' | 'webhook';
+  confirmedByUid: string;
+  createdAt?: unknown;
 }
 
 export interface PaymentTransaction {

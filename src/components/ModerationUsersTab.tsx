@@ -322,7 +322,7 @@ export function ModerationUsersTab({
               <Skull className="w-3.5 h-3.5" />
               {penaltyStats.totalCount}{' '}
               {penaltyStats.totalCount === 1 ? 'penalización' : 'penalizaciones'} (-
-              {penaltyStats.totalCredits} cr.)
+              {penaltyStats.totalCredits} pts)
             </span>
           </div>
 
@@ -407,7 +407,7 @@ export function ModerationUsersTab({
               <th className="py-3 px-4">Conexión</th>
               <th className="py-3 px-4">Rango</th>
               <th className="py-3 px-4">Facultad / Barrio</th>
-              <th className="py-3 px-4">Créditos</th>
+              <th className="py-3 px-4">pts UniLife</th>
               <th className="py-3 px-4">Penalizaciones</th>
               <th className="py-3 px-4">Rol</th>
               <th className="py-3 px-4">Cuenta</th>
@@ -516,7 +516,7 @@ export function ModerationUsersTab({
                     <td className="py-3 px-4 text-xs font-bold tabular-nums text-slate-900 whitespace-nowrap">
                       {u.role === 'business'
                         ? '—'
-                        : `${effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} cr.`}
+                        : `${effectiveCreditsByUid.get(u.uid) ?? u.credits ?? 0} pts`}
                     </td>
 
                     <td className="py-3 px-4 text-xs max-w-[250px]">
@@ -532,16 +532,16 @@ export function ModerationUsersTab({
                             <Skull className="w-3.5 h-3.5 text-rose-500" />
                             <span>
                               {penaltyCount} {penaltyCount === 1 ? 'vez' : 'veces'} · -
-                              {totalDeducted} cr.
+                              {totalDeducted} pts
                             </span>
                           </button>
                           {latestPenalty && (
                             <p
                               className="text-[11px] text-slate-600 leading-snug line-clamp-2"
-                              title={`-${latestPenalty.creditsDeducted} cr.: ${latestPenalty.reason}`}
+                              title={`-${latestPenalty.creditsDeducted} pts: ${latestPenalty.reason}`}
                             >
                               <span className="font-semibold text-rose-700">
-                                -{latestPenalty.creditsDeducted} cr.:
+                                -{latestPenalty.creditsDeducted} pts:
                               </span>{' '}
                               {latestPenalty.reason}
                             </p>
@@ -594,7 +594,7 @@ export function ModerationUsersTab({
                           className="text-xs font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Skull className="w-3.5 h-3.5" />
-                          Restar créditos
+                          Restar pts
                         </button>
                       )}
                       {!isSelf && (

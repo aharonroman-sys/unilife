@@ -1,9 +1,12 @@
-import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type App, type ServiceAccount } from 'firebase-admin/app';
 import { FieldValue, getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getMessaging, type Messaging } from 'firebase-admin/messaging';
 
 export { FieldValue };
 
+let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
+let cachedMessaging: Messaging | null = null;
 let cachedKeyFingerprint = '';
 let cachedDiag = 'FIREBASE_SERVICE_ACCOUNT_JSON_not_set';
 
@@ -62,7 +65,9 @@ function parseServiceAccountJson(rawInput: string): {
 export function getAdminFirestore(): Firestore | null {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() || '';
   if (!raw) {
+    cachedApp = null;
     cachedDb = null;
+    cachedMessaging = null;
     cachedKeyFingerprint = '';
     cachedDiag = 'FIREBASE_SERVICE_ACCOUNT_JSON_not_set';
     return null;
@@ -95,18 +100,32 @@ export function getAdminFirestore(): Firestore | null {
         ? getFirestore(app, cfg.firestoreDatabaseId)
         : getFirestore(app);
 
+    cachedApp = app;
     cachedDb = db;
+    cachedMessaging = getMessaging(app);
     cachedKeyFingerprint = fingerprint;
     cachedDiag = `admin_ready(project=${effectiveProjectId},db=${cfg.firestoreDatabaseId || '(default)'})`;
     return db;
   } catch (err) {
     const reason = err instanceof Error ? err.message.slice(0, 120) : 'parse_error';
+    cachedApp = null;
     cachedDb = null;
+    cachedMessaging = null;
     cachedKeyFingerprint = '';
     cachedDiag = `FIREBASE_SERVICE_ACCOUNT_JSON_invalid(${reason})`;
     console.error('Firebase Admin initialization error (no secrets logged):', cachedDiag);
     return null;
   }
+}
+
+export function getAdminMessaging(): Messaging | null {
+  getAdminFirestore();
+  return cachedMessaging;
+}
+
+export function getAdminApp(): App | null {
+  getAdminFirestore();
+  return cachedApp;
 }
 
 export function getAdminStatusDiag(): string {

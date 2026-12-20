@@ -9,7 +9,7 @@ import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
 import { SpotsMap } from './SpotsMap';
 import { BARRIOS, SPOT_CATEGORIES } from '../data/campusData';
-import { isValidCoordinates } from '../lib/maps';
+import { GOOGLE_MAPS_API_KEY, isValidCoordinates } from '../lib/maps';
 import {
   createSpot,
   DEFAULT_PUBLICATION_FEES,
@@ -373,23 +373,34 @@ export function GuiaSection({
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => setShowMap((prev) => !prev)}
-            className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              showMap
-                ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <MapIcon className="w-3.5 h-3.5" />
-            <span>{showMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
-          </button>
+          {GOOGLE_MAPS_API_KEY && (
+            <button
+              type="button"
+              onClick={() => setShowMap((prev) => !prev)}
+              className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                showMap
+                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>{showMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {showMap && <SpotsMap spots={filtered} onFocusCard={handleFocusCard} />}
+      {showMap && GOOGLE_MAPS_API_KEY && <SpotsMap spots={filtered} onFocusCard={handleFocusCard} />}
 
+      {filtered.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+          <MapPin className="w-9 h-9 text-slate-300 mx-auto mb-2" />
+          <h3 className="font-bold text-slate-900">Todavía no hay sitios en esta zona</h3>
+          <p className="text-sm text-slate-500 mt-1">
+            Prueba otra categoría o añade el primer lugar recomendado del campus.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         {filtered.map((spot) => {
           const canDelete = Boolean(
@@ -522,6 +533,7 @@ export function GuiaSection({
           );
         })}
       </div>
+      )}
 
       {/* Add Spot Modal */}
       <Modal

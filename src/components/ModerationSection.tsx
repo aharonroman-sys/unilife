@@ -35,13 +35,21 @@ import {
   XCircle,
 } from 'lucide-react';
 import { firebaseConfig, MODERATOR_EMAIL } from '../lib/firebase';
-import { computeUserActivityCreditsMap, resolveRealUserCredits } from '../lib/ranks';
+import {
+  computeUserActivityCreditsMap,
+  DEFAULT_TICKET_PURCHASE_POINTS,
+  MAX_TICKET_PURCHASE_POINTS,
+  MIN_TICKET_PURCHASE_POINTS,
+  resolveRealUserCredits,
+  sanitizeTicketPurchasePoints,
+} from '../lib/ranks';
 import { Modal } from './Modal';
 import { ModerationPollsTab } from './ModerationPollsTab';
 import { ModerationUsersTab } from './ModerationUsersTab';
 import { PhotoPicker } from './PhotoPicker';
 import {
   DEFAULT_PUBLICATION_FEES,
+  confirmTicketPurchase,
   createFiestaUniversitaria,
   deductUserCreditsWithPenalty,
   deleteAnonymousSuggestion,
@@ -61,11 +69,13 @@ import {
   savePublicationFees,
   seedCampusDatabase,
   setContentStatus,
+  subscribeTicketPurchases,
   subscribeUserPenaltyHistory,
   syncUserCreditsAndLeaderboard,
   toggleNoClassNoticeActive,
   updateAnonymousSuggestionStatus,
   updateCollaborationStatus,
+  updateFiestaTicketPoints,
   upsertNoClassNotice,
 } from '../services/firestoreService';
 import type {
@@ -83,6 +93,7 @@ import type {
   PaymentTransaction,
   PublicationFeesConfig,
   StudyNote,
+  TicketPurchaseRecord,
   Subject,
   SubjectReview,
   TutorOffer,
@@ -232,7 +243,19 @@ export function ModerationSection({
   const [directFecha, setDirectFecha] = useState('');
   const [directTicketUrl, setDirectTicketUrl] = useState('');
   const [directImagenUrl, setDirectImagenUrl] = useState('');
+  const [directPuntosEntrada, setDirectPuntosEntrada] = useState<string>(
+    String(DEFAULT_TICKET_PURCHASE_POINTS)
+  );
   const [creatingDirectFiesta, setCreatingDirectFiesta] = useState(false);
+
+  // Ticket purchase points config & idempotent confirmation state
+  const [fiestaPointsById, setFiestaPointsById] = useState<Record<string, string>>({});
+  const [savingFiestaPointsId, setSavingFiestaPointsId] = useState<string | null>(null);
+  const [ticketPurchases, setTicketPurchases] = useState<TicketPurchaseRecord[]>([]);
+  const [purchaseFiestaId, setPurchaseFiestaId] = useState('');
+  const [purchaseUserId, setPurchaseUserId] = useState('');
+  const [purchaseOrderId, setPurchaseOrderId] = useState('');
+  const [confirmingPurchase, setConfirmingPurchase] = useState(false);
 
   useEffect(() => {
     setFeePisosInput(String(publicationFees.precio_publicacion_pisos));
@@ -283,6 +306,16 @@ export function ModerationSection({
     };
   }, [user, isModerator, userUidsKey]);
 
+  useEffect(() => {
+    if (!user || !isModerator) {
+      setTicketPurchases([]);
+      return;
+    }
+    return subscribeTicketPurchases(setTicketPurchases, () => {
+      onNotify('No se pudo cargar el historial de compras de entradas.', 'error');
+    });
+  }, [user, isModerator, onNotify]);
+
   const activityByUid = useMemo(
     () =>
       computeUserActivityCreditsMap({
@@ -297,6 +330,18 @@ export function ModerationSection({
     [notes, meetups, carpools, tutors, reviews, housing, spots]
   );
 
+  const ticketCreditsByUid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const p of ticketPurchases) {
+      if (!p.userId) continue;
+      const pts = Number.isFinite(Number(p.puntosAplicados))
+        ? Math.max(0, Math.round(Number(p.puntosAplicados)))
+        : 0;
+      map.set(p.userId, (map.get(p.userId) || 0) + pts);
+    }
+    return map;
+  }, [ticketPurchases]);
+
   const effectiveCreditsByUid = useMemo(() => {
     const map = new Map<string, number>();
     for (const u of users) {
@@ -307,13 +352,14 @@ export function ModerationSection({
         resolveRealUserCredits({
           storedCredits: u.credits,
           activityCredits: activityByUid.get(u.uid) || 0,
+          ticketPurchaseCredits: ticketCreditsByUid.get(u.uid) || 0,
           totalPenaltiesDeducted: totalDeducted,
           creditsManuallyAdjusted: u.creditsManuallyAdjusted,
         })
       );
     }
     return map;
-  }, [users, penaltiesByUid, activityByUid]);
+  }, [users, penaltiesByUid, activityByUid, ticketCreditsByUid]);
 
   useEffect(() => {
     if (!user || !isModerator || hasSeedPreviewOnly) return;
@@ -1349,9 +1395,9 @@ export function ModerationSection({
                       </div>
 
                       <div className="pt-3 border-t border-slate-200/80 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
-                        <div className="lg:col-span-3">
+                        <div className="lg:col-span-2">
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Tasa a cobrar (EUR)
+                            Tasa (EUR)
                           </label>
                           <div className="relative">
                             <input
@@ -1366,7 +1412,7 @@ export function ModerationSection({
                                   [fiesta.id]: e.target.value,
                                 }))
                               }
-                              className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-8 py-2 text-xs sm:text-sm font-bold tabular-nums"
+                              className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-7 py-2 text-xs sm:text-sm font-bold tabular-nums"
                             />
                             <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
                               €
@@ -1374,7 +1420,64 @@ export function ModerationSection({
                           </div>
                         </div>
 
-                        <div className="lg:col-span-4">
+                        <div className="lg:col-span-2">
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Pts entrada
+                          </label>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={MIN_TICKET_PURCHASE_POINTS}
+                              max={MAX_TICKET_PURCHASE_POINTS}
+                              step={1}
+                              value={
+                                fiestaPointsById[fiesta.id] ??
+                                String(sanitizeTicketPurchasePoints(fiesta.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS))
+                              }
+                              onChange={(e) =>
+                                setFiestaPointsById((prev) => ({
+                                  ...prev,
+                                  [fiesta.id]: e.target.value,
+                                }))
+                              }
+                              className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs sm:text-sm font-bold tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingFiestaPointsId === fiesta.id}
+                              onClick={async () => {
+                                const rawVal =
+                                  fiestaPointsById[fiesta.id] ??
+                                  String(sanitizeTicketPurchasePoints(fiesta.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS));
+                                setSavingFiestaPointsId(fiesta.id);
+                                try {
+                                  const savedPts = await updateFiestaTicketPoints(fiesta.id, rawVal);
+                                  setFiestaPointsById((prev) => ({
+                                    ...prev,
+                                    [fiesta.id]: String(savedPts),
+                                  }));
+                                  onNotify(
+                                    `Puntos por entrada actualizados a ${savedPts} pts UniLife`
+                                  );
+                                } catch (err) {
+                                  onNotify(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'No se pudieron guardar los puntos por entrada',
+                                    'error'
+                                  );
+                                } finally {
+                                  setSavingFiestaPointsId(null);
+                                }
+                              }}
+                              className="px-2.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                            >
+                              {savingFiestaPointsId === fiesta.id ? '...' : 'OK'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-3">
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                             Motivo si se rechaza
                           </label>
@@ -1495,6 +1598,20 @@ export function ModerationSection({
                 e.preventDefault();
                 setCreatingDirectFiesta(true);
                 try {
+                  const parsedPts = Number(String(directPuntosEntrada).trim().replace(',', '.'));
+                  if (
+                    !Number.isFinite(parsedPts) ||
+                    !Number.isInteger(parsedPts) ||
+                    parsedPts < MIN_TICKET_PURCHASE_POINTS ||
+                    parsedPts > MAX_TICKET_PURCHASE_POINTS
+                  ) {
+                    onNotify(
+                      `Los puntos por entrada deben ser un número entero entre ${MIN_TICKET_PURCHASE_POINTS} y ${MAX_TICKET_PURCHASE_POINTS}.`,
+                      'error'
+                    );
+                    setCreatingDirectFiesta(false);
+                    return;
+                  }
                   await createFiestaUniversitaria({
                     titulo: directTitulo,
                     discoteca: directDiscoteca,
@@ -1505,13 +1622,15 @@ export function ModerationSection({
                     creadorNombre: 'Organización UniLife UCA',
                     creadorRol: 'moderador',
                     tasaAplicada: 0,
+                    puntosEntrada: parsedPts,
                   });
                   setDirectTitulo('');
                   setDirectDiscoteca('');
                   setDirectFecha('');
                   setDirectTicketUrl('');
                   setDirectImagenUrl('');
-                  onNotify('Fiesta publicada directamente en Inicio (0,00 € · sin pasarela)');
+                  setDirectPuntosEntrada(String(DEFAULT_TICKET_PURCHASE_POINTS));
+                  onNotify(`Fiesta publicada en Inicio (0,00 € · +${parsedPts} pts por entrada)`);
                 } catch (err) {
                   onNotify(
                     err instanceof Error ? err.message : 'No se pudo publicar la fiesta',
@@ -1598,6 +1717,27 @@ export function ModerationSection({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Puntos UniLife al confirmar compra de entrada (0–{MAX_TICKET_PURCHASE_POINTS} pts)
+                </label>
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={MIN_TICKET_PURCHASE_POINTS}
+                    max={MAX_TICKET_PURCHASE_POINTS}
+                    step={1}
+                    required
+                    value={directPuntosEntrada}
+                    onChange={(e) => setDirectPuntosEntrada(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-3 pr-10 py-2 text-sm font-bold tabular-nums"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                    pts
+                  </span>
+                </div>
+              </div>
+
               <PhotoPicker
                 value={directImagenUrl}
                 onChange={setDirectImagenUrl}
@@ -1676,13 +1816,14 @@ export function ModerationSection({
                       <th className="py-2.5 px-3.5">Estado y Pago</th>
                       <th className="py-2.5 px-3.5">Clics</th>
                       <th className="py-2.5 px-3.5">Tasa</th>
+                      <th className="py-2.5 px-3.5">Pts entrada</th>
                       <th className="py-2.5 px-3.5 text-right">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {fiestas.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-slate-500">
+                        <td colSpan={8} className="py-8 text-center text-slate-500">
                           Aún no hay fiestas registradas en Firestore.
                         </td>
                       </tr>
@@ -1749,6 +1890,60 @@ export function ModerationSection({
                             </td>
                             <td className="py-2.5 px-3.5 font-bold text-slate-900 tabular-nums whitespace-nowrap">
                               {feeEur.toFixed(2)} €
+                            </td>
+                            <td className="py-2.5 px-3.5 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={MIN_TICKET_PURCHASE_POINTS}
+                                  max={MAX_TICKET_PURCHASE_POINTS}
+                                  step={1}
+                                  aria-label={`Puntos por entrada para ${f.titulo}`}
+                                  value={
+                                    fiestaPointsById[f.id] ??
+                                    String(sanitizeTicketPurchasePoints(f.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS))
+                                  }
+                                  onChange={(e) =>
+                                    setFiestaPointsById((prev) => ({
+                                      ...prev,
+                                      [f.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-16 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-bold tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={savingFiestaPointsId === f.id}
+                                  onClick={async () => {
+                                    const rawVal =
+                                      fiestaPointsById[f.id] ??
+                                      String(sanitizeTicketPurchasePoints(f.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS));
+                                    setSavingFiestaPointsId(f.id);
+                                    try {
+                                      const savedPts = await updateFiestaTicketPoints(f.id, rawVal);
+                                      setFiestaPointsById((prev) => ({
+                                        ...prev,
+                                        [f.id]: String(savedPts),
+                                      }));
+                                      onNotify(
+                                        `Recompensa de «${f.titulo}» actualizada a ${savedPts} pts UniLife por entrada`
+                                      );
+                                    } catch (err) {
+                                      onNotify(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'No se pudieron guardar los puntos por entrada',
+                                        'error'
+                                      );
+                                    } finally {
+                                      setSavingFiestaPointsId(null);
+                                    }
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {savingFiestaPointsId === f.id ? '...' : 'OK'}
+                                </button>
+                              </div>
                             </td>
                             <td className="py-2.5 px-3.5 text-right whitespace-nowrap space-x-2">
                               {safeHref && (
@@ -1819,6 +2014,209 @@ export function ModerationSection({
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+
+          {/* Bloque 4: Confirmación idempotente de compras de entradas + Auditoría */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <form
+              noValidate
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!purchaseFiestaId) {
+                  onNotify('Selecciona una fiesta o pub.', 'error');
+                  return;
+                }
+                if (!purchaseUserId) {
+                  onNotify('Selecciona al estudiante comprador.', 'error');
+                  return;
+                }
+                if (purchaseOrderId.trim().length < 3) {
+                  onNotify('Introduce el ID de compra o pedido (mínimo 3 caracteres).', 'error');
+                  return;
+                }
+                setConfirmingPurchase(true);
+                try {
+                  const res = await confirmTicketPurchase({
+                    fiestaId: purchaseFiestaId,
+                    orderId: purchaseOrderId,
+                    userId: purchaseUserId,
+                    moderatorUid: user.uid,
+                  });
+                  if (res.alreadyProcessed) {
+                    onNotify(
+                      `Este pedido ya fue confirmado previamente (${res.puntosAplicados} pts). No se duplicaron puntos.`,
+                      'info'
+                    );
+                  } else {
+                    onNotify(
+                      `Compra confirmada: +${res.puntosAplicados} pts UniLife sumados a ${res.userName || 'el estudiante'} (${res.fiestaTitulo}).`
+                    );
+                    setPurchaseOrderId('');
+                  }
+                } catch (err) {
+                  onNotify(
+                    err instanceof Error ? err.message : 'No se pudo confirmar la compra.',
+                    'error'
+                  );
+                } finally {
+                  setConfirmingPurchase(false);
+                }
+              }}
+              className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-3.5"
+            >
+              <div>
+                <h2 className="font-display font-bold text-base text-slate-900">
+                  Bloque 4 · Confirmar compra de entrada (+pts UniLife)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Registra un pedido confirmado (Fourvenues, Enterticket o taquilla). Si el mismo ID de pedido ya se procesó, no se duplicarán puntos.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Fiesta / Pub
+                </label>
+                <select
+                  value={purchaseFiestaId}
+                  onChange={(e) => setPurchaseFiestaId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <option value="">Selecciona una fiesta o pub...</option>
+                  {fiestas.map((f) => {
+                    const pts = sanitizeTicketPurchasePoints(f.puntosEntrada, DEFAULT_TICKET_PURCHASE_POINTS);
+                    return (
+                      <option key={f.id} value={f.id}>
+                        {f.titulo} · {f.discoteca} (+{pts} pts)
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Estudiante
+                </label>
+                <select
+                  value={purchaseUserId}
+                  onChange={(e) => setPurchaseUserId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                >
+                  <option value="">Selecciona un estudiante...</option>
+                  {users
+                    .filter((u) => u.role !== 'business')
+                    .map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.name} ({u.faculty})
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ID de compra / pedido
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={purchaseOrderId}
+                  onChange={(e) => setPurchaseOrderId(e.target.value)}
+                  placeholder="Ej. FV-2026-98432"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono"
+                />
+              </div>
+
+              {purchaseFiestaId && (() => {
+                const selectedFiesta = fiestas.find((f) => f.id === purchaseFiestaId);
+                if (!selectedFiesta) return null;
+                const ptsToFreeze = sanitizeTicketPurchasePoints(
+                  selectedFiesta.puntosEntrada,
+                  DEFAULT_TICKET_PURCHASE_POINTS
+                );
+                return (
+                  <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-slate-700 flex items-center justify-between">
+                    <span>Se registrarán y congelarán en esta compra:</span>
+                    <strong className="text-[#2563EB] tabular-nums">+{ptsToFreeze} pts UniLife</strong>
+                  </div>
+                );
+              })()}
+
+              <button
+                type="submit"
+                disabled={confirmingPurchase}
+                className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{confirmingPurchase ? 'Confirmando...' : 'Confirmar compra y sumar pts'}</span>
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+                <h3 className="font-display font-bold text-sm text-slate-900">
+                  Auditoría de compras confirmadas ({ticketPurchases.length})
+                </h3>
+                <span className="text-[11px] text-slate-500">
+                  Puntos congelados al confirmar
+                </span>
+              </div>
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+                    <th className="py-2.5 px-3.5">Fiesta / Pub</th>
+                    <th className="py-2.5 px-3.5">Estudiante</th>
+                    <th className="py-2.5 px-3.5">ID pedido</th>
+                    <th className="py-2.5 px-3.5">pts aplicados</th>
+                    <th className="py-2.5 px-3.5">Origen</th>
+                    <th className="py-2.5 px-3.5">Fecha</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {ticketPurchases.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
+                        Aún no hay compras de entradas confirmadas.
+                      </td>
+                    </tr>
+                  ) : (
+                    ticketPurchases.map((p) => (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3.5 max-w-[180px]">
+                          <p className="font-bold text-slate-900 truncate">{p.fiestaTitulo}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{p.discoteca}</p>
+                        </td>
+                        <td className="py-2.5 px-3.5 whitespace-nowrap font-medium text-slate-800">
+                          {p.userName || p.userId.slice(0, 10)}
+                        </td>
+                        <td className="py-2.5 px-3.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {p.orderId}
+                        </td>
+                        <td className="py-2.5 px-3.5 font-extrabold text-emerald-700 tabular-nums whitespace-nowrap">
+                          +{p.puntosAplicados} pts
+                        </td>
+                        <td className="py-2.5 px-3.5 text-[11px] text-slate-600 whitespace-nowrap">
+                          {p.source === 'webhook' ? 'Webhook' : 'Moderador'}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-[11px] text-slate-500 whitespace-nowrap">
+                          {formatPenaltyDate({
+                            id: p.id,
+                            userId: p.userId,
+                            type: 'credit_penalty',
+                            creditsDeducted: 0,
+                            reason: '',
+                            moderatorUid: p.confirmedByUid,
+                            seen: true,
+                            createdAt: p.createdAt,
+                          })}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -2915,7 +3313,7 @@ export function ModerationSection({
         title={
           <span className="inline-flex items-center gap-2">
             <Skull className="w-4 h-4 text-rose-600" />
-            <span>Restar créditos UniLife</span>
+            <span>Restar pts UniLife</span>
           </span>
         }
       >
@@ -2938,12 +3336,12 @@ export function ModerationSection({
                     effectiveCreditsByUid.get(penaltyTargetUser.uid) ?? penaltyTargetUser.credits ?? 0,
                 });
                 onNotify(
-                  `Se restaron ${res.deducted} créditos a ${penaltyTargetUser.name} (saldo: ${res.nextCredits} cr.)`
+                  `Se restaron ${res.deducted} pts a ${penaltyTargetUser.name} (saldo: ${res.nextCredits} pts)`
                 );
                 setPenaltyTargetUser(null);
               } catch (err) {
                 const msg =
-                  err instanceof Error ? err.message : 'No se pudieron restar los créditos';
+                  err instanceof Error ? err.message : 'No se pudieron restar los puntos';
                 onNotify(msg, 'error');
               } finally {
                 setPenaltyBusy(false);
@@ -2963,21 +3361,21 @@ export function ModerationSection({
                       (sum, p) => sum + (p.creditsDeducted || 0),
                       0
                     )}{' '}
-                    cr.)
+                    pts)
                   </p>
                 )}
               </div>
               <div className="text-right">
                 <p className="text-xs text-slate-500">Saldo actual</p>
                 <p className="text-sm font-extrabold tabular-nums text-slate-900">
-                  {effectiveCreditsByUid.get(penaltyTargetUser.uid) ?? penaltyTargetUser.credits ?? 0} cr.
+                  {effectiveCreditsByUid.get(penaltyTargetUser.uid) ?? penaltyTargetUser.credits ?? 0} pts
                 </p>
               </div>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Créditos a restar
+                Puntos a restar
               </label>
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {[5, 10, 20, 30, 50].map((amt) => (
@@ -2991,7 +3389,7 @@ export function ModerationSection({
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    -{amt} cr.
+                    -{amt} pts
                   </button>
                 ))}
               </div>
@@ -3052,7 +3450,7 @@ export function ModerationSection({
               <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 text-white border border-rose-500/75 ring-1 ring-rose-500/35 text-xs flex items-start gap-2">
                 <Skull className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                 <span className="leading-snug">
-                  Se te han restado {penaltyCredits} créditos UniLife por:{' '}
+                  Se te han restado {penaltyCredits} pts UniLife por:{' '}
                   {penaltyReason.trim() || '[motivo del comportamiento]'}
                 </span>
               </div>
@@ -3087,7 +3485,7 @@ export function ModerationSection({
         title={
           <span className="inline-flex items-center gap-2">
             <History className="w-4 h-4 text-rose-600" />
-            <span>Historial de créditos restados</span>
+            <span>Historial de pts restados</span>
           </span>
         }
       >
@@ -3113,7 +3511,7 @@ export function ModerationSection({
                   <div>
                     <p className="text-[11px] text-slate-500">Total restado</p>
                     <p className="text-sm font-extrabold text-rose-600 tabular-nums">
-                      -{totalDeducted} cr.
+                      -{totalDeducted} pts
                     </p>
                   </div>
                 </div>
@@ -3121,7 +3519,7 @@ export function ModerationSection({
 
               {list.length === 0 ? (
                 <div className="py-8 text-center text-sm text-slate-500">
-                  Este estudiante no tiene penalizaciones de créditos registradas.
+                  Este estudiante no tiene penalizaciones de puntos registradas.
                 </div>
               ) : (
                 <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
@@ -3133,7 +3531,7 @@ export function ModerationSection({
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold tabular-nums">
                           <Skull className="w-3.5 h-3.5 text-rose-500" />
-                          -{item.creditsDeducted} cr.
+                          -{item.creditsDeducted} pts
                         </span>
                         <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" />
@@ -3170,7 +3568,7 @@ export function ModerationSection({
                   className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Skull className="w-3.5 h-3.5" />
-                  <span>Restar más créditos</span>
+                  <span>Restar más pts</span>
                 </button>
                 <button
                   type="button"

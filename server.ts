@@ -7,12 +7,16 @@ import googlePayHandler from './api/payments/google-pay.ts';
 import createFiestaCheckoutHandler from './api/payments/stripe/create-fiesta-checkout.ts';
 import verifyFiestaCheckoutHandler from './api/payments/stripe/verify-fiesta-checkout.ts';
 import unlockGestureHandler from './api/avatar/desbloquear-gesto.ts';
+import sendTopicPushHandler from './api/notifications/send-topic-push.ts';
+import confirmTicketPurchaseHandler from './api/fiestas/confirm-ticket-purchase.ts';
 import {
   handleStripeConfirmListing,
   handleStripeCreateIntent,
   handleStripeTaxPreview,
   handleStripeWebhook,
 } from './api/_lib/paymentCore.ts';
+
+import { parseAppRoute } from './src/lib/routing.ts';
 
 dotenv.config();
 
@@ -68,6 +72,14 @@ async function startServer() {
     await unlockGestureHandler(req, res);
   });
 
+  app.post('/api/notifications/send-topic-push', async (req: Request, res: Response) => {
+    await sendTopicPushHandler(req, res);
+  });
+
+  app.post('/api/fiestas/confirm-ticket-purchase', async (req: Request, res: Response) => {
+    await confirmTicketPurchaseHandler(req, res);
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -82,6 +94,11 @@ async function startServer() {
     app.get('*', (req: Request, res: Response, next) => {
       if (req.path.startsWith('/.well-known/') || req.path.startsWith('/api/')) {
         next();
+        return;
+      }
+      const parsed = parseAppRoute(req.path);
+      if (parsed.kind === 'not-found') {
+        res.status(404).sendFile(path.join(distDir, 'index.html'));
         return;
       }
       res.sendFile(path.join(distDir, 'index.html'));

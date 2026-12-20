@@ -111,11 +111,7 @@ export function HousingPerimeterMap({
   }, [selectedId, selectedItem]);
 
   if (!GOOGLE_MAPS_API_KEY) {
-    return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-6 mb-6 text-center text-sm text-slate-600">
-        Configura <code className="font-mono text-xs bg-slate-100 px-1.5 py-0.5 rounded">VITE_GOOGLE_MAPS_API_KEY</code> para visualizar el mapa interactivo de perímetro en Algeciras.
-      </div>
-    );
+    return null;
   }
 
   if (

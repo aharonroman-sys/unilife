@@ -207,7 +207,7 @@ export function LocationPickerMap({
       ) : (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-4 text-center text-xs text-slate-500">
           {!GOOGLE_MAPS_API_KEY
-            ? 'El mapa interactivo aparecerá en cuanto esté configurada la clave de Google Maps. Aún puedes fijar tu ubicación con el botón GPS.'
+            ? 'Puedes fijar tu ubicación fácilmente con el botón "Usar mi GPS" o indicar la zona en el formulario.'
             : 'El mapa no está disponible temporalmente. Puedes fijar tus coordenadas con "Usar mi GPS".'}
         </div>
       )}
