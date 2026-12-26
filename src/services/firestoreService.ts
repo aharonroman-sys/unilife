@@ -23,6 +23,7 @@ import { deleteUser, signOut, type User } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import {
   INITIAL_SUBJECTS,
+  PARTY_EVENTS,
   SEED_ACADEMIC_ALERTS,
   SEED_CARPOOLS,
   SEED_HOUSING,
@@ -81,6 +82,7 @@ import type {
   ModeratorNotification,
   ModeratorNotificationSection,
   ModeratorNotificationType,
+  NightlifeEvent,
   TicketPurchaseRecord,
   ModerationReport,
   NoClassNotice,
@@ -5746,5 +5748,212 @@ export async function castPollVote(
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, `polls/${pollId}/votes/${uid}`);
+  }
+}
+
+// =============================================================================
+// NIGHTLIFE EVENTS & VENUES (DISCOTECAS, BARES Y ENTRADAS EN INICIO)
+// =============================================================================
+
+function nightlifeEventMillis(item: NightlifeEvent): number {
+  const ts = item.createdAt as { toMillis?: () => number; seconds?: number } | number | undefined;
+  if (typeof ts === 'number') return ts;
+  if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+  if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+  const match = /^nv-(\d+)/.exec(item.id);
+  return match ? Number(match[1]) : 0;
+}
+
+export function subscribeNightlifeEvents(
+  isModerator: boolean,
+  onData: (items: NightlifeEvent[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  const target = isModerator
+    ? collection(db, 'nightlifeEvents')
+    : query(collection(db, 'nightlifeEvents'), where('isActive', '==', true));
+
+  return onSnapshot(
+    target,
+    (snapshot) => {
+      const list: NightlifeEvent[] = [];
+      snapshot.forEach((d) => {
+        list.push(d.data() as NightlifeEvent);
+      });
+      list.sort((a, b) => nightlifeEventMillis(b) - nightlifeEventMillis(a));
+      onData(list);
+    },
+    (error) => {
+      onData([]);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export interface NightlifeEventPayload {
+  venue: string;
+  title: string;
+  zone?: string;
+  priceLabel: string;
+  dateLabel: string;
+  statusTag?: string;
+  description?: string;
+  imageUrl?: string;
+  ticketUrl?: string;
+  isActive?: boolean;
+}
+
+function validateNightlifePayload(payload: NightlifeEventPayload) {
+  const venue = payload.venue.trim().slice(0, 120);
+  const title = payload.title.trim().slice(0, 140);
+  const zone = (payload.zone || '').trim().slice(0, 100);
+  const priceLabel = payload.priceLabel.trim().slice(0, 80);
+  const dateLabel = payload.dateLabel.trim().slice(0, 80);
+  const statusTag = (payload.statusTag || '').trim().slice(0, 40);
+  const description = (payload.description || '').trim().slice(0, 500);
+  const rawTicketUrl = (payload.ticketUrl || '').trim();
+
+  if (venue.length < 2) {
+    throw new Error('Escribe el nombre de la discoteca, pub o bar (mínimo 2 caracteres).');
+  }
+  if (title.length < 3) {
+    throw new Error('Escribe el título del evento o entrada (mínimo 3 caracteres).');
+  }
+  if (!priceLabel) {
+    throw new Error('Indica el precio (por ejemplo: «Anticipada 8€ + copa» o «Entrada libre»).');
+  }
+  if (dateLabel.length < 2) {
+    throw new Error('Indica la fecha u horario (por ejemplo: «Jueves · 23:55h»).');
+  }
+
+  let ticketUrl = '';
+  if (rawTicketUrl) {
+    ticketUrl = sanitizeExternalHttpUrl(rawTicketUrl).slice(0, 500);
+  }
+
+  return { venue, title, zone, priceLabel, dateLabel, statusTag, description, ticketUrl };
+}
+
+export async function createNightlifeEvent(
+  payload: NightlifeEventPayload,
+  moderatorUid: string
+): Promise<string> {
+  const clean = validateNightlifePayload(payload);
+  let resolvedImageUrl = '';
+  if (payload.imageUrl?.trim()) {
+    const uploaded = await uploadPhotoSmart('fiestas', moderatorUid, payload.imageUrl);
+    if (uploaded) resolvedImageUrl = uploaded.slice(0, 160000);
+  }
+
+  const id = `nv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const docData: Record<string, unknown> = {
+    id,
+    venue: clean.venue,
+    title: clean.title,
+    priceLabel: clean.priceLabel,
+    dateLabel: clean.dateLabel,
+    description: clean.description,
+    isActive: payload.isActive !== false,
+    createdByUid: moderatorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (clean.zone) docData.zone = clean.zone;
+  if (clean.statusTag) docData.statusTag = clean.statusTag;
+  if (resolvedImageUrl) docData.imageUrl = resolvedImageUrl;
+  if (clean.ticketUrl) docData.ticketUrl = clean.ticketUrl;
+
+  try {
+    await setDoc(doc(db, 'nightlifeEvents', id), docData);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `nightlifeEvents/${id}`);
+  }
+}
+
+export async function updateNightlifeEvent(
+  eventId: string,
+  payload: NightlifeEventPayload,
+  moderatorUid: string
+): Promise<void> {
+  const clean = validateNightlifePayload(payload);
+  let resolvedImageUrl = '';
+  if (payload.imageUrl?.trim()) {
+    const uploaded = await uploadPhotoSmart('fiestas', moderatorUid, payload.imageUrl);
+    if (uploaded) resolvedImageUrl = uploaded.slice(0, 160000);
+  }
+
+  const patch: Record<string, unknown> = {
+    venue: clean.venue,
+    title: clean.title,
+    priceLabel: clean.priceLabel,
+    dateLabel: clean.dateLabel,
+    description: clean.description,
+    zone: clean.zone ? clean.zone : deleteField(),
+    statusTag: clean.statusTag ? clean.statusTag : deleteField(),
+    imageUrl: resolvedImageUrl ? resolvedImageUrl : deleteField(),
+    ticketUrl: clean.ticketUrl ? clean.ticketUrl : deleteField(),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof payload.isActive === 'boolean') {
+    patch.isActive = payload.isActive;
+  }
+
+  try {
+    await updateDoc(doc(db, 'nightlifeEvents', eventId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `nightlifeEvents/${eventId}`);
+  }
+}
+
+export async function toggleNightlifeEventActive(
+  eventId: string,
+  isActive: boolean
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'nightlifeEvents', eventId), {
+      isActive,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `nightlifeEvents/${eventId}`);
+  }
+}
+
+export async function deleteNightlifeEvent(eventId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'nightlifeEvents', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `nightlifeEvents/${eventId}`);
+  }
+}
+
+export async function importInitialNightlifeEvents(moderatorUid: string): Promise<number> {
+  const batch = writeBatch(db);
+  const baseTs = Date.now();
+  PARTY_EVENTS.forEach((ev, idx) => {
+    const id = `nv-${baseTs - idx * 1000}-${ev.id}`;
+    const docData: Record<string, unknown> = {
+      id,
+      venue: ev.venue.slice(0, 120),
+      title: ev.title.slice(0, 140),
+      zone: ev.zone.slice(0, 100),
+      priceLabel: ev.priceLabel.slice(0, 80),
+      dateLabel: ev.dateLabel.slice(0, 80),
+      statusTag: ev.statusTag.slice(0, 40),
+      description: ev.description.slice(0, 500),
+      ticketUrl: ev.fourvenuesUrl.slice(0, 500),
+      isActive: true,
+      createdByUid: moderatorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    batch.set(doc(db, 'nightlifeEvents', id), docData);
+  });
+  try {
+    await batch.commit();
+    return PARTY_EVENTS.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'nightlifeEvents');
   }
 }

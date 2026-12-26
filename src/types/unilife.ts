@@ -533,6 +533,23 @@ export interface TicketPurchaseRecord {
   createdAt?: unknown;
 }
 
+export interface NightlifeEvent {
+  id: string;
+  venue: string;
+  title: string;
+  zone?: string;
+  priceLabel: string;
+  dateLabel: string;
+  statusTag?: string;
+  description: string;
+  imageUrl?: string;
+  ticketUrl?: string;
+  isActive: boolean;
+  createdByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface PaymentTransaction {
   id: string;
   userId: string;

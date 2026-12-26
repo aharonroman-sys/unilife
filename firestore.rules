@@ -682,6 +682,25 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidNightlifeEvent(data) {
+      return data.keys().hasAll(['id', 'venue', 'title', 'priceLabel', 'dateLabel', 'description', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'venue', 'title', 'zone', 'priceLabel', 'dateLabel', 'statusTag', 'description', 'imageUrl', 'ticketUrl', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.venue is string && data.venue.size() >= 2 && data.venue.size() <= 120
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && (!('zone' in data) || (data.zone is string && data.zone.size() <= 100))
+        && data.priceLabel is string && data.priceLabel.size() >= 1 && data.priceLabel.size() <= 80
+        && data.dateLabel is string && data.dateLabel.size() >= 2 && data.dateLabel.size() <= 80
+        && (!('statusTag' in data) || (data.statusTag is string && data.statusTag.size() <= 40))
+        && data.description is string && data.description.size() <= 500
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 160000))
+        && (!('ticketUrl' in data) || (data.ticketUrl is string && data.ticketUrl.size() <= 500 && (data.ticketUrl.matches('^https://.*') || data.ticketUrl.matches('^http://.*'))))
+        && data.isActive is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPaymentTransaction(data) {
       return data.keys().hasAll(['id', 'userId', 'section', 'listingId', 'listingTitle', 'amountEur', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
         && data.keys().hasOnly(['id', 'userId', 'businessName', 'section', 'listingId', 'listingTitle', 'amountEur', 'subtotalEur', 'taxAmountEur', 'taxBehavior', 'taxRatePercent', 'taxCountry', 'stripeCalculationId', 'currency', 'paymentStatus', 'paymentMethod', 'environment', 'gateway', 'gatewayTransactionId', 'tokenDigest', 'createdAt'])
@@ -1831,6 +1850,30 @@ service cloud.firestore {
         && incoming().id == purchaseId
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // NIGHTLIFE EVENTS & VENUES (DISCOTECAS, BARES Y ENTRADAS EN INICIO)
+    // =========================================================================
+    match /nightlifeEvents/{eventId} {
+      allow get: if isValidId(eventId) && (existing().isActive == true || isModerator());
+      allow list: if resource.data.isActive == true || isModerator();
+      allow create: if isValidId(eventId)
+        && isModerator()
+        && isValidNightlifeEvent(incoming())
+        && incoming().id == eventId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(eventId)
+        && isModerator()
+        && isValidNightlifeEvent(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['venue', 'title', 'zone', 'priceLabel', 'dateLabel', 'statusTag', 'description', 'imageUrl', 'ticketUrl', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(eventId) && isModerator();
     }
   }
 }

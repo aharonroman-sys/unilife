@@ -32,7 +32,6 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { PARTY_EVENTS } from '../data/campusData';
 import {
   doesAcademicItemMatchDegree,
   formatDegreeShortLabel,
@@ -71,6 +70,7 @@ import type {
   Meetup,
   MeetupAttendee,
   NavTab,
+  NightlifeEvent,
   NoClassNotice,
   StudyNote,
   Subject,
@@ -109,6 +109,7 @@ interface PortadaSectionProps {
   carpoolPassengersMap?: Record<string, CarpoolPassenger[]>;
   tutors: TutorOffer[];
   fiestas?: FiestaUniversitaria[];
+  nightlifeEvents?: NightlifeEvent[];
   avatarsByUid?: Record<string, AvatarUsuario>;
   userAvatarConfig?: AvatarConfig;
   favorites: string[];
@@ -289,6 +290,7 @@ export function PortadaSection({
   carpoolPassengersMap = {},
   tutors,
   fiestas = [],
+  nightlifeEvents = [],
   avatarsByUid = {},
   userAvatarConfig,
   favorites,
@@ -1809,51 +1811,104 @@ export function PortadaSection({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {PARTY_EVENTS.map((ev, idx) => (
-                <article
-                  key={`${ev.id}-${burstKey}`}
-                  style={{ animationDelay: `${(idx + publishedFiestas.length) * 65}ms` }}
-                  className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-5 flex flex-col justify-between gap-4"
-                >
-                  <PartyCardConfetti burstKey={burstKey} seed={idx + 1} />
-
-                  <div className="relative z-10 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                      <span className="font-party px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300">
-                        {ev.statusTag}
-                      </span>
-                      <span className="text-slate-600 tabular-nums">{ev.dateLabel}</span>
-                    </div>
-                    <h3 className="font-party font-bold text-lg text-slate-900 leading-snug">
-                      {ev.title}
-                    </h3>
-                    <p className="text-xs font-semibold text-pink-600 dark:text-amber-300 inline-flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{ev.venue}</span>
+            {(() => {
+              const visibleNightlifeEvents = nightlifeEvents.filter((ev) => ev.isActive);
+              if (visibleNightlifeEvents.length === 0) {
+                if (publishedFiestas.length > 0) return null;
+                return (
+                  <div className="theme-card party-card-box rounded-2xl border p-8 text-center space-y-2">
+                    <PartyPopper className="w-8 h-8 text-pink-500 mx-auto" />
+                    <p className="font-party font-bold text-base text-slate-900">
+                      No hay entradas ni eventos publicados ahora mismo
                     </p>
-                    <p className="text-xs text-slate-600 leading-relaxed">{ev.description}</p>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      Cuando se publiquen nuevas fiestas, bares o discotecas aparecerán aquí al
+                      instante.
+                    </p>
                   </div>
+                );
+              }
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {visibleNightlifeEvents.map((ev, idx) => {
+                    const safeHref = getSafeExternalHref(ev.ticketUrl || '');
+                    return (
+                      <article
+                        key={`${ev.id}-${burstKey}`}
+                        style={{ animationDelay: `${(idx + publishedFiestas.length) * 65}ms` }}
+                        className="relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border flex flex-col justify-between"
+                      >
+                        <PartyCardConfetti burstKey={burstKey} seed={idx + 1} />
 
-                  <div className="relative z-10 pt-3 border-t border-amber-200/70 space-y-2.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-600">{ev.zone}</span>
-                      <span className="font-party font-bold text-sm text-slate-900">{ev.priceLabel}</span>
-                    </div>
-                    <a
-                      href={ev.fourvenuesUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party text-xs font-bold tracking-wide flex items-center justify-center gap-2 shadow-sm transition-all"
-                    >
-                      <Ticket className="w-3.5 h-3.5" />
-                      <span>Comprar en Fourvenues</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </article>
-              ))}
-            </div>
+                        {ev.imageUrl && (
+                          <div className="relative z-10 h-44 w-full bg-slate-900 overflow-hidden">
+                            <img
+                              src={ev.imageUrl}
+                              alt={ev.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            {ev.statusTag && (
+                              <span className="absolute top-3 left-3 font-party px-2.5 py-0.5 rounded-md bg-slate-950/75 text-amber-300 text-[11px] font-bold backdrop-blur-xs">
+                                {ev.statusTag}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="relative z-10 p-5 flex-1 flex flex-col justify-between gap-4">
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                              {!ev.imageUrl && ev.statusTag ? (
+                                <span className="font-party px-2.5 py-0.5 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300">
+                                  {ev.statusTag}
+                                </span>
+                              ) : (
+                                <span />
+                              )}
+                              <span className="text-slate-600 tabular-nums">{ev.dateLabel}</span>
+                            </div>
+                            <h3 className="font-party font-bold text-lg text-slate-900 leading-snug">
+                              {ev.title}
+                            </h3>
+                            <p className="text-xs font-semibold text-pink-600 dark:text-amber-300 inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span>{ev.venue}</span>
+                            </p>
+                            {ev.description && (
+                              <p className="text-xs text-slate-600 leading-relaxed">
+                                {ev.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="relative z-10 pt-3 border-t border-amber-200/70 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-slate-600 truncate">{ev.zone || ''}</span>
+                              <span className="font-party font-bold text-sm text-slate-900 shrink-0">
+                                {ev.priceLabel}
+                              </span>
+                            </div>
+                            {safeHref && (
+                              <a
+                                href={safeHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party text-xs font-bold tracking-wide flex items-center justify-center gap-2 shadow-sm transition-all"
+                              >
+                                <Ticket className="w-3.5 h-3.5" />
+                                <span>Comprar Entradas</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Quedadas & Previas */}

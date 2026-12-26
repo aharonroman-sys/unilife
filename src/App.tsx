@@ -68,6 +68,7 @@ import {
   subscribeLeaderboard,
   subscribeMeetupAttendees,
   subscribeModeratorNotifications,
+  subscribeNightlifeEvents,
   subscribePaymentTransactions,
   subscribePublicCollection,
   subscribePublicationFees,
@@ -105,6 +106,7 @@ import type {
   ModeratorNotification,
   ModerationReport,
   NavTab,
+  NightlifeEvent,
   NoClassNotice,
   PaymentTransaction,
   PresenceRole,
@@ -252,6 +254,7 @@ export default function App() {
   );
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
   const [liveFiestas, setLiveFiestas] = useState<FiestaUniversitaria[]>([]);
+  const [liveNightlifeEvents, setLiveNightlifeEvents] = useState<NightlifeEvent[]>([]);
   const [verifyingFiestaCheckout, setVerifyingFiestaCheckout] = useState(false);
   const [userAvatar, setUserAvatar] = useState<AvatarUsuario | null>(null);
   const [unlockedGestures, setUnlockedGestures] = useState<GestoDesbloqueado[]>([]);
@@ -538,6 +541,12 @@ export default function App() {
     );
     return () => unsub();
   }, [authReady, user, isModerator, isBusinessUser]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const unsub = subscribeNightlifeEvents(isModerator, setLiveNightlifeEvents);
+    return () => unsub();
+  }, [authReady, isModerator]);
 
   useEffect(() => {
     if (
@@ -1286,6 +1295,7 @@ export default function App() {
               carpoolPassengersMap={carpoolPassengersMap}
               tutors={tutors}
               fiestas={liveFiestas}
+              nightlifeEvents={liveNightlifeEvents}
               avatarsByUid={avatarsByUid}
               userAvatarConfig={effectiveAvatarConfig}
               favorites={favorites}
@@ -1470,6 +1480,7 @@ export default function App() {
               paymentTransactions={paymentTransactions}
               moderatorNotifications={moderatorNotifications}
               fiestas={liveFiestas}
+              nightlifeEvents={liveNightlifeEvents}
               users={allUsers}
               leaderboard={liveLeaderboard}
               housing={housing}

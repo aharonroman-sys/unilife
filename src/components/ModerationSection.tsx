@@ -46,6 +46,7 @@ import {
 import { Modal } from './Modal';
 import { ModerationPollsTab } from './ModerationPollsTab';
 import { ModerationUsersTab } from './ModerationUsersTab';
+import { ModerationVenuesTab } from './ModerationVenuesTab';
 import { PhotoPicker } from './PhotoPicker';
 import {
   DEFAULT_PUBLICATION_FEES,
@@ -89,6 +90,7 @@ import type {
   Meetup,
   ModeratorNotification,
   ModerationReport,
+  NightlifeEvent,
   NoClassNotice,
   PaymentTransaction,
   PublicationFeesConfig,
@@ -132,6 +134,7 @@ interface ModerationSectionProps {
   paymentTransactions?: PaymentTransaction[];
   moderatorNotifications?: ModeratorNotification[];
   fiestas?: FiestaUniversitaria[];
+  nightlifeEvents?: NightlifeEvent[];
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
@@ -150,6 +153,7 @@ type ModTab =
   | 'notifications'
   | 'reports'
   | 'polls'
+  | 'venues'
   | 'fiestas'
   | 'business-requests'
   | 'content'
@@ -193,6 +197,7 @@ export function ModerationSection({
   paymentTransactions = [],
   moderatorNotifications = [],
   fiestas = [],
+  nightlifeEvents = [],
   users,
   leaderboard,
   housing,
@@ -1115,6 +1120,14 @@ export function ModerationSection({
               },
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
               ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
+              ...(isModerator
+                ? [
+                    {
+                      id: 'venues' as ModTab,
+                      label: `Entradas y Bares (${nightlifeEvents.length})`,
+                    },
+                  ]
+                : []),
               {
                 id: 'fiestas',
                 label: 'Fiestas Universitarias',
@@ -1162,6 +1175,16 @@ export function ModerationSection({
       {/* TAB: ENCUESTAS EN VIVO */}
       {tab === 'polls' && isModerator && (
         <ModerationPollsTab user={user} isModerator={isModerator} onNotify={onNotify} />
+      )}
+
+      {/* TAB: ENTRADAS Y BARES (DISCOTECAS Y OCIO EN INICIO) */}
+      {tab === 'venues' && isModerator && (
+        <ModerationVenuesTab
+          user={user}
+          isModerator={isModerator}
+          events={nightlifeEvents}
+          onNotify={onNotify}
+        />
       )}
 
       {/* TAB: FIESTAS UNIVERSITARIAS (TARIFAS, APROBACIÓN STRIPE, PUBLICACIÓN DIRECTA Y ANALÍTICA) */}
