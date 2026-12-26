@@ -3,6 +3,7 @@ import { BookOpen, Moon, PartyPopper, Sun } from 'lucide-react';
 import { getActivityRankInfo } from '../lib/ranks';
 import type { ManualThemeMode } from '../lib/theme';
 import type { AppFocusMode, NavTab, UserProfile } from '../types/unilife';
+import { UniLifeLogo } from './UniLifeLogo';
 
 interface HeaderProps {
   activeTab: NavTab;
@@ -96,16 +97,10 @@ export function Header({
           onClick={() => onNavigate(isBusinessUser ? 'pisos' : 'inicio')}
           className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg cursor-pointer min-h-[40px]"
         >
-          <span
-            className="w-9 h-9 sm:w-12 sm:h-11 rounded-xl overflow-hidden border shadow-sm flex items-center justify-center p-0.5 shrink-0"
-            style={{ backgroundColor: '#FFFFFF', borderColor: 'var(--border-subtle)' }}
-          >
-            <img
-              src="/assets/aistudio/image_c12c0c8f.png"
-              alt="Logo UniLife Algeciras"
-              className="w-full h-full object-contain"
-            />
-          </span>
+          <UniLifeLogo
+            isDark={isDark}
+            className="w-10 h-10 sm:w-12 sm:h-12"
+          />
           <span className="text-left leading-none sm:leading-tight">
             <span
               className="block font-display font-extrabold text-[13px] sm:text-base tracking-tight whitespace-nowrap"

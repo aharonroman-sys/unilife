@@ -26,6 +26,7 @@ import { QuedadasSection } from './components/QuedadasSection';
 import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
+import { UniLifeLogo } from './components/UniLifeLogo';
 import { auth, testConnection } from './lib/firebase';
 import {
   clearBiometricSessionState,
@@ -1260,9 +1261,13 @@ export default function App() {
           <div
             role="status"
             aria-live="polite"
-            className="min-h-[55vh] flex flex-col items-center justify-center gap-3 text-center px-4"
+            className="min-h-[55vh] flex flex-col items-center justify-center gap-3.5 text-center px-4"
           >
-            <div className="w-9 h-9 rounded-full border-3 border-blue-200 border-t-[#2563EB] animate-spin" />
+            <UniLifeLogo
+              isDark={themeTokens.isDark}
+              className="w-28 h-28 animate-pulse"
+            />
+            <div className="w-8 h-8 rounded-full border-3 border-blue-200 border-t-[#2563EB] animate-spin" />
             <p className="text-sm font-semibold text-slate-700">
               Cargando UniLife Algeciras…
             </p>
@@ -1499,8 +1504,15 @@ export default function App() {
           </>
         )}
 
-        <footer className="mt-10 pt-5 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-500">
-          <span>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</span>
+        <footer className="mt-10 pt-5 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11px] sm:text-xs text-slate-500">
+          <div className="inline-flex items-center gap-2">
+            <UniLifeLogo
+              isDark={themeTokens.isDark}
+              className="w-7 h-7"
+              decorative
+            />
+            <span>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</span>
+          </div>
           <nav aria-label="Enlaces legales" className="flex items-center gap-4">
             <a
               href="/privacidad"

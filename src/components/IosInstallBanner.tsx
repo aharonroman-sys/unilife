@@ -68,9 +68,9 @@ export function IosInstallBanner() {
     >
       <div className="flex items-start gap-3">
         <img
-          src="/icon-192.png"
+          src="/icon-192.png?v=2"
           alt="UniLife Algeciras"
-          className="w-10 h-10 rounded-xl border border-slate-200 shrink-0 bg-white"
+          className="w-10 h-10 aspect-square rounded-xl border border-slate-800/80 shrink-0 bg-black object-contain"
         />
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">

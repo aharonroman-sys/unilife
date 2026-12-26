@@ -1,10 +1,12 @@
-const CACHE_VERSION = 'unilife-algeciras-v1';
+const CACHE_VERSION = 'unilife-algeciras-v2';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icon-192.png',
   '/icon-512.png',
+  '/logo-unilife-blanco.jpg',
+  '/logo-unilife-negro.jpg',
 ];
 
 self.addEventListener('install', (event) => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, Fingerprint, LogOut, ShieldCheck } from 'lucide-react';
 import { mapWebAuthnError, verifyDeviceBiometricLock } from '../lib/biometricLock';
+import { UniLifeLogo } from './UniLifeLogo';
 
 interface BiometricLockOverlayProps {
   uid: string;
@@ -43,8 +44,11 @@ export function BiometricLockOverlay({
       className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
     >
       <div className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 sm:p-7 text-center space-y-5">
-        <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center mx-auto">
-          <Fingerprint className="w-8 h-8" />
+        <div className="space-y-3">
+          <UniLifeLogo className="w-20 h-20 mx-auto" />
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center mx-auto">
+            <Fingerprint className="w-6 h-6" />
+          </div>
         </div>
 
         <div className="space-y-1.5">

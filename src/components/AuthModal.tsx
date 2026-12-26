@@ -19,6 +19,7 @@ import {
   Home,
   Mail,
 } from 'lucide-react';
+import { UniLifeLogo } from './UniLifeLogo';
 import {
   isUcaStudentEmail,
   normalizeEmail,
@@ -406,6 +407,9 @@ export function AuthModal({
       maxWidthClass="max-w-lg"
     >
       <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col items-center gap-1 pt-0.5">
+          <UniLifeLogo className="w-24 h-24" />
+        </div>
         {/* Top Mode Tabs: Iniciar sesión | Crear cuenta */}
         <div className="flex p-1 bg-slate-100 rounded-xl border border-slate-200/70">
           <button
