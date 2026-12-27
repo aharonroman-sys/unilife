@@ -125,7 +125,7 @@ export async function getStripeClientAsync(): Promise<Stripe | null> {
 
 export function getGooglePayEnvironment(): 'TEST' | 'PRODUCTION' {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim() || '';
-  if (process.env.GOOGLE_PAY_ENVIRONMENT?.trim() === 'PRODUCTION' && secretKey.startsWith('sk_live_')) {
+  if (/^(sk|rk)_live_/.test(secretKey) || (process.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim() || '').startsWith('pk_live_')) {
     return 'PRODUCTION';
   }
   return 'TEST';
