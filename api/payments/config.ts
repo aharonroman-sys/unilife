@@ -87,7 +87,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const rawPub = process.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim() || '';
     const stripePublishableConfigured = /^pk_(test|live)_[a-zA-Z0-9]+$/.test(rawPub);
     const environment: 'TEST' | 'PRODUCTION' =
-      process.env.GOOGLE_PAY_ENVIRONMENT?.trim() === 'PRODUCTION' && rawSecret.startsWith('sk_live_')
+      /^(sk|rk)_live_/.test(rawSecret) || rawPub.startsWith('pk_live_')
         ? 'PRODUCTION'
         : 'TEST';
 
