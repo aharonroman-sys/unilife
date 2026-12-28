@@ -254,6 +254,7 @@ export default function App() {
     DEFAULT_PUBLICATION_FEES
   );
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>([]);
+  const [analyticsErrors, setAnalyticsErrors] = useState<string[]>([]);
   const [liveFiestas, setLiveFiestas] = useState<FiestaUniversitaria[]>([]);
   const [liveNightlifeEvents, setLiveNightlifeEvents] = useState<NightlifeEvent[]>([]);
   const [verifyingFiestaCheckout, setVerifyingFiestaCheckout] = useState(false);
@@ -441,14 +442,36 @@ export default function App() {
       unsubs.push(subscribeReports(setReports));
       unsubs.push(subscribeAllUsers(setAllUsers));
       unsubs.push(
-        subscribeAnonymousSuggestions(setAnonymousSuggestions, () => {
-          notify('No se pudieron cargar las sugerencias anónimas desde Firestore', 'error');
-        })
+        subscribeAnonymousSuggestions(
+          (items) => {
+            setAnalyticsErrors((prev) => prev.filter((e) => !e.includes('suggestions')));
+            setAnonymousSuggestions(items);
+          },
+          () => {
+            setAnalyticsErrors((prev) =>
+              prev.some((e) => e.includes('suggestions'))
+                ? prev
+                : [...prev, 'No se pudo leer la colección suggestions (permisos o red).']
+            );
+            notify('No se pudieron cargar las sugerencias anónimas desde Firestore', 'error');
+          }
+        )
       );
       unsubs.push(
-        subscribeCollaborations(setCollaborations, () => {
-          notify('No se pudieron cargar las colaboraciones desde Firestore', 'error');
-        })
+        subscribeCollaborations(
+          (items) => {
+            setAnalyticsErrors((prev) => prev.filter((e) => !e.includes('collaborations')));
+            setCollaborations(items);
+          },
+          () => {
+            setAnalyticsErrors((prev) =>
+              prev.some((e) => e.includes('collaborations'))
+                ? prev
+                : [...prev, 'No se pudo leer la colección collaborations (permisos o red).']
+            );
+            notify('No se pudieron cargar las colaboraciones desde Firestore', 'error');
+          }
+        )
       );
       unsubs.push(
         subscribeModeratorNotifications((items) => {
@@ -473,10 +496,29 @@ export default function App() {
       setAllUsers([]);
       setAnonymousSuggestions([]);
       setCollaborations([]);
+      setAnalyticsErrors([]);
     }
 
     if (user) {
-      unsubs.push(subscribePaymentTransactions(user.uid, isModerator, setPaymentTransactions));
+      unsubs.push(
+        subscribePaymentTransactions(
+          user.uid,
+          isModerator,
+          (txs) => {
+            setAnalyticsErrors((prev) => prev.filter((e) => !e.includes('paymentTransactions')));
+            setPaymentTransactions(txs);
+          },
+          () => {
+            if (isModerator) {
+              setAnalyticsErrors((prev) =>
+                prev.some((e) => e.includes('paymentTransactions'))
+                  ? prev
+                  : [...prev, 'No se pudo leer la colección paymentTransactions (permisos o red).']
+              );
+            }
+          }
+        )
+      );
       unsubs.push(subscribeAllAvatars(true, setAvatarsByUid));
       unsubs.push(subscribeUserAvatar(user.uid, setUserAvatar));
       unsubs.push(subscribeUnlockedGestures(user.uid, setUnlockedGestures));
@@ -1496,6 +1538,10 @@ export default function App() {
               meetups={meetups}
               spots={spots}
               carpools={carpools}
+              onlineCount={onlineCount}
+              registeredOnlineCount={registeredOnlineCount}
+              guestOnlineCount={guestOnlineCount}
+              analyticsErrors={analyticsErrors}
               hasSeedPreviewOnly={hasSeedPreviewOnly}
               onNotify={notify}
             />

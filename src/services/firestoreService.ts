@@ -4103,7 +4103,8 @@ export async function savePublicationFees(
 export function subscribePaymentTransactions(
   userId: string,
   isModerator: boolean,
-  onData: (txs: PaymentTransaction[]) => void
+  onData: (txs: PaymentTransaction[]) => void,
+  onError?: (error: unknown) => void
 ): Unsubscribe {
   const colRef = collection(db, 'paymentTransactions');
   const q = isModerator ? colRef : query(colRef, where('userId', '==', userId));
@@ -4127,8 +4128,9 @@ export function subscribePaymentTransactions(
       });
       onData(list);
     },
-    () => {
+    (error) => {
       onData([]);
+      if (onError) onError(error);
     }
   );
 }

@@ -44,6 +44,7 @@ import {
   sanitizeTicketPurchasePoints,
 } from '../lib/ranks';
 import { Modal } from './Modal';
+import { ModerationChartsTab } from './ModerationChartsTab';
 import { ModerationPollsTab } from './ModerationPollsTab';
 import { ModerationUsersTab } from './ModerationUsersTab';
 import { ModerationVenuesTab } from './ModerationVenuesTab';
@@ -145,6 +146,10 @@ interface ModerationSectionProps {
   meetups: Meetup[];
   spots: LocalSpot[];
   carpools: CarpoolRide[];
+  onlineCount?: number;
+  registeredOnlineCount?: number;
+  guestOnlineCount?: number;
+  analyticsErrors?: string[];
   hasSeedPreviewOnly: boolean;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info' | 'penalty') => void;
 }
@@ -152,6 +157,7 @@ interface ModerationSectionProps {
 type ModTab =
   | 'notifications'
   | 'reports'
+  | 'charts'
   | 'polls'
   | 'venues'
   | 'fiestas'
@@ -208,6 +214,10 @@ export function ModerationSection({
   meetups,
   spots,
   carpools,
+  onlineCount,
+  registeredOnlineCount,
+  guestOnlineCount,
+  analyticsErrors = [],
   hasSeedPreviewOnly,
   onNotify,
 }: ModerationSectionProps) {
@@ -311,15 +321,31 @@ export function ModerationSection({
     };
   }, [user, isModerator, userUidsKey]);
 
+  const [ticketPurchasesError, setTicketPurchasesError] = useState<string | null>(null);
+
   useEffect(() => {
     if (!user || !isModerator) {
       setTicketPurchases([]);
+      setTicketPurchasesError(null);
       return;
     }
-    return subscribeTicketPurchases(setTicketPurchases, () => {
-      onNotify('No se pudo cargar el historial de compras de entradas.', 'error');
-    });
+    return subscribeTicketPurchases(
+      (items) => {
+        setTicketPurchasesError(null);
+        setTicketPurchases(items);
+      },
+      () => {
+        setTicketPurchasesError('No se pudo cargar ticketPurchases desde Firestore.');
+        onNotify('No se pudo cargar el historial de compras de entradas.', 'error');
+      }
+    );
   }, [user, isModerator, onNotify]);
+
+  const combinedAnalyticsErrors = useMemo(() => {
+    const list = [...analyticsErrors];
+    if (ticketPurchasesError) list.push(ticketPurchasesError);
+    return list;
+  }, [analyticsErrors, ticketPurchasesError]);
 
   const activityByUid = useMemo(
     () =>
@@ -399,6 +425,8 @@ export function ModerationSection({
     }
     return { totalCount, totalCredits, penalizedUsersCount };
   }, [users, penaltiesByUid]);
+
+  const activeUsers = useMemo(() => users.filter((u) => !u.isBanned), [users]);
 
   const pendingReports = useMemo(
     () => reports.filter((r) => r.status === 'pending'),
@@ -663,7 +691,7 @@ export function ModerationSection({
           { label: 'Notificaciones sin leer', value: unreadModNotificationsCount, highlight: unreadModNotificationsCount > 0 },
           { label: 'Fiestas por revisar', value: fiestasAnalytics.pending.length, highlight: fiestasAnalytics.pending.length > 0 },
           { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length, highlight: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length > 0 },
-          { label: 'Usuarios registrados', value: users.length, highlight: false },
+          { label: 'Usuarios registrados', value: activeUsers.length, highlight: false },
           { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
           { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
           { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
@@ -1119,6 +1147,7 @@ export function ModerationSection({
                 badge: unreadModNotificationsCount,
               },
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
+              ...(isModerator ? [{ id: 'charts' as ModTab, label: 'Gráficas' }] : []),
               ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
               ...(isModerator
                 ? [
@@ -1139,7 +1168,7 @@ export function ModerationSection({
                 badge: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length,
               },
               { id: 'content', label: `Contenido (${unifiedContent.length})` },
-              { id: 'users', label: `Usuarios registrados (${users.length})` },
+              { id: 'users', label: `Usuarios registrados (${activeUsers.length})` },
               { id: 'suggestions', label: `Sugerencias (${newSuggestionsCount})` },
               { id: 'collaborations', label: `Colaboraciones (${newCollaborationsCount})` },
               { id: 'firebase-guide', label: 'Guía Firebase Console' },
@@ -1171,6 +1200,30 @@ export function ModerationSection({
           ))}
         </div>
       </div>
+
+      {/* TAB: GRÁFICAS (SOLO MODERADOR, DATOS REALES DE FIRESTORE) */}
+      {tab === 'charts' && isModerator && (
+        <ModerationChartsTab
+          isModerator={isModerator}
+          users={users}
+          housing={housing}
+          spots={spots}
+          meetups={meetups}
+          fiestas={fiestas}
+          suggestions={suggestions}
+          collaborations={collaborations}
+          reports={reports}
+          paymentTransactions={paymentTransactions}
+          publicationFees={publicationFees}
+          leaderboard={leaderboard}
+          effectiveCreditsByUid={effectiveCreditsByUid}
+          ticketPurchases={ticketPurchases}
+          onlineCount={onlineCount}
+          registeredOnlineCount={registeredOnlineCount}
+          guestOnlineCount={guestOnlineCount}
+          dataErrors={combinedAnalyticsErrors}
+        />
+      )}
 
       {/* TAB: ENCUESTAS EN VIVO */}
       {tab === 'polls' && isModerator && (

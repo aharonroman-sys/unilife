@@ -162,14 +162,19 @@ export function ModerationUsersTab({
     };
   }, [isModerator]);
 
+  const activeUsers = useMemo(
+    () => liveUsers.filter((u) => !u.isBanned),
+    [liveUsers]
+  );
+
   // 3. Moderator-only live email lookup via isolated users/{uid}/private/info docs
   const userUidsKey = useMemo(
     () =>
-      liveUsers
+      activeUsers
         .map((u) => u.uid)
         .sort()
         .join(','),
-    [liveUsers]
+    [activeUsers]
   );
 
   useEffect(() => {
@@ -223,15 +228,20 @@ export function ModerationUsersTab({
 
   const onlineRegisteredCount = useMemo(() => {
     let count = 0;
-    for (const u of liveUsers) {
+    for (const u of activeUsers) {
       if (isPresenceDocOnline(presenceByUid[u.uid], nowMs)) count += 1;
     }
     return count;
-  }, [liveUsers, presenceByUid, nowMs]);
+  }, [activeUsers, presenceByUid, nowMs]);
+
+  const activePenalizedUsersCount = useMemo(
+    () => activeUsers.filter((u) => (penaltiesByUid[u.uid] || []).length > 0).length,
+    [activeUsers, penaltiesByUid]
+  );
 
   const filteredAndSortedUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
-    const list = liveUsers.filter((u) => {
+    const list = activeUsers.filter((u) => {
       const online = isUserOnline(u.uid);
       if (onlineFilter === 'online' && !online) return false;
 
@@ -279,7 +289,7 @@ export function ModerationUsersTab({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    liveUsers,
+    activeUsers,
     presenceByUid,
     emailsByUid,
     penaltiesByUid,
@@ -299,7 +309,7 @@ export function ModerationUsersTab({
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs">
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 font-bold tabular-nums">
               <Users className="w-3.5 h-3.5 text-[#2563EB]" />
-              <span>Total registrados: {liveUsers.length}</span>
+              <span>Total registrados: {activeUsers.length}</span>
             </span>
 
             <span
@@ -362,7 +372,7 @@ export function ModerationUsersTab({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Todos ({liveUsers.length})
+              Todos ({activeUsers.length})
             </button>
             <button
               type="button"
@@ -392,8 +402,8 @@ export function ModerationUsersTab({
             }`}
           >
             {onlyPenalizedUsers
-              ? `Solo penalizados (${penaltyStats.penalizedUsersCount})`
-              : `Solo con penalizaciones (${penaltyStats.penalizedUsersCount})`}
+              ? `Solo penalizados (${activePenalizedUsersCount})`
+              : `Solo con penalizaciones (${activePenalizedUsersCount})`}
           </button>
         </div>
       </div>
