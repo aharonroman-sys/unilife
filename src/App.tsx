@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { AvatarProvider } from './context/AvatarContext';
@@ -162,6 +163,8 @@ export default function App() {
   } | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [footerPoliciesOpen, setFooterPoliciesOpen] = useState(false);
+  const footerPoliciesRef = useRef<HTMLDivElement | null>(null);
   const [focusTarget, setFocusTarget] = useState<DeepLinkFocusTarget | null>(() =>
     initialRoute.kind === 'tab' && initialRoute.focusTarget
       ? { ...initialRoute.focusTarget, nonce: Date.now() }
@@ -1158,8 +1161,32 @@ export default function App() {
     }
     setNotFoundPath(null);
     setLegalRoute(route);
+    setFooterPoliciesOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!footerPoliciesOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        footerPoliciesRef.current &&
+        !footerPoliciesRef.current.contains(event.target as Node)
+      ) {
+        setFooterPoliciesOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFooterPoliciesOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [footerPoliciesOpen]);
 
   const handleNavigate = (tab: NavTab) => {
     const targetTab: NavTab =
@@ -1565,38 +1592,63 @@ export default function App() {
             />
             <span>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</span>
           </div>
-          <nav aria-label="Enlaces legales" className="flex flex-wrap items-center justify-center gap-4">
-            <a
-              href="/privacidad"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateLegalRoute('/privacidad');
-              }}
-              className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
+          <div ref={footerPoliciesRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setFooterPoliciesOpen((prev) => !prev)}
+              aria-expanded={footerPoliciesOpen}
+              aria-controls="footer-policies-menu"
+              aria-haspopup="true"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 hover:text-[#2563EB] transition-colors cursor-pointer"
             >
-              Política de Privacidad
-            </a>
-            <a
-              href="/seguridad-infantil"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateLegalRoute('/seguridad-infantil');
-              }}
-              className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
-            >
-              Seguridad infantil
-            </a>
-            <a
-              href="/eliminar-cuenta"
-              onClick={(e) => {
-                e.preventDefault();
-                navigateLegalRoute('/eliminar-cuenta');
-              }}
-              className="hover:text-rose-600 underline-offset-2 hover:underline transition-colors"
-            >
-              Eliminar cuenta
-            </a>
-          </nav>
+              <span>Políticas</span>
+              <ChevronDown
+                className={`w-3 h-3 transition-transform duration-150 ${
+                  footerPoliciesOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {footerPoliciesOpen && (
+              <nav
+                id="footer-policies-menu"
+                aria-label="Políticas y enlaces legales"
+                className="theme-card absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-0 min-w-[180px] rounded-xl border border-slate-200/90 dark:border-slate-700/90 shadow-lg py-1.5 z-30 flex flex-col"
+              >
+                <a
+                  href="/privacidad"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateLegalRoute('/privacidad');
+                  }}
+                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-[#2563EB] transition-colors whitespace-nowrap"
+                >
+                  Política de Privacidad
+                </a>
+                <a
+                  href="/seguridad-infantil"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateLegalRoute('/seguridad-infantil');
+                  }}
+                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-[#2563EB] transition-colors whitespace-nowrap"
+                >
+                  Seguridad infantil
+                </a>
+                <a
+                  href="/eliminar-cuenta"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateLegalRoute('/eliminar-cuenta');
+                  }}
+                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-rose-600 transition-colors whitespace-nowrap"
+                >
+                  Eliminar cuenta
+                </a>
+              </nav>
+            )}
+          </div>
         </footer>
       </main>
 
