@@ -1,6 +1,6 @@
 import type { DeepLinkFocusTarget, NavTab } from '../types/unilife';
 
-export type LegalRoutePath = '/privacidad' | '/eliminar-cuenta';
+export type LegalRoutePath = '/privacidad' | '/seguridad-infantil' | '/eliminar-cuenta';
 
 export type ParsedRoute =
   | { kind: 'legal'; legalRoute: LegalRoutePath }
@@ -64,6 +64,9 @@ export function parseAppRoute(pathname: string): ParsedRoute {
   }
   if (clean === '/privacidad') {
     return { kind: 'legal', legalRoute: '/privacidad' };
+  }
+  if (clean === '/seguridad-infantil') {
+    return { kind: 'legal', legalRoute: '/seguridad-infantil' };
   }
   if (clean === '/eliminar-cuenta') {
     return { kind: 'legal', legalRoute: '/eliminar-cuenta' };

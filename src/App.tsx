@@ -11,6 +11,7 @@ import { GuiaSection } from './components/GuiaSection';
 import { Header } from './components/Header';
 import { IosInstallBanner } from './components/IosInstallBanner';
 import {
+  ChildSafetyPage,
   DeleteAccountPage,
   PrivacyPolicyPage,
   type LegalRoute,
@@ -1286,6 +1287,11 @@ export default function App() {
             onGoHome={() => navigateLegalRoute(null)}
             onNavigateLegal={(route) => navigateLegalRoute(route)}
           />
+        ) : legalRoute === '/seguridad-infantil' ? (
+          <ChildSafetyPage
+            onGoHome={() => navigateLegalRoute(null)}
+            onNavigateLegal={(route) => navigateLegalRoute(route)}
+          />
         ) : legalRoute === '/eliminar-cuenta' ? (
           <DeleteAccountPage
             user={user}
@@ -1559,7 +1565,7 @@ export default function App() {
             />
             <span>UniLife Algeciras · Campus Bahía de Algeciras (UCA)</span>
           </div>
-          <nav aria-label="Enlaces legales" className="flex items-center gap-4">
+          <nav aria-label="Enlaces legales" className="flex flex-wrap items-center justify-center gap-4">
             <a
               href="/privacidad"
               onClick={(e) => {
@@ -1569,6 +1575,16 @@ export default function App() {
               className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
             >
               Política de Privacidad
+            </a>
+            <a
+              href="/seguridad-infantil"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateLegalRoute('/seguridad-infantil');
+              }}
+              className="hover:text-[#2563EB] underline-offset-2 hover:underline transition-colors"
+            >
+              Seguridad infantil
             </a>
             <a
               href="/eliminar-cuenta"

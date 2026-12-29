@@ -11,14 +11,16 @@ import {
 import { auth } from '../lib/firebase';
 import { unsubscribeGraduatedAccount } from '../services/firestoreService';
 
-export type LegalRoute = '/privacidad' | '/eliminar-cuenta' | null;
+export type LegalRoute = '/privacidad' | '/seguridad-infantil' | '/eliminar-cuenta' | null;
+
+type ActiveLegalRoute = Exclude<LegalRoute, null>;
 
 const SUPPORT_EMAIL = 'unilifealgeciras@gmail.com';
 
 interface LegalHeaderProps {
   onGoHome: () => void;
-  onNavigateLegal: (route: '/privacidad' | '/eliminar-cuenta') => void;
-  activeRoute: '/privacidad' | '/eliminar-cuenta';
+  onNavigateLegal: (route: ActiveLegalRoute) => void;
+  activeRoute: ActiveLegalRoute;
 }
 
 function LegalNavHeader({ onGoHome, onNavigateLegal, activeRoute }: LegalHeaderProps) {
@@ -33,7 +35,7 @@ function LegalNavHeader({ onGoHome, onNavigateLegal, activeRoute }: LegalHeaderP
         <span>Volver a UniLife Algeciras</span>
       </button>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <a
           href="/privacidad"
           onClick={(e) => {
@@ -47,6 +49,20 @@ function LegalNavHeader({ onGoHome, onNavigateLegal, activeRoute }: LegalHeaderP
           }`}
         >
           Política de Privacidad
+        </a>
+        <a
+          href="/seguridad-infantil"
+          onClick={(e) => {
+            e.preventDefault();
+            onNavigateLegal('/seguridad-infantil');
+          }}
+          className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+            activeRoute === '/seguridad-infantil'
+              ? 'bg-[#2563EB] text-white border-[#2563EB]'
+              : 'border-slate-200 text-slate-600 hover:border-blue-300'
+          }`}
+        >
+          Seguridad infantil
         </a>
         <a
           href="/eliminar-cuenta"
@@ -69,7 +85,7 @@ function LegalNavHeader({ onGoHome, onNavigateLegal, activeRoute }: LegalHeaderP
 
 interface PrivacyPolicyPageProps {
   onGoHome: () => void;
-  onNavigateLegal: (route: '/privacidad' | '/eliminar-cuenta') => void;
+  onNavigateLegal: (route: ActiveLegalRoute) => void;
 }
 
 export function PrivacyPolicyPage({ onGoHome, onNavigateLegal }: PrivacyPolicyPageProps) {
@@ -245,10 +261,144 @@ export function PrivacyPolicyPage({ onGoHome, onNavigateLegal }: PrivacyPolicyPa
   );
 }
 
+interface ChildSafetyPageProps {
+  onGoHome: () => void;
+  onNavigateLegal: (route: ActiveLegalRoute) => void;
+}
+
+export function ChildSafetyPage({ onGoHome, onNavigateLegal }: ChildSafetyPageProps) {
+  return (
+    <section className="max-w-3xl mx-auto py-2 sm:py-4 animate-fade-in">
+      <LegalNavHeader
+        onGoHome={onGoHome}
+        onNavigateLegal={onNavigateLegal}
+        activeRoute="/seguridad-infantil"
+      />
+
+      <article className="theme-card border rounded-2xl p-5 sm:p-8 space-y-6">
+        <header className="space-y-2 border-b border-slate-200 pb-5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-[#2563EB] dark:text-blue-300 text-xs font-bold">
+            <ShieldCheck className="w-4 h-4" />
+            <span>Seguridad Infantil · Estándares EASI/CSAE</span>
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
+            Estándares de seguridad infantil de Unilife
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500">
+            Última actualización: diciembre de 2026 · UniLife Algeciras
+          </p>
+        </header>
+
+        <div className="space-y-5 text-sm text-slate-700 leading-relaxed">
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              1. Tolerancia cero frente al abuso y la explotación sexual infantil (EASI/CSAE)
+            </h2>
+            <p>
+              En <strong>Unilife</strong> mantenemos una política estricta de{' '}
+              <strong>tolerancia cero</strong> frente al abuso y la explotación sexual infantil
+              (EASI/CSAE). Prohibimos de forma absoluta cualquier conducta, publicación, mensaje,
+              enlace o interacción destinada a captar, explotar, acosar o poner en riesgo a menores
+              de edad.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              2. Prohibición de contenido sexual con menores
+            </h2>
+            <p>
+              Queda terminantemente prohibida la creación, subida, publicación, difusión, solicitud o
+              promoción de cualquier contenido sexual que involucre a menores de edad, incluidos
+              materiales de abuso sexual infantil (CSAM), imágenes, vídeos, textos o enlaces de
+              carácter sexual relacionados con menores.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              3. Cómo denunciar dentro de la app y por correo electrónico
+            </h2>
+            <p>
+              Cualquier persona puede informar sobre contenidos o comportamientos sospechosos o
+              contrarios a estos estándares a través de dos vías directas:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                <strong>Desde dentro de la aplicación:</strong> mediante las opciones de reporte o
+                denuncia disponibles en las publicaciones y anuncios de la plataforma para alertar de
+                inmediato al equipo de moderación.
+              </li>
+              <li>
+                <strong>Por correo electrónico:</strong> escribiendo directamente a{' '}
+                <a
+                  href={`mailto:${SUPPORT_EMAIL}`}
+                  className="font-semibold text-[#2563EB] dark:text-blue-400 underline"
+                >
+                  {SUPPORT_EMAIL}
+                </a>{' '}
+                e indicando, si es posible, el enlace, captura o detalle del contenido o cuenta
+                implicada.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              4. Revisión, retirada de contenido y suspensión de cuentas
+            </h2>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                <strong>Revisión y retirada inmediata:</strong> todas las denuncias relacionadas con
+                seguridad infantil se revisan con máxima prioridad. El contenido que infrinja estas
+                normas es retirado de inmediato de la plataforma.
+              </li>
+              <li>
+                <strong>Bloqueo y suspensión de cuentas implicadas:</strong> las cuentas que
+                publiquen, difundan, soliciten o faciliten contenido sexual con menores o conductas
+                de EASI/CSAE son bloqueadas y suspendidas de forma inmediata y permanente.
+              </li>
+            </ul>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              5. Colaboración con las autoridades competentes
+            </h2>
+            <p>
+              Cuando proceda, Unilife colaborará plenamente con las fuerzas y cuerpos de seguridad y
+              con las autoridades judiciales o administrativas competentes, preservando y poniendo a
+              su disposición la información necesaria conforme a la legislación aplicable para la
+              protección de los menores y la investigación de posibles delitos.
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              6. Contacto designado de seguridad infantil
+            </h2>
+            <p>
+              Para cualquier denuncia urgente, consulta o comunicación oficial relacionada con los
+              estándares de seguridad infantil de Unilife, nuestro contacto designado es:{' '}
+              <a
+                href={`mailto:${SUPPORT_EMAIL}`}
+                className="font-semibold text-[#2563EB] dark:text-blue-400 underline"
+              >
+                {SUPPORT_EMAIL}
+              </a>
+              .
+            </p>
+          </section>
+        </div>
+      </article>
+    </section>
+  );
+}
+
 interface DeleteAccountPageProps {
   user: User | null;
   onGoHome: () => void;
-  onNavigateLegal: (route: '/privacidad' | '/eliminar-cuenta') => void;
+  onNavigateLegal: (route: ActiveLegalRoute) => void;
   onNotify: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
