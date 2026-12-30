@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { APIProvider } from '@vis.gl/react-google-maps';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { AvatarProvider } from './context/AvatarContext';
 import { AcademiaSection } from './components/AcademiaSection';
 import { AuthModal } from './components/AuthModal';
@@ -29,7 +35,7 @@ import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
 import { UniLifeLogo } from './components/UniLifeLogo';
-import { auth, testConnection } from './lib/firebase';
+import { auth, googleProvider, testConnection } from './lib/firebase';
 import {
   clearBiometricSessionState,
   getBiometricLockConfig,
@@ -130,7 +136,109 @@ function getDefaultFocusModeByDay(): AppFocusMode {
   return day === 0 || day >= 5 ? 'party' : 'study';
 }
 
+function NativeGoogleAuthBridge() {
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [redirectUrl, setRedirectUrl] = useState<string | null>(null);
+
+  const state = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('state') || '';
+  }, []);
+
+  const handleContinueWithGoogle = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const idToken = credential?.idToken || '';
+      const accessToken = credential?.accessToken || '';
+
+      if (!idToken && !accessToken) {
+        throw new Error('No se pudo obtener la credencial de Google. Inténtalo de nuevo.');
+      }
+
+      const callbackUrl =
+        `unilifealgeciras://auth-callback#id_token=${encodeURIComponent(idToken)}` +
+        `&access_token=${encodeURIComponent(accessToken)}` +
+        `&state=${encodeURIComponent(state)}`;
+
+      setRedirectUrl(callbackUrl);
+      window.location.replace(callbackUrl);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'No se pudo completar el inicio de sesión con Google.';
+      setErrorMsg(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4">
+      <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 shadow-sm p-6 text-center space-y-5">
+        <div className="flex flex-col items-center gap-2.5">
+          <UniLifeLogo isDark={false} className="w-16 h-16" />
+          <h1 className="font-display text-xl font-extrabold text-slate-900">
+            UniLife Algeciras
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600">
+            Inicia sesión con tu cuenta de Google para volver automáticamente a la aplicación.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleContinueWithGoogle}
+          className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+        >
+          <span>{busy ? 'Abriendo Google...' : 'Continuar con Google'}</span>
+        </button>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 text-left break-words"
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {redirectUrl && (
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <p className="text-xs text-slate-500">
+              Si la aplicación no se abre automáticamente, pulsa aquí:
+            </p>
+            <a
+              href={redirectUrl}
+              className="inline-flex items-center justify-center w-full px-4 py-2.5 rounded-xl border border-blue-200 bg-blue-50 text-[#2563EB] hover:bg-blue-100 text-xs sm:text-sm font-semibold transition-colors"
+            >
+              Volver a UniLife Algeciras
+            </a>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const isNativeGoogleAuthBridge =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('native_google_auth') === '1';
+
+  if (isNativeGoogleAuthBridge) {
+    return <NativeGoogleAuthBridge />;
+  }
+
+  return <UniLifeMainApp />;
+}
+
+function UniLifeMainApp() {
   const initialRoute = useMemo(() => parseAppRoute(window.location.pathname), []);
   const [legalRoute, setLegalRoute] = useState<LegalRoute>(() =>
     initialRoute.kind === 'legal' ? initialRoute.legalRoute : null

@@ -4,7 +4,6 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -27,6 +26,7 @@ import {
   STUDENT_GOOGLE_ERROR_MESSAGE,
 } from '../lib/authValidation';
 import { auth, db, googleProvider } from '../lib/firebase';
+import { signInWithGoogleSmart } from '../utils/nativeGoogleAuth';
 import { DEGREE_GROUPS, FACULTY_OPTIONS, resolveFacultyFromDegree } from '../lib/faculty';
 import {
   clearPendingStudentAuthState,
@@ -123,7 +123,7 @@ export function AuthModal({
     setErrorMsg(null);
     setStudentEmailError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleSmart(auth, googleProvider);
       onNotify('Sesión iniciada con Google');
       onAuthCompleted?.({});
       onClose();
@@ -141,7 +141,7 @@ export function AuthModal({
     setStudentEmailError(null);
     try {
       setPendingRole('student');
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithGoogleSmart(auth, googleProvider);
       let existingData: { role?: string } | null = null;
       try {
         const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
@@ -204,7 +204,7 @@ export function AuthModal({
         businessPhone: businessPhone.trim(),
         businessCategory,
       });
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogleSmart(auth, googleProvider);
       onNotify(
         `¡Cuenta de Empresario lista! Ya puedes enviar tu solicitud en ${
           businessCategory === 'housing' ? 'Pisos' : 'Guía Estudiantil'
