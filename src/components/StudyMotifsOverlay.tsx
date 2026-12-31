@@ -121,7 +121,7 @@ function renderMotifContent(facultyKey: StudyFacultyThemeKey, index: number) {
       <span key="delta" className="font-mono font-bold text-xs">Δx</span>,
       <span key="sqrt" className="font-mono font-bold text-sm">√x</span>,
       <span key="inf" className="font-mono font-bold text-sm">∞</span>,
-      <span key="deriv" className="font-mono font-bold text-xs">f'(x)</span>,
+      <span key="deriv" className="font-mono font-bold text-xs">f&apos;(x)</span>,
     ];
     return items[index % items.length];
   }
@@ -190,10 +190,10 @@ export function StudyMotifsOverlay({
 }: StudyMotifsOverlayProps) {
   const toneClass =
     facultyKey === 'enfermeria'
-      ? 'text-emerald-600/80 dark:text-emerald-400/75'
+      ? 'text-emerald-600/75 dark:text-emerald-400/70'
       : facultyKey === 'derecho'
-      ? 'text-amber-700/80 dark:text-amber-300/75'
-      : 'text-[#2563EB]/80 dark:text-blue-400/75';
+      ? 'text-amber-700/75 dark:text-amber-300/70'
+      : 'text-[#2563EB]/75 dark:text-blue-400/70';
 
   const slots = isHero ? HERO_SLOTS : CARD_SLOTS;
 

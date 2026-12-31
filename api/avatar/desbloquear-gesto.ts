@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { applyApiSecurityHeaders, checkApiRateLimit } from '../_lib/security.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -168,9 +169,7 @@ function parseFirestoreBoolean(field: Record<string, unknown> | undefined): bool
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    applyApiSecurityHeaders(req, res, 'POST, OPTIONS');
 
     if (req.method === 'OPTIONS') {
       sendJson(res, 200, { success: true });
@@ -179,6 +178,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     if (req.method !== 'POST') {
       sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    const rate = checkApiRateLimit(req, 'avatar-unlock', 25, 60_000);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      sendJson(res, 429, {
+        success: false,
+        error: 'Demasiadas solicitudes seguidas. Espera unos segundos.',
+      });
       return;
     }
 

@@ -21,11 +21,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const rawBody = await readRawBuffer(req);
     await handleStripeWebhook(req, res, rawBody);
   } catch (error: unknown) {
-    const errObj = error instanceof Error ? error : new Error(String(error));
+    console.error('[/api/webhooks/stripe] Error:', error instanceof Error ? error.message : String(error));
     sendJson(res, 500, {
       success: false,
-      error: errObj.message || 'Error interno procesando webhook de Stripe.',
-      stack: errObj.stack,
+      error: 'Error interno procesando webhook de Stripe.',
     });
   }
 }

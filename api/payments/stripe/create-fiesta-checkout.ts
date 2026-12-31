@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  applyApiSecurityHeaders,
+  checkApiRateLimit,
+  isLivePaymentEnvironment,
+} from '../../_lib/security.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -176,9 +181,7 @@ function resolveSafeOrigin(req: ApiRequest, bodyOrigin: unknown): string {
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    applyApiSecurityHeaders(req, res, 'POST, OPTIONS');
 
     if (req.method === 'OPTIONS') {
       sendJson(res, 200, { success: true });
@@ -186,6 +189,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     }
     if (req.method !== 'POST') {
       sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    const rate = checkApiRateLimit(req, 'fiesta-checkout', 20, 60_000);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      sendJson(res, 429, {
+        success: false,
+        error: 'Demasiadas solicitudes de pago seguidas. Espera un momento.',
+      });
       return;
     }
 
@@ -307,12 +320,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     const rawSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
     const hasValidStripeKey = /^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(rawSecret);
-    const mode: 'TEST' | 'PRODUCTION' =
-      process.env.GOOGLE_PAY_ENVIRONMENT?.trim() === 'PRODUCTION' && rawSecret.startsWith('sk_live_')
-        ? 'PRODUCTION'
-        : 'TEST';
+    const mode: 'TEST' | 'PRODUCTION' = isLivePaymentEnvironment() ? 'PRODUCTION' : 'TEST';
 
-    if (body.simulateTestCheckout === true && mode === 'TEST') {
+    if (body.simulateTestCheckout === true) {
+      if (mode === 'PRODUCTION' || process.env.NODE_ENV === 'production') {
+        sendJson(res, 403, {
+          success: false,
+          error: 'La simulación de pago no está permitida en producción.',
+        });
+        return;
+      }
       const simSessionId = `cs_test_sim_${crypto.randomUUID().replace(/-/g, '').slice(0, 18)}`;
       const patchRes = await fetch(
         `${fiestaUrl}?updateMask.fieldPaths=estado&updateMask.fieldPaths=tasaPagada&updateMask.fieldPaths=stripeSessionId`,
@@ -489,11 +506,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       typeof (error as { statusCode?: unknown }).statusCode === 'number'
         ? (error as { statusCode: number }).statusCode
         : 500;
-    console.error('[/api/payments/stripe/create-fiesta-checkout] Error:', errObj);
+    console.error('[/api/payments/stripe/create-fiesta-checkout] Error:', errObj.message);
     sendJson(res, statusCode, {
       success: false,
-      error: errObj.message || 'Error creando sesión de Stripe Checkout para la fiesta.',
-      ...(statusCode >= 500 ? { stack: errObj.stack } : {}),
+      error:
+        statusCode >= 500
+          ? 'No se pudo iniciar la sesión de pago en Stripe. Inténtalo de nuevo.'
+          : errObj.message || 'Error creando sesión de Stripe Checkout para la fiesta.',
     });
   }
 }

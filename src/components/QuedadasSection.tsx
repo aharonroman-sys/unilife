@@ -1,26 +1,35 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Calendar,
   Clock,
   Flag,
   Heart,
   MapPin,
   PartyPopper,
   Plus,
+  Search,
   Share2,
   Trash2,
   UserMinus,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { FacultyBadge } from './FacultyBadge';
 import { Modal } from './Modal';
 import { PartyConfettiOverlay } from './PartyConfettiOverlay';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  InputField,
+  SelectField,
+  TextareaField,
+} from './ui';
 import { getMeetupSpotsMeta } from '../lib/meetupUtils';
 import { buildAbsoluteItemUrl } from '../lib/routing';
-import {
-  createMeetup,
-  deleteContentItem,
-} from '../services/firestoreService';
+import { createMeetup, deleteContentItem } from '../services/firestoreService';
 import type {
   DeepLinkFocusTarget,
   Meetup,
@@ -56,6 +65,116 @@ const CATEGORIES: ('Todas' | MeetupCategory)[] = [
   'Playa / Escapada',
 ];
 
+type DateQuickFilter = 'todas' | 'hoy' | 'manana' | 'finde';
+
+const SPANISH_WEEKDAYS = [
+  'domingo',
+  'lunes',
+  'martes',
+  'miercoles',
+  'jueves',
+  'viernes',
+  'sabado',
+];
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function matchesDateQuickFilter(datetime: string, dateFilter: DateQuickFilter): boolean {
+  if (dateFilter === 'todas') return true;
+  const norm = normalizeText(datetime || '');
+  const now = new Date();
+  const todayDay = now.getDate();
+  const todayWeekday = SPANISH_WEEKDAYS[now.getDay()];
+
+  const tomorrow = new Date(now);
+  tomorrow.setDate(now.getDate() + 1);
+  const tomorrowDay = tomorrow.getDate();
+  const tomorrowWeekday = SPANISH_WEEKDAYS[tomorrow.getDay()];
+
+  if (dateFilter === 'hoy') {
+    return (
+      norm.includes('hoy') ||
+      norm.includes(todayWeekday) ||
+      new RegExp(`\\b${todayDay}\\b`).test(norm)
+    );
+  }
+  if (dateFilter === 'manana') {
+    return (
+      norm.includes('manana') ||
+      norm.includes(tomorrowWeekday) ||
+      new RegExp(`\\b${tomorrowDay}\\b`).test(norm)
+    );
+  }
+  // finde
+  return (
+    norm.includes('finde') ||
+    norm.includes('fin de semana') ||
+    norm.includes('viernes') ||
+    norm.includes('sabado') ||
+    norm.includes('domingo')
+  );
+}
+
+const AVATAR_TONES = [
+  'bg-[#2563EB] text-white',
+  'bg-[#C81E5A] text-white',
+  'bg-[#047857] text-white',
+  'bg-[#7C3AED] text-white',
+  'bg-[#D97706] text-white',
+];
+
+function StackedAttendeeAvatars({
+  names,
+  totalCount,
+}: {
+  names: string[];
+  totalCount: number;
+}) {
+  const visible = names.slice(0, 4);
+  const extra = Math.max(0, totalCount - visible.length);
+
+  if (totalCount === 0) {
+    return (
+      <span className="text-xs text-[var(--text-secondary)]">
+        Sé el primero en apuntarte
+      </span>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center -space-x-2 shrink-0" aria-hidden="true">
+        {visible.map((person, idx) => {
+          const initial = person.trim().charAt(0).toUpperCase() || 'U';
+          return (
+            <span
+              key={`${person}-${idx}`}
+              className={`w-7 h-7 rounded-[999px] border-2 border-[var(--bg-card)] text-[11px] font-extrabold flex items-center justify-center ${
+                AVATAR_TONES[idx % AVATAR_TONES.length]
+              }`}
+            >
+              {initial}
+            </span>
+          );
+        })}
+        {extra > 0 && (
+          <span className="w-7 h-7 rounded-[999px] border-2 border-[var(--bg-card)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-[11px] font-extrabold flex items-center justify-center tabular-nums">
+            +{extra}
+          </span>
+        )}
+      </div>
+      <span className="text-xs text-[var(--text-secondary)] truncate">
+        {visible.length > 0 ? visible.join(', ') : `${totalCount} apuntados`}
+      </span>
+    </div>
+  );
+}
+
 export function QuedadasSection({
   meetups,
   meetupAttendeesMap,
@@ -73,11 +192,14 @@ export function QuedadasSection({
   onNotify,
 }: QuedadasSectionProps) {
   const [filter, setFilter] = useState<'Todas' | MeetupCategory>('Todas');
+  const [dateFilter, setDateFilter] = useState<DateQuickFilter>('todas');
+  const [search, setSearch] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [detailMeetup, setDetailMeetup] = useState<Meetup | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const savedScrollYRef = useRef<number | null>(null);
 
-  // Modal fields
+  // Create form fields
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<MeetupCategory>('Deporte');
   const [maxSpots, setMaxSpots] = useState(6);
@@ -86,19 +208,52 @@ export function QuedadasSection({
   const [description, setDescription] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const filtered = useMemo(
-    () =>
-      meetups.filter(
-        (m) => m.status === 'active' && (filter === 'Todas' || m.category === filter)
-      ),
-    [meetups, filter]
-  );
+  const hasActiveFilters =
+    filter !== 'Todas' || dateFilter !== 'todas' || search.trim().length > 0;
+
+  const clearFilters = () => {
+    setFilter('Todas');
+    setDateFilter('todas');
+    setSearch('');
+  };
+
+  const filtered = useMemo(() => {
+    const normQuery = normalizeText(search.trim());
+    return meetups.filter((m) => {
+      if (m.status !== 'active') return false;
+      if (filter !== 'Todas' && m.category !== filter) return false;
+      if (!matchesDateQuickFilter(m.datetime, dateFilter)) return false;
+      if (normQuery) {
+        const hay = normalizeText(
+          `${m.title} ${m.location} ${m.description} ${m.creatorName} ${m.datetime} ${m.category}`
+        );
+        if (!hay.includes(normQuery)) return false;
+      }
+      return true;
+    });
+  }, [meetups, filter, dateFilter, search]);
+
+  const openDetail = (meetup: Meetup) => {
+    savedScrollYRef.current = window.scrollY;
+    setDetailMeetup(meetup);
+  };
+
+  const closeDetail = () => {
+    setDetailMeetup(null);
+    if (savedScrollYRef.current !== null) {
+      const y = savedScrollYRef.current;
+      savedScrollYRef.current = null;
+      window.requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+    }
+  };
 
   useEffect(() => {
     if (!focusTarget || focusTarget.tab !== 'quedadas') return;
     const target = meetups.find((m) => m.id === focusTarget.id);
     if (target) {
       setFilter('Todas');
+      setDateFilter('todas');
+      setSearch('');
       setDetailMeetup(target);
       setHighlightedId(target.id);
       window.setTimeout(() => {
@@ -112,8 +267,17 @@ export function QuedadasSection({
     onConsumeFocusTarget?.();
   }, [focusTarget, meetups, onConsumeFocusTarget]);
 
-  const handleJoinLeave = async (m: Meetup) => {
-    await onToggleMeetupJoin(m);
+  const handleOpenCreateModal = () => {
+    if (!user) {
+      onNotify('Inicia sesión para crear una quedada', 'info');
+      onRequireAuth();
+      return;
+    }
+    if (userProfile?.isBanned) {
+      onNotify('Tu cuenta está suspendida', 'error');
+      return;
+    }
+    setModalOpen(true);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -139,498 +303,515 @@ export function QuedadasSection({
       setDescription('');
       onNotify('Plan publicado en el tablón (+20 pts UniLife)');
     } catch {
-      onNotify('Error al crear el plan', 'error');
+      onNotify('No pudimos publicar el plan. Revisa los campos e inténtalo de nuevo.', 'error');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <section aria-label="Quedadas y planes universitarios">
-      {/* Permanent Party Hero Banner */}
-      <div className="relative overflow-hidden theme-card party-hero-box animate-party-hero rounded-2xl border p-4 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 sm:mb-6">
+    <section
+      data-mode="party"
+      aria-label="Quedadas y planes universitarios"
+      className="space-y-5"
+    >
+      {/* Compact Unified Party Hero */}
+      <Card
+        padding="lg"
+        className="relative overflow-hidden party-hero-box flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
         <PartyConfettiOverlay variant="hero" burstKey={1} />
 
-        <div className="relative z-10 space-y-1.5">
-          <div className="inline-flex items-center gap-2 font-party text-xs font-semibold text-pink-600 dark:text-amber-300">
-            <PartyPopper className="w-4 h-4 text-amber-500 shrink-0" />
-            <span>Tablón Social Universitario · Algeciras</span>
+        <div className="relative z-10 space-y-1.5 pt-1">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent)]">
+            <PartyPopper className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Tablón Social · Campus Bahía de Algeciras</span>
           </div>
-          <h1 className="font-party text-xl sm:text-3xl font-bold text-slate-900 tracking-wide">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight">
             Quedadas y Planes
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
+          <p className="text-sm text-[var(--text-secondary)] max-w-2xl">
             Pádel, grupos de estudio en la biblioteca, tardeos o escapadas por la bahía.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!user) {
-              onNotify('Inicia sesión para crear una quedada', 'info');
-              onRequireAuth();
-              return;
-            }
-            if (userProfile?.isBanned) {
-              onNotify('Tu cuenta está suspendida', 'error');
-              return;
-            }
-            setModalOpen(true);
-          }}
-          className="relative z-10 w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party text-sm font-bold tracking-wide inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-md cursor-pointer transition-all"
+        <Button
+          variant="primary"
+          leftIcon={<Plus className="w-5 h-5" aria-hidden="true" />}
+          onClick={handleOpenCreateModal}
+          className="relative z-10 w-full sm:w-auto shrink-0"
         >
-          <Plus className="w-4 h-4" />
-          <span>Crear plan</span>
-        </button>
-      </div>
+          Crear plan
+        </Button>
+      </Card>
 
-      {/* Category Filter */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-4 sm:mb-5">
-        {CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => setFilter(cat)}
-            className={`shrink-0 min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all whitespace-nowrap cursor-pointer ${
-              filter === cat
-                ? 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 text-white border-transparent font-party shadow-sm'
-                : 'bg-white text-slate-600 border-amber-200/80 hover:bg-amber-50/60'
-            }`}
+      {/* Always-Visible Search + Date & Category Filter Chips */}
+      <Card padding="sm" className="party-card-box space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search
+              className="w-5 h-5 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar quedada, lugar o actividad..."
+              aria-label="Buscar quedadas"
+              className="w-full min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] pl-11 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Limpiar búsqueda"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {/* Quick Date Filter: Hoy / Mañana / Finde */}
+          <div
+            role="group"
+            aria-label="Filtrar por día"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
           >
-            {cat}
-          </button>
-        ))}
-      </div>
-
-      {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
-          <PartyPopper className="w-9 h-9 text-slate-300 mx-auto mb-2" />
-          <h3 className="font-bold text-slate-900">Todavía no hay quedadas publicadas</h3>
-          <p className="text-sm text-slate-500 mt-1">
-            {filter === 'Todas'
-              ? 'Anímate a crear el primer plan del campus.'
-              : `No hay quedadas en la categoría "${filter}".`}
-          </p>
+            {(
+              [
+                { id: 'todas', label: 'Cualquier día' },
+                { id: 'hoy', label: 'Hoy' },
+                { id: 'manana', label: 'Mañana' },
+                { id: 'finde', label: 'Finde' },
+              ] as const
+            ).map((item) => (
+              <Chip
+                key={item.id}
+                size="sm"
+                active={dateFilter === item.id}
+                icon={item.id !== 'todas' ? <Calendar className="w-3.5 h-3.5" aria-hidden="true" /> : undefined}
+                onClick={() => setDateFilter(item.id)}
+              >
+                {item.label}
+              </Chip>
+            ))}
+          </div>
         </div>
-      ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-        {filtered.map((m, idx) => {
-          const {
-            takenSpots,
-            maxSpots: planMaxSpots,
-            remainingSpots,
-            isFull,
-            isJoined,
-            attendeeNames,
-          } = getMeetupSpotsMeta(m, meetupAttendeesMap, user?.uid);
-          const canDelete = Boolean(
-            user && !m.isSeedPreview && (m.userId === user.uid || isModerator)
-          );
 
-          return (
-            <article
-              id={`meetup-card-${m.id}`}
-              key={m.id}
-              style={{ animationDelay: `${idx * 55}ms` }}
-              className={`relative overflow-hidden theme-card party-card-box animate-party-hero rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 ${
-                highlightedId === m.id ? 'ring-2 ring-pink-500 shadow-lg' : ''
-              }`}
+        <div
+          role="group"
+          aria-label="Filtrar por categoría"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        >
+          {CATEGORIES.map((cat) => (
+            <Chip
+              key={cat}
+              size="sm"
+              active={filter === cat}
+              onClick={() => setFilter(cat)}
             >
-              <PartyConfettiOverlay variant="card" burstKey={1} seed={idx + 1} />
+              {cat}
+            </Chip>
+          ))}
+        </div>
+      </Card>
 
-              <div className="relative z-10 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-party text-pink-600 dark:text-amber-300 truncate">
+      {/* Results or Designed Empty State */}
+      {filtered.length === 0 ? (
+        <EmptyState
+          className="party-card-box"
+          background={<PartyConfettiOverlay variant="card" burstKey={1} seed={0} />}
+          icon={<PartyPopper className="w-6 h-6" />}
+          title={
+            hasActiveFilters
+              ? 'No hay quedadas que coincidan con tus filtros'
+              : 'Todavía no hay quedadas activas'
+          }
+          description={
+            hasActiveFilters
+              ? 'Prueba a limpiar los filtros o busca con otras palabras para ver todos los planes del campus.'
+              : 'Aquí aparecerán los planes de deporte, estudio, tardeos y escapadas del campus. Crea la primera quedada y suma +20 pts.'
+          }
+          actionLabel={hasActiveFilters ? 'Limpiar filtros' : 'Crear la primera quedada'}
+          onAction={hasActiveFilters ? clearFilters : handleOpenCreateModal}
+          secondaryLabel={hasActiveFilters ? 'Crear plan' : undefined}
+          onSecondaryAction={hasActiveFilters ? handleOpenCreateModal : undefined}
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {filtered.map((m, idx) => {
+            const {
+              takenSpots,
+              maxSpots: planMaxSpots,
+              remainingSpots,
+              isFull,
+              isJoined,
+              attendeeNames,
+            } = getMeetupSpotsMeta(m, meetupAttendeesMap, user?.uid);
+            const canDelete = Boolean(
+              user && !m.isSeedPreview && (m.userId === user.uid || isModerator)
+            );
+            const isFav = favorites.includes(`meetups:${m.id}`);
+
+            return (
+              <Card
+                as="article"
+                id={`meetup-card-${m.id}`}
+                key={m.id}
+                highlighted={highlightedId === m.id}
+                className="relative overflow-hidden party-card-box flex flex-col justify-between gap-4"
+              >
+                <PartyConfettiOverlay variant="card" burstKey={1} seed={idx + 1} />
+                <div className="relative z-10 space-y-3">
+                  {/* Top row: category pill + spots status + favorite */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-1 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold truncate">
                       {m.category}
                     </span>
-                    <span
-                      className={`font-party px-2 py-0.5 rounded-md text-[10px] shrink-0 ${
-                        isFull
-                          ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                          : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                      }`}
-                    >
-                      {isFull
-                        ? 'Completo'
-                        : m.datetime.toLowerCase().includes('jueves')
-                        ? 'Sale este jueves'
-                        : 'Plazas abiertas'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`tabular-nums ${
-                        isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
-                      }`}
-                    >
-                      {takenSpots}/{planMaxSpots} plazas
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavorite(`meetups:${m.id}`)}
-                      aria-label="Guardar quedada en favoritos"
-                      className={`p-1 rounded-lg cursor-pointer ${
-                        favorites.includes(`meetups:${m.id}`)
-                          ? 'text-rose-500'
-                          : 'text-slate-400 hover:text-rose-500'
-                      }`}
-                    >
-                      <Heart
-                        className={`w-4 h-4 ${
-                          favorites.includes(`meetups:${m.id}`) ? 'fill-current' : ''
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`px-2.5 py-1 rounded-[999px] text-xs font-bold tabular-nums ${
+                          isFull
+                            ? 'bg-[var(--color-error-soft)] text-[var(--color-error)]'
+                            : 'bg-[var(--color-success-soft)] text-[var(--color-success)]'
                         }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <h2 className="font-party font-bold text-lg text-slate-900 leading-snug">
-                    {m.title}
-                  </h2>
-                  <div className="flex flex-wrap items-center gap-2 mt-1">
-                    <p className="text-xs text-slate-600">Organiza {m.creatorName}</p>
-                    <FacultyBadge faculty={m.authorFaculty} compact />
-                  </div>
-                </div>
-
-                <p className="text-sm text-slate-600 leading-relaxed">{m.description}</p>
-
-                <div className="pt-3 border-t border-amber-200/70 space-y-1.5 text-xs text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <Clock className="w-3.5 h-3.5 text-pink-500 shrink-0" />
-                    <span className="font-semibold text-slate-800">{m.datetime}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-pink-500 shrink-0" />
-                    <span>{m.location}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="relative z-10 pt-3 border-t border-amber-200/70 space-y-3">
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-600 truncate">
-                    <span className="font-semibold text-slate-800">Asistentes:</span>{' '}
-                    {attendeeNames.length > 0 ? attendeeNames.join(', ') : 'Sin asistentes aún'}
-                  </p>
-                  <p
-                    className={`text-[11px] font-semibold tabular-nums ${
-                      isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
-                    }`}
-                  >
-                    {isFull
-                      ? 'Aforo completo (0 plazas disponibles)'
-                      : `${remainingSpots} ${
-                          remainingSpots === 1 ? 'plaza disponible' : 'plazas disponibles'
-                        }`}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={joiningId === m.id || (!isJoined && isFull)}
-                  onClick={() => handleJoinLeave(m)}
-                  className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
-                    isJoined
-                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-party cursor-pointer'
-                      : isFull
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white font-party tracking-wide shadow-sm cursor-pointer'
-                  }`}
-                >
-                  {isJoined ? <UserMinus className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-                  <span>
-                    {joiningId === m.id
-                      ? 'Actualizando...'
-                      : isJoined
-                      ? 'Apuntado · Salir del plan'
-                      : isFull
-                      ? 'Completo'
-                      : 'Apuntarme'}
-                  </span>
-                </button>
-
-                <div className="relative z-10 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    {user && !m.isSeedPreview ? (
+                      >
+                        {isFull ? 'Completo' : `${remainingSpots} libres`}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => onReport('meetups', m.id, m.title)}
-                        className="text-[11px] font-medium text-slate-400 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Flag className="w-3 h-3" /> Reportar
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const url = buildAbsoluteItemUrl('quedadas', m.id);
-                        try {
-                          await navigator.clipboard.writeText(url);
-                          onNotify('Enlace de la quedada copiado', 'success');
-                        } catch {
-                          onNotify(`Enlace: ${url}`, 'info');
+                        onClick={() => onToggleFavorite(`meetups:${m.id}`)}
+                        aria-label={
+                          isFav ? 'Quitar quedada de favoritos' : 'Guardar quedada en favoritos'
                         }
-                      }}
-                      className="text-[11px] font-medium text-slate-400 hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Share2 className="w-3 h-3" /> Compartir
-                    </button>
+                        aria-pressed={isFav}
+                        className={`min-w-[40px] min-h-[40px] -mr-2 rounded-[999px] flex items-center justify-center transition-colors cursor-pointer ${
+                          isFav
+                            ? 'text-[#BE123C]'
+                            : 'text-[var(--text-secondary)] hover:text-[#BE123C]'
+                        }`}
+                      >
+                        <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                  {canDelete && (
+
+                  {/* Prominent Date & Time */}
+                  <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center gap-2.5">
+                    <Clock className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span className="font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] leading-tight truncate">
+                      {m.datetime}
+                    </span>
+                  </div>
+
+                  {/* Title + Organizer */}
+                  <div>
                     <button
                       type="button"
-                      onClick={async () => {
-                        await deleteContentItem('meetups', m.id);
-                        onNotify('Quedada eliminada', 'info');
-                      }}
-                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                      onClick={() => openDetail(m)}
+                      className="text-left group cursor-pointer w-full"
                     >
-                      <Trash2 className="w-3 h-3" /> Eliminar
+                      <h2 className="font-display font-extrabold text-lg sm:text-xl text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors leading-snug">
+                        {m.title}
+                      </h2>
                     </button>
-                  )}
+                    <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Organiza {m.creatorName}
+                      </span>
+                      <FacultyBadge faculty={m.authorFaculty} compact />
+                    </div>
+                  </div>
+
+                  {/* Location */}
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
+                    <MapPin className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{m.location}</span>
+                  </div>
+
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                    {m.description}
+                  </p>
                 </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+
+                {/* Participants & Always-Visible Join Button */}
+                <div className="relative z-10 pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <StackedAttendeeAvatars names={attendeeNames} totalCount={takenSpots} />
+                    <span className="text-xs font-bold text-[var(--text-secondary)] tabular-nums shrink-0">
+                      {takenSpots}/{planMaxSpots}
+                    </span>
+                  </div>
+
+                  <Button
+                    variant={isJoined ? 'danger' : 'primary'}
+                    fullWidth
+                    loading={joiningId === m.id}
+                    loadingLabel="Actualizando..."
+                    disabled={!isJoined && isFull}
+                    leftIcon={
+                      isJoined ? (
+                        <UserMinus className="w-5 h-5" aria-hidden="true" />
+                      ) : (
+                        <UserPlus className="w-5 h-5" aria-hidden="true" />
+                      )
+                    }
+                    onClick={() => void onToggleMeetupJoin(m)}
+                  >
+                    {isJoined ? 'Apuntado · Salir' : isFull ? 'Aforo completo' : 'Unirme al plan'}
+                  </Button>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = buildAbsoluteItemUrl('quedadas', m.id);
+                          try {
+                            await navigator.clipboard.writeText(url);
+                            onNotify('Enlace de la quedada copiado', 'success');
+                          } catch {
+                            onNotify(`Enlace: ${url}`, 'info');
+                          }
+                        }}
+                        className="min-h-[36px] px-2 rounded-[8px] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Compartir</span>
+                      </button>
+
+                      {user && !m.isSeedPreview && (
+                        <button
+                          type="button"
+                          onClick={() => onReport('meetups', m.id, m.title)}
+                          className="min-h-[36px] px-2 rounded-[8px] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--color-error)] hover:bg-[var(--color-error-soft)] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Reportar</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {canDelete && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await deleteContentItem('meetups', m.id);
+                          onNotify('Quedada eliminada', 'info');
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-[8px] text-xs font-bold text-[var(--color-error)] hover:bg-[var(--color-error-soft)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Eliminar</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
       )}
 
       {/* Create Meetup Modal */}
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Crear nueva quedada o plan"
+        title="Crear nueva quedada"
       >
-        <form onSubmit={handleCreate} className="p-4 sm:p-5 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Título del plan
-                </label>
-                <input
-                  required
-                  minLength={3}
-                  maxLength={120}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Ej. Escapada a Getares + vóley"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Categoría
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as MeetupCategory)}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  >
-                    {CATEGORIES.filter((c) => c !== 'Todas').map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Plazas máximas
-                  </label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={100}
-                    required
-                    value={maxSpots}
-                    onChange={(e) => setMaxSpots(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Fecha y hora
-                </label>
-                <input
-                  required
-                  minLength={3}
-                  maxLength={80}
-                  value={datetime}
-                  onChange={(e) => setDatetime(e.target.value)}
-                  placeholder="Ej. Viernes 4 Dic · 18:00h"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Punto de encuentro en Algeciras
-                </label>
-                <input
-                  required
-                  minLength={3}
-                  maxLength={120}
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Ej. Puerta principal ETSIA / Plaza Alta"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Descripción
-                </label>
-                <textarea
-                  required
-                  minLength={5}
-                  maxLength={600}
-                  rows={2}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Detalles del plan..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 disabled:opacity-60 text-white font-party tracking-wide text-sm font-bold shadow-sm cursor-pointer"
-              >
-                {busy ? 'Publicando...' : 'Publicar plan'}
-              </button>
-            </form>
+        <form onSubmit={handleCreate} className="p-4 sm:p-5 space-y-3.5">
+          <InputField
+            label="Título del plan"
+            required
+            minLength={3}
+            maxLength={120}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Ej. Escapada a Getares + vóley"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <SelectField
+              label="Categoría"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as MeetupCategory)}
+            >
+              {CATEGORIES.filter((c) => c !== 'Todas').map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </SelectField>
+
+            <InputField
+              label="Plazas máximas"
+              type="number"
+              min={2}
+              max={100}
+              required
+              value={maxSpots}
+              onChange={(e) => setMaxSpots(Number(e.target.value))}
+            />
+          </div>
+
+          <InputField
+            label="Fecha y hora"
+            required
+            minLength={3}
+            maxLength={80}
+            value={datetime}
+            onChange={(e) => setDatetime(e.target.value)}
+            placeholder="Ej. Hoy · 18:30h o Viernes 20:00h"
+          />
+
+          <InputField
+            label="Punto de encuentro en Algeciras"
+            required
+            minLength={3}
+            maxLength={120}
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Ej. Puerta principal ETSIA / Plaza Alta"
+          />
+
+          <TextareaField
+            label="Descripción"
+            required
+            minLength={5}
+            maxLength={600}
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Detalles del plan, qué llevar o cómo reconoceros..."
+          />
+
+          <Button type="submit" variant="primary" fullWidth loading={busy} loadingLabel="Publicando...">
+            Publicar plan
+          </Button>
+        </form>
       </Modal>
 
-      {/* Detail Meetup Modal (Deep-Link / Quick View) */}
+      {/* Detail Meetup Modal */}
       <Modal
         isOpen={Boolean(detailMeetup)}
-        onClose={() => setDetailMeetup(null)}
+        onClose={closeDetail}
         title={detailMeetup?.title || 'Detalle del plan'}
         maxWidthClass="max-w-lg"
       >
-        {detailMeetup && (() => {
-          const liveMeetup = meetups.find((x) => x.id === detailMeetup.id) || detailMeetup;
-          const {
-            takenSpots,
-            maxSpots: planMaxSpots,
-            remainingSpots,
-            isFull,
-            isJoined,
-            attendeeNames,
-          } = getMeetupSpotsMeta(liveMeetup, meetupAttendeesMap, user?.uid);
+        {detailMeetup &&
+          (() => {
+            const liveMeetup = meetups.find((x) => x.id === detailMeetup.id) || detailMeetup;
+            const {
+              takenSpots,
+              maxSpots: planMaxSpots,
+              remainingSpots,
+              isFull,
+              isJoined,
+              attendeeNames,
+            } = getMeetupSpotsMeta(liveMeetup, meetupAttendeesMap, user?.uid);
+            const isFav = favorites.includes(`meetups:${liveMeetup.id}`);
 
-          return (
-            <div className="p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 rounded-md bg-amber-500/20 text-amber-700 dark:text-amber-300 font-party">
+            return (
+              <div className="p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="px-3 py-1 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold">
                     {liveMeetup.category}
                   </span>
-                  {isFull && (
-                    <span className="px-2 py-1 rounded-md bg-rose-500/15 text-rose-600 dark:text-rose-300 font-party">
-                      Completo
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`tabular-nums ${
-                    isFull ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'
-                  }`}
-                >
-                  {takenSpots}/{planMaxSpots} plazas ·{' '}
-                  {isFull
-                    ? '0 libres'
-                    : `${remainingSpots} ${remainingSpots === 1 ? 'libre' : 'libres'}`}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span>Organiza <strong className="text-slate-900">{liveMeetup.creatorName}</strong></span>
-                <FacultyBadge faculty={liveMeetup.authorFaculty} compact />
-              </div>
-
-              <p className="text-sm text-slate-700 leading-relaxed">{liveMeetup.description}</p>
-
-              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2 text-xs text-slate-700">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-pink-500 shrink-0" />
-                  <span className="font-semibold">{liveMeetup.datetime}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-pink-500 shrink-0" />
-                  <span>{liveMeetup.location}</span>
-                </div>
-                <p className="pt-1 border-t border-slate-200/70">
-                  <strong className="text-slate-900">Asistentes ({takenSpots}):</strong>{' '}
-                  {attendeeNames.length > 0 ? attendeeNames.join(', ') : 'Sin asistentes aún'}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(`meetups:${liveMeetup.id}`)}
-                    className={`px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                      favorites.includes(`meetups:${liveMeetup.id}`)
-                        ? 'border-rose-300 bg-rose-50 text-rose-600'
-                        : 'border-slate-200 bg-white text-slate-600 hover:text-rose-600'
+                  <span
+                    className={`px-3 py-1 rounded-[999px] text-xs font-bold tabular-nums ${
+                      isFull
+                        ? 'bg-[var(--color-error-soft)] text-[var(--color-error)]'
+                        : 'bg-[var(--color-success-soft)] text-[var(--color-success)]'
                     }`}
                   >
-                    <Heart
-                      className={`w-3.5 h-3.5 ${
-                        favorites.includes(`meetups:${liveMeetup.id}`) ? 'fill-current' : ''
-                      }`}
-                    />
-                    <span>Favorito</span>
-                  </button>
-                  {user && !liveMeetup.isSeedPreview && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDetailMeetup(null);
-                        onReport('meetups', liveMeetup.id, liveMeetup.title);
-                      }}
-                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-500 hover:text-rose-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span>Reportar</span>
-                    </button>
-                  )}
+                    {takenSpots}/{planMaxSpots} plazas ·{' '}
+                    {isFull ? 'Completo' : `${remainingSpots} libres`}
+                  </span>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={joiningId === liveMeetup.id || (!isJoined && isFull)}
-                  onClick={() => void handleJoinLeave(liveMeetup)}
-                  className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 ${
-                    isJoined
-                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer'
-                      : isFull
-                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
-                      : 'bg-gradient-to-r from-amber-500 via-pink-500 to-violet-600 hover:brightness-105 text-white shadow-sm cursor-pointer'
-                  }`}
-                >
-                  {isJoined ? <UserMinus className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-4 space-y-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Clock className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span className="font-display font-extrabold text-lg text-[var(--text-primary)]">
+                      {liveMeetup.datetime}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5 text-sm font-semibold text-[var(--text-primary)]">
+                    <MapPin className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span>{liveMeetup.location}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
                   <span>
-                    {joiningId === liveMeetup.id
-                      ? 'Actualizando...'
-                      : isJoined
-                      ? 'Apuntado · Salir del plan'
-                      : isFull
-                      ? 'Completo'
-                      : 'Apuntarme'}
+                    Organiza <strong className="text-[var(--text-primary)]">{liveMeetup.creatorName}</strong>
                   </span>
-                </button>
+                  <FacultyBadge faculty={liveMeetup.authorFaculty} compact />
+                </div>
+
+                <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+                  {liveMeetup.description}
+                </p>
+
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                  <p className="text-xs font-bold text-[var(--text-secondary)]">
+                    Participantes ({takenSpots})
+                  </p>
+                  <StackedAttendeeAvatars names={attendeeNames} totalCount={takenSpots} />
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      leftIcon={
+                        <Heart
+                          className={`w-4 h-4 ${isFav ? 'fill-current text-[#BE123C]' : ''}`}
+                          aria-hidden="true"
+                        />
+                      }
+                      onClick={() => onToggleFavorite(`meetups:${liveMeetup.id}`)}
+                    >
+                      {isFav ? 'Guardado' : 'Favorito'}
+                    </Button>
+                    {user && !liveMeetup.isSeedPreview && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leftIcon={<Flag className="w-4 h-4" aria-hidden="true" />}
+                        onClick={() => {
+                          closeDetail();
+                          onReport('meetups', liveMeetup.id, liveMeetup.title);
+                        }}
+                      >
+                        Reportar
+                      </Button>
+                    )}
+                  </div>
+
+                  <Button
+                    variant={isJoined ? 'danger' : 'primary'}
+                    loading={joiningId === liveMeetup.id}
+                    loadingLabel="Actualizando..."
+                    disabled={!isJoined && isFull}
+                    leftIcon={
+                      isJoined ? (
+                        <UserMinus className="w-5 h-5" aria-hidden="true" />
+                      ) : (
+                        <UserPlus className="w-5 h-5" aria-hidden="true" />
+                      )
+                    }
+                    onClick={() => void onToggleMeetupJoin(liveMeetup)}
+                  >
+                    {isJoined ? 'Salir del plan' : isFull ? 'Completo' : 'Unirme al plan'}
+                  </Button>
+                </div>
               </div>
-            </div>
-          );
-        })()}
+            );
+          })()}
       </Modal>
     </section>
   );

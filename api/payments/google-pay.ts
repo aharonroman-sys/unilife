@@ -7,6 +7,11 @@ import {
   getAdminFirestore,
   getAdminStatusDiag,
 } from '../_lib/firebaseAdmin.ts';
+import {
+  applyApiSecurityHeaders,
+  checkApiRateLimit,
+  isLivePaymentEnvironment,
+} from '../_lib/security.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -245,9 +250,7 @@ function extractStripeTokenFromGooglePay(paymentData: unknown): string | null {
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    applyApiSecurityHeaders(req, res, 'POST, OPTIONS');
 
     if (req.method === 'OPTIONS') {
       sendJson(res, 200, { success: true });
@@ -256,6 +259,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     if (req.method !== 'POST') {
       sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    const rate = checkApiRateLimit(req, 'google-pay', 20, 60_000);
+    if (!rate.allowed) {
+      res.setHeader('Retry-After', String(rate.retryAfterSec));
+      sendJson(res, 429, {
+        success: false,
+        error: 'Demasiadas solicitudes de pago seguidas. Espera un momento e inténtalo de nuevo.',
+      });
       return;
     }
 
@@ -376,9 +389,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
     const rawStripeSecret = process.env.STRIPE_SECRET_KEY?.trim() || '';
     const hasValidStripeKey = /^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(rawStripeSecret);
-    const isProductionEnv =
-      process.env.GOOGLE_PAY_ENVIRONMENT?.trim() === 'PRODUCTION' &&
-      rawStripeSecret.startsWith('sk_live_');
+    const isProductionEnv = isLivePaymentEnvironment();
     const mode: 'TEST' | 'PRODUCTION' = isProductionEnv ? 'PRODUCTION' : 'TEST';
 
     if (listingStatus === 'active') {
@@ -655,11 +666,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       typeof (error as { statusCode?: unknown }).statusCode === 'number'
         ? (error as { statusCode: number }).statusCode
         : 500;
-    console.error('[/api/payments/google-pay] Error:', errObj);
+    console.error('[/api/payments/google-pay] Error:', errObj.message);
     sendJson(res, statusCode, {
       success: false,
-      error: errObj.message || 'Error interno en /api/payments/google-pay',
-      ...(statusCode >= 500 ? { stack: errObj.stack } : {}),
+      error:
+        statusCode >= 500
+          ? 'Error interno procesando el pago. Inténtalo de nuevo.'
+          : errObj.message || 'Error procesando el pago.',
     });
   }
 }

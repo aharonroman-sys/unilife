@@ -261,7 +261,7 @@ export function AccountSecurityCard({ user, onLockNow, onNotify }: AccountSecuri
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-6">
+    <div id="account-security-section" className="bg-[var(--bg-card)] rounded-[12px] border border-[var(--border-subtle)] p-4 sm:p-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <h2 className="font-display font-bold text-lg text-slate-900 inline-flex items-center gap-2">
           <ShieldCheck className="w-5 h-5 text-[#2563EB]" />
