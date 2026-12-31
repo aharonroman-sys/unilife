@@ -522,6 +522,31 @@ export function QuedadasSection({
                         Organiza {m.creatorName}
                       </span>
                       <FacultyBadge faculty={m.authorFaculty} compact />
+                      {m.hermandadName && (
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[999px] text-[11px] font-bold border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                          style={
+                            m.hermandadColor
+                              ? { borderColor: `${m.hermandadColor}66` }
+                              : undefined
+                          }
+                        >
+                          {m.hermandadLogo ? (
+                            <img
+                              src={m.hermandadLogo}
+                              alt=""
+                              className="w-4 h-4 rounded-sm object-cover shrink-0"
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: m.hermandadColor || 'var(--accent)' }}
+                            />
+                          )}
+                          <span className="truncate max-w-[140px]">{m.hermandadName}</span>
+                        </span>
+                      )}
                     </div>
                   </div>
 

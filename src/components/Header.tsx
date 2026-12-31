@@ -71,6 +71,7 @@ export function Header({
         { id: 'pisos', label: 'Pisos' },
         { id: 'trayectos', label: 'Trayectos' },
         { id: 'academia', label: 'Academia' },
+        { id: 'hermandades', label: 'Hermandades' },
         { id: 'clases', label: 'Clases' },
         { id: 'perfil', label: 'Perfil' },
       ];

@@ -45,6 +45,7 @@ import {
 } from '../lib/ranks';
 import { Modal } from './Modal';
 import { ModerationChartsTab } from './ModerationChartsTab';
+import { ModerationHermandadesTab } from './ModerationHermandadesTab';
 import { ModerationPollsTab } from './ModerationPollsTab';
 import { ModerationUsersTab } from './ModerationUsersTab';
 import { ModerationVenuesTab } from './ModerationVenuesTab';
@@ -158,6 +159,7 @@ type ModTab =
   | 'notifications'
   | 'reports'
   | 'charts'
+  | 'hermandades'
   | 'polls'
   | 'venues'
   | 'fiestas'
@@ -1147,6 +1149,7 @@ export function ModerationSection({
                 badge: unreadModNotificationsCount,
               },
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
+              ...(isModerator ? [{ id: 'hermandades' as ModTab, label: 'Hermandades' }] : []),
               ...(isModerator ? [{ id: 'charts' as ModTab, label: 'Gráficas' }] : []),
               ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
               ...(isModerator
@@ -1200,6 +1203,22 @@ export function ModerationSection({
           ))}
         </div>
       </div>
+
+      {/* TAB: HERMANDADES (SOLO MODERADOR) */}
+      {tab === 'hermandades' && isModerator && (
+        <ModerationHermandadesTab
+          moderatorUid={user.uid}
+          isModerator={isModerator}
+          users={users}
+          leaderboard={leaderboard}
+          reports={reports}
+          onResolveReport={async (reportId, status) => {
+            await resolveModerationReport(reportId, status);
+            onNotify(status === 'resolved' ? 'Reporte resuelto' : 'Reporte descartado', 'info');
+          }}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* TAB: GRÁFICAS (SOLO MODERADOR, DATOS REALES DE FIRESTORE) */}
       {tab === 'charts' && isModerator && (
@@ -2511,53 +2530,84 @@ export function ModerationSection({
 
                 {rep.status === 'pending' && (
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={busyId === rep.id}
-                      onClick={async () => {
-                        setBusyId(rep.id);
-                        try {
-                          await resolveModerationReport(
-                            rep.id,
-                            'resolved',
-                            rep.targetCollection,
-                            rep.targetId,
-                            'flag'
-                          );
-                          onNotify('Contenido ocultado y reporte resuelto');
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <EyeOff className="w-3.5 h-3.5" />
-                      <span>Ocultar</span>
-                    </button>
+                    {rep.targetCollection === 'hermandades' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setTab('hermandades')}
+                          className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563EB] border border-blue-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>Gestionar en Hermandades</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === rep.id}
+                          onClick={async () => {
+                            setBusyId(rep.id);
+                            try {
+                              await resolveModerationReport(rep.id, 'resolved');
+                              onNotify('Reporte de hermandad marcado como resuelto');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Resolver</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyId === rep.id}
+                          onClick={async () => {
+                            setBusyId(rep.id);
+                            try {
+                              await resolveModerationReport(
+                                rep.id,
+                                'resolved',
+                                rep.targetCollection,
+                                rep.targetId,
+                                'flag'
+                              );
+                              onNotify('Contenido ocultado y reporte resuelto');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>Ocultar</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      disabled={busyId === rep.id}
-                      onClick={async () => {
-                        setBusyId(rep.id);
-                        try {
-                          await resolveModerationReport(
-                            rep.id,
-                            'resolved',
-                            rep.targetCollection,
-                            rep.targetId,
-                            'delete'
-                          );
-                          onNotify('Contenido eliminado definitivamente');
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Eliminar</span>
-                    </button>
+                        <button
+                          type="button"
+                          disabled={busyId === rep.id}
+                          onClick={async () => {
+                            setBusyId(rep.id);
+                            try {
+                              await resolveModerationReport(
+                                rep.id,
+                                'resolved',
+                                rep.targetCollection,
+                                rep.targetId,
+                                'delete'
+                              );
+                              onNotify('Contenido eliminado definitivamente');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      </>
+                    )}
 
                     <button
                       type="button"

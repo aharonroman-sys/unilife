@@ -1990,6 +1990,10 @@ export async function createMeetup(payload: {
   userId: string;
   creatorName: string;
   authorFaculty?: string;
+  hermandadId?: string;
+  hermandadName?: string;
+  hermandadLogo?: string;
+  hermandadColor?: string;
 }): Promise<void> {
   const id = `meet-${Date.now()}`;
   const batch = writeBatch(db);
@@ -2014,6 +2018,18 @@ export async function createMeetup(payload: {
   };
   if (payload.authorFaculty?.trim()) {
     meetupDoc.authorFaculty = payload.authorFaculty.trim().slice(0, 120);
+  }
+  if (payload.hermandadId?.trim()) {
+    meetupDoc.hermandadId = payload.hermandadId.trim().slice(0, 128);
+  }
+  if (payload.hermandadName?.trim()) {
+    meetupDoc.hermandadName = payload.hermandadName.trim().slice(0, 80);
+  }
+  if (payload.hermandadLogo?.trim()) {
+    meetupDoc.hermandadLogo = payload.hermandadLogo.trim().slice(0, 160000);
+  }
+  if (payload.hermandadColor?.trim() && /^#[0-9a-fA-F]{6}$/.test(payload.hermandadColor.trim())) {
+    meetupDoc.hermandadColor = payload.hermandadColor.trim().toUpperCase();
   }
   batch.set(doc(db, 'meetups', id), meetupDoc);
   batch.set(doc(db, 'meetups', id, 'attendees', payload.userId), {

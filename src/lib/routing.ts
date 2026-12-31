@@ -17,6 +17,7 @@ export const TAB_TO_PATH: Record<NavTab, string> = {
   inicio: '/',
   pisos: '/pisos',
   academia: '/academia',
+  hermandades: '/hermandades',
   trayectos: '/trayectos',
   clases: '/clases',
   quedadas: '/quedadas',
@@ -29,6 +30,7 @@ export const TAB_TO_PATH: Record<NavTab, string> = {
 const PATH_SEGMENT_TO_TAB: Record<string, NavTab> = {
   pisos: 'pisos',
   academia: 'academia',
+  hermandades: 'hermandades',
   trayectos: 'trayectos',
   clases: 'clases',
   quedadas: 'quedadas',
@@ -46,6 +48,7 @@ const FOCUSABLE_TABS: Partial<Record<NavTab, DeepLinkFocusTarget['kind']>> = {
   guia: 'spot',
   academia: 'subject',
   fiestas: 'fiesta',
+  hermandades: 'hermandad',
 };
 
 export function normalizePathname(pathname: string): string {
@@ -106,7 +109,7 @@ export function buildTabPath(tab: NavTab): string {
 }
 
 export function buildItemSharePath(
-  tab: 'pisos' | 'quedadas' | 'trayectos' | 'guia' | 'academia' | 'fiestas',
+  tab: 'pisos' | 'quedadas' | 'trayectos' | 'guia' | 'academia' | 'fiestas' | 'hermandades',
   id: string
 ): string {
   const base = TAB_TO_PATH[tab] || '/';
@@ -114,7 +117,7 @@ export function buildItemSharePath(
 }
 
 export function buildAbsoluteItemUrl(
-  tab: 'pisos' | 'quedadas' | 'trayectos' | 'guia' | 'academia' | 'fiestas',
+  tab: 'pisos' | 'quedadas' | 'trayectos' | 'guia' | 'academia' | 'fiestas' | 'hermandades',
   id: string
 ): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
