@@ -4,16 +4,23 @@ import {
   Calendar,
   Check,
   Clock,
+  Copy,
   Crown,
   Globe,
+  History,
+  Instagram,
+  Link2,
   Lock,
   LogOut,
   MapPin,
   MessageCircle,
   Newspaper,
   Plus,
+  Power,
+  RefreshCw,
   Save,
   Settings,
+  ShieldOff,
   Trash2,
   UserCheck,
   UserMinus,
@@ -25,34 +32,44 @@ import {
   HERMANDAD_COLOR_PRESETS,
   HERMANDAD_ROLES,
   HERMANDAD_SELECTION_PROCESSES,
+  buildInviteShareText,
+  buildWhatsAppInviteShareUrl,
   formatHermandadDate,
   getHermandadRoleMeta,
   isSafeImageSrc,
   pickPresidencySuccessor,
   sortHermandadMembers,
 } from '../lib/hermandadUtils';
+import { buildHermandadInviteUrl } from '../lib/routing';
 import { uploadPhotoSmart } from '../lib/imageUtils';
 import { createMeetup } from '../services/firestoreService';
 import {
   changeMemberRole,
   createHermandadPrivateMeetup,
   createHermandadWallPost,
+  createOrRegenerateHermandadInvite,
   deleteHermandadPrivateMeetup,
   deleteHermandadWallPost,
   kickMemberFromHermandad,
   leaveHermandad,
   reviewJoinRequest,
+  revokeHermandadInvite,
+  subscribeHermandadInviteLogs,
   subscribeHermandadJoinRequests,
+  subscribeHermandadPrivateInvite,
   subscribeHermandadPrivateMeetups,
   subscribeHermandadWall,
+  toggleHermandadInviteActive,
   toggleHermandadPrivateMeetupJoin,
   transferPresidency,
   updateHermandadFicha,
 } from '../services/hermandadesService';
 import type {
   Hermandad,
+  HermandadInviteLog,
   HermandadJoinRequest,
   HermandadMember,
+  HermandadPrivateInvitePointer,
   HermandadPrivateMeetup,
   HermandadRole,
   HermandadSelectionProcess,
@@ -83,7 +100,26 @@ interface HermandadInternalPanelProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-type InternalTab = 'chat' | 'wall' | 'members' | 'settings';
+type InternalTab = 'chat' | 'wall' | 'members' | 'invite' | 'settings';
+
+function formatInviteTimestamp(ts: unknown): string {
+  if (!ts || typeof ts !== 'object') return 'Reciente';
+  const obj = ts as { toMillis?: () => number; seconds?: number };
+  const ms =
+    typeof obj.toMillis === 'function'
+      ? obj.toMillis()
+      : typeof obj.seconds === 'number'
+      ? obj.seconds * 1000
+      : 0;
+  if (!ms) return 'Reciente';
+  return new Date(ms).toLocaleString('es-ES', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 const MEETUP_CATEGORIES: MeetupCategory[] = [
   'Tardeo / Cañas',
@@ -145,6 +181,15 @@ export function HermandadInternalPanel({
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
+  // Direct Invite Link state
+  const [invitePointer, setInvitePointer] = useState<HermandadPrivateInvitePointer | null>(null);
+  const [inviteLoading, setInviteLoading] = useState(true);
+  const [inviteLogs, setInviteLogs] = useState<HermandadInviteLog[]>([]);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [confirmRegenOpen, setConfirmRegenOpen] = useState(false);
+  const [confirmRevokeOpen, setConfirmRevokeOpen] = useState(false);
+
   // Ficha edit form (officers)
   const [editName, setEditName] = useState(hermandad.name);
   const [editLogo, setEditLogo] = useState(hermandad.logo);
@@ -203,6 +248,19 @@ export function HermandadInternalPanel({
       }
     );
 
+    const unsubInvite = subscribeHermandadPrivateInvite(
+      hermandad.id,
+      (ptr) => {
+        setInvitePointer(ptr);
+        setInviteLoading(false);
+      },
+      () => {
+        setInviteLoading(false);
+      }
+    );
+
+    const unsubInviteLogs = subscribeHermandadInviteLogs(hermandad.id, setInviteLogs);
+
     let unsubReqs: (() => void) | undefined;
     if (isOfficer) {
       unsubReqs = subscribeHermandadJoinRequests(hermandad.id, setJoinRequests);
@@ -213,6 +271,8 @@ export function HermandadInternalPanel({
     return () => {
       unsubWall();
       unsubPrivateMeetups();
+      unsubInvite();
+      unsubInviteLogs();
       unsubReqs?.();
     };
   }, [hermandad.id, wallPageSize, isOfficer, onLeftOrLostAccess]);
@@ -348,6 +408,136 @@ export function HermandadInternalPanel({
     }
   };
 
+  const activeInviteUrl =
+    invitePointer?.isActive && invitePointer.token
+      ? buildHermandadInviteUrl(invitePointer.token)
+      : '';
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!activeInviteUrl) return;
+    const ok = await copyTextToClipboard(activeInviteUrl);
+    if (ok) {
+      setCopiedInvite(true);
+      onNotify('Enlace de invitación copiado al portapapeles', 'success');
+      window.setTimeout(() => setCopiedInvite(false), 2200);
+    } else {
+      onNotify('No se pudo copiar automáticamente. Cópialo desde el campo de texto.', 'info');
+    }
+  };
+
+  const handleShareInstagram = async () => {
+    if (!activeInviteUrl) return;
+    const shareText = buildInviteShareText(hermandad.name, activeInviteUrl);
+    await copyTextToClipboard(activeInviteUrl);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Invitación a ${hermandad.name} · UniLife`,
+          text: shareText,
+          url: activeInviteUrl,
+        });
+        return;
+      } catch {
+        // User cancelled or WebView blocked share; fall back cleanly to Instagram link + clipboard
+      }
+    }
+    onNotify(
+      'Enlace copiado al portapapeles: pégalo en tu DM, bio o sticker de enlace en Instagram.',
+      'success'
+    );
+    window.open('https://www.instagram.com/direct/inbox/', '_blank', 'noopener,noreferrer');
+  };
+
+  const handleGenerateOrRegenerateInvite = async () => {
+    if (!isOfficer || inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      await createOrRegenerateHermandadInvite(
+        hermandad,
+        currentUid,
+        invitePointer?.token || undefined
+      );
+      setConfirmRegenOpen(false);
+      onNotify(
+        invitePointer?.token
+          ? 'Nuevo enlace generado. El enlace anterior ha quedado invalidado.'
+          : 'Enlace de invitación activado correctamente.',
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo generar el enlace de invitación.',
+        'error'
+      );
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleToggleInvite = async () => {
+    if (!isOfficer || inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      const nextActive = !(invitePointer?.isActive && Boolean(invitePointer?.token));
+      await toggleHermandadInviteActive(hermandad, invitePointer, nextActive, currentUid);
+      onNotify(
+        nextActive
+          ? 'Enlace de invitación activado.'
+          : 'Enlace de invitación desactivado temporalmente.',
+        'info'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo cambiar el estado del enlace.',
+        'error'
+      );
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
+  const handleRevokeInvite = async () => {
+    if (!isOfficer || inviteBusy) return;
+    setInviteBusy(true);
+    try {
+      await revokeHermandadInvite(hermandad, invitePointer, currentUid);
+      setConfirmRevokeOpen(false);
+      onNotify('Enlace revocado. Ya nadie podrá unirse con el enlace anterior.', 'info');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo revocar el enlace.',
+        'error'
+      );
+    } finally {
+      setInviteBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Internal Panel Sub-navigation */}
@@ -366,6 +556,7 @@ export function HermandadInternalPanel({
               icon: Users,
               badge: isOfficer && pendingRequests.length > 0 ? pendingRequests.length : undefined,
             },
+            { id: 'invite', label: 'Invitar', icon: Link2 },
             { id: 'settings', label: isOfficer ? 'Editar y salir' : 'Salir', icon: Settings },
           ] as Array<{
             id: InternalTab;
@@ -884,6 +1075,12 @@ export function HermandadInternalPanel({
                           >
                             {roleMeta.label}
                           </span>
+                          {member.joinedVia === 'invite' && (
+                            <span className="px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-bold inline-flex items-center gap-1">
+                              <Link2 className="w-3 h-3" aria-hidden="true" />
+                              Por invitación
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 mt-1">
                           <FacultyBadge faculty={member.faculty} compact />
@@ -951,7 +1148,219 @@ export function HermandadInternalPanel({
         </div>
       )}
 
-      {/* TAB 4: EDIT FICHA (OFFICERS) & LEAVE HERMANDAD (ALL MEMBERS) */}
+      {/* TAB 4: INVITACIONES DIRECTAS (COMPARTIR, GESTIÓN Y REGISTRO) */}
+      {subTab === 'invite' && (
+        <div className="space-y-5">
+          <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] inline-flex items-center gap-2">
+                    <Link2 className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                    <span>Enlace de invitación directo</span>
+                  </h3>
+                  {!inviteLoading && (
+                    <span
+                      className={`px-2.5 py-0.5 rounded-[999px] text-xs font-bold ${
+                        activeInviteUrl
+                          ? 'bg-[var(--color-success-soft)] text-[var(--color-success)]'
+                          : invitePointer?.status === 'disabled'
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {activeInviteUrl
+                        ? 'Activo'
+                        : invitePointer?.status === 'disabled'
+                        ? 'Desactivado'
+                        : invitePointer?.status === 'revoked'
+                        ? 'Revocado'
+                        : 'Sin generar'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                  Cualquier estudiante verificado de la UCA que entre con este enlace podrá unirse
+                  directamente a <strong>{hermandad.name}</strong> sin responder preguntas ni
+                  esperar aprobación. El enlace no muestra el chat ni el muro antes de unirse.
+                </p>
+              </div>
+            </div>
+
+            {inviteLoading ? (
+              <div className="h-12 rounded-[12px] ds-skeleton" />
+            ) : activeInviteUrl ? (
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={activeInviteUrl}
+                    aria-label="Enlace único de invitación a la hermandad"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="flex-1 min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs sm:text-sm font-mono text-[var(--text-primary)] select-all"
+                  />
+                  <Button
+                    variant="primary"
+                    onClick={handleCopyInviteLink}
+                    leftIcon={
+                      copiedInvite ? (
+                        <Check className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Copy className="w-4 h-4" aria-hidden="true" />
+                      )
+                    }
+                    className="shrink-0"
+                  >
+                    {copiedInvite ? 'Copiado' : 'Copiar enlace'}
+                  </Button>
+                </div>
+
+                {/* Share actions: WhatsApp, Instagram, Copy */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <a
+                    href={buildWhatsAppInviteShareUrl(hermandad.name, activeInviteUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] px-4 py-2.5 rounded-[12px] bg-[#047857] hover:bg-[#065F46] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Compartir por WhatsApp</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleShareInstagram}
+                    className="min-h-[44px] px-4 py-2.5 rounded-[12px] bg-[#C81E5A] hover:bg-[#A6174B] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Instagram className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Compartir por Instagram</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  {invitePointer?.status === 'disabled'
+                    ? 'El enlace de invitación está desactivado temporalmente. Nadie puede usarlo hasta que se reactive.'
+                    : invitePointer?.status === 'revoked'
+                    ? 'El enlace anterior fue revocado. Genera uno nuevo cuando quieras volver a invitar.'
+                    : 'Esta hermandad aún no tiene un enlace de invitación activo.'}
+                </p>
+                {isOfficer && (
+                  <Button
+                    variant="primary"
+                    loading={inviteBusy}
+                    loadingLabel="Activando..."
+                    leftIcon={<Link2 className="w-4 h-4" aria-hidden="true" />}
+                    onClick={
+                      invitePointer?.status === 'disabled' && invitePointer.token
+                        ? handleToggleInvite
+                        : handleGenerateOrRegenerateInvite
+                    }
+                    className="shrink-0"
+                  >
+                    {invitePointer?.status === 'disabled' && invitePointer.token
+                      ? 'Reactivar enlace'
+                      : 'Generar enlace'}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {/* Officer Management Controls: Disable / Regenerate / Revoke */}
+            {isOfficer && invitePointer?.token && (
+              <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={inviteBusy}
+                  leftIcon={<Power className="w-4 h-4" aria-hidden="true" />}
+                  onClick={handleToggleInvite}
+                >
+                  {invitePointer.isActive ? 'Desactivar enlace' : 'Activar enlace'}
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={inviteBusy}
+                  leftIcon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => setConfirmRegenOpen(true)}
+                >
+                  Regenerar enlace
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={inviteBusy}
+                  leftIcon={<ShieldOff className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => setConfirmRevokeOpen(true)}
+                >
+                  Revocar enlace
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Audit Log: Who Joined by Invite and When */}
+          <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display font-extrabold text-base text-[var(--text-primary)] inline-flex items-center gap-2">
+                <History className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                <span>Ingresos por invitación ({inviteLogs.length})</span>
+              </h3>
+            </div>
+
+            {inviteLogs.length === 0 ? (
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                Todavía no ha entrado nadie usando el enlace de invitación. Cuando alguien se una,
+                aparecerá aquí con su nombre y fecha exacta.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {inviteLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {log.userPhoto && isSafeImageSrc(log.userPhoto) ? (
+                        <img
+                          src={log.userPhoto}
+                          alt=""
+                          loading="lazy"
+                          className="w-8 h-8 rounded-full object-cover border border-[var(--border-subtle)] shrink-0"
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="w-8 h-8 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-extrabold text-xs flex items-center justify-center shrink-0"
+                        >
+                          {(log.userName || 'E').charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                          {log.userName}
+                        </p>
+                        <FacultyBadge faculty={log.userFaculty} compact />
+                      </div>
+                    </div>
+                    <span className="text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1 shrink-0 tabular-nums">
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>{formatInviteTimestamp(log.joinedAt)}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: EDIT FICHA (OFFICERS) & LEAVE HERMANDAD (ALL MEMBERS) */}
       {subTab === 'settings' && (
         <div className="space-y-5">
           {isOfficer && (
@@ -1142,6 +1551,73 @@ export function HermandadInternalPanel({
           </div>
         </div>
       )}
+
+      {/* MODAL: REGENERATE INVITE CONFIRM */}
+      <Modal
+        isOpen={confirmRegenOpen}
+        onClose={() => !inviteBusy && setConfirmRegenOpen(false)}
+        title="Regenerar enlace de invitación"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="p-4 sm:p-5 space-y-4">
+          <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+            Se creará un nuevo enlace aleatorio y el enlace anterior quedará{' '}
+            <strong>invalidado al instante</strong>. Quien tenga el enlace antiguo ya no podrá
+            entrar.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={inviteBusy}
+              onClick={() => setConfirmRegenOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={inviteBusy}
+              loadingLabel="Regenerando..."
+              leftIcon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
+              onClick={handleGenerateOrRegenerateInvite}
+            >
+              Regenerar enlace
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* MODAL: REVOKE INVITE CONFIRM */}
+      <Modal
+        isOpen={confirmRevokeOpen}
+        onClose={() => !inviteBusy && setConfirmRevokeOpen(false)}
+        title="Revocar enlace de invitación"
+        maxWidthClass="max-w-sm"
+      >
+        <div className="p-4 sm:p-5 space-y-4">
+          <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+            El enlace actual quedará <strong>revocado de forma permanente</strong> y la hermandad
+            no tendrá enlace de invitación activo hasta que generes uno nuevo.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              disabled={inviteBusy}
+              onClick={() => setConfirmRevokeOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              loading={inviteBusy}
+              loadingLabel="Revocando..."
+              leftIcon={<ShieldOff className="w-4 h-4" aria-hidden="true" />}
+              onClick={handleRevokeInvite}
+            >
+              Revocar enlace
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* MODAL: CREATE HERMANDAD MEETUP */}
       <Modal

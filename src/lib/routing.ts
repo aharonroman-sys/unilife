@@ -101,7 +101,40 @@ export function parseAppRoute(pathname: string): ParsedRoute {
     return { kind: 'not-found', pathname: clean };
   }
 
+  if (segments.length === 3) {
+    const first = segments[0].toLowerCase();
+    const second = segments[1].toLowerCase();
+    const rawToken = decodeURIComponent(segments[2]);
+    if (
+      first === 'hermandades' &&
+      (second === 'invitacion' || second === 'invite') &&
+      SAFE_ID_RE.test(rawToken) &&
+      rawToken.length >= 16 &&
+      rawToken.length <= 64
+    ) {
+      return {
+        kind: 'tab',
+        tab: 'hermandades',
+        focusTarget: {
+          tab: 'hermandades',
+          kind: 'hermandad-invite',
+          id: rawToken,
+        },
+      };
+    }
+    return { kind: 'not-found', pathname: clean };
+  }
+
   return { kind: 'not-found', pathname: clean };
+}
+
+export function buildHermandadInvitePath(token: string): string {
+  return `/hermandades/invitacion/${encodeURIComponent(token)}`;
+}
+
+export function buildHermandadInviteUrl(token: string): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}${buildHermandadInvitePath(token)}`;
 }
 
 export function buildTabPath(tab: NavTab): string {

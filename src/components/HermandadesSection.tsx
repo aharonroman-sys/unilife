@@ -22,13 +22,16 @@ import {
 } from 'lucide-react';
 import {
   buildHermandadRanking,
+  clearPendingHermandadInvite,
   formatHermandadDate,
   getHermandadRoleMeta,
+  getPendingHermandadInvite,
   getSelectionProcessLabel,
   isSafeImageSrc,
   sortHermandadMembers,
   timestampToMillis,
 } from '../lib/hermandadUtils';
+import { buildTabPath } from '../lib/routing';
 import {
   DEFAULT_HERMANDADES_CONFIG,
   cancelJoinRequest,
@@ -59,6 +62,7 @@ import type {
 import { FacultyBadge } from './FacultyBadge';
 import { HermandadCreateModal } from './HermandadCreateModal';
 import { HermandadInternalPanel } from './HermandadInternalPanel';
+import { HermandadInvitePage } from './HermandadInvitePage';
 import { HermandadCrest } from './HermandadLogoAvatar';
 import { Modal } from './Modal';
 import { PartyConfettiOverlay } from './PartyConfettiOverlay';
@@ -113,7 +117,14 @@ export function HermandadesSection({
     {}
   );
   const [myMembership, setMyMembership] = useState<HermandadMembership | null>(null);
+  const [membershipLoaded, setMembershipLoaded] = useState(false);
   const [myCreatedList, setMyCreatedList] = useState<Hermandad[]>([]);
+  const [activeInviteToken, setActiveInviteToken] = useState<string | null>(() => {
+    if (focusTarget?.kind === 'hermandad-invite' && focusTarget.id) {
+      return focusTarget.id;
+    }
+    return getPendingHermandadInvite()?.token || null;
+  });
 
   // Directory filters
   const [search, setSearch] = useState('');
@@ -169,10 +180,15 @@ export function HermandadesSection({
   useEffect(() => {
     if (!user) {
       setMyMembership(null);
+      setMembershipLoaded(true);
       setMyCreatedList([]);
       return;
     }
-    const unsubMem = subscribeMyHermandadMembership(user.uid, setMyMembership);
+    setMembershipLoaded(false);
+    const unsubMem = subscribeMyHermandadMembership(user.uid, (mem) => {
+      setMyMembership(mem);
+      setMembershipLoaded(true);
+    });
     const unsubCreated = subscribeMyCreatedHermandades(user.uid, setMyCreatedList);
     return () => {
       unsubMem();
@@ -180,9 +196,16 @@ export function HermandadesSection({
     };
   }, [user]);
 
-  // Handle deep-link focus target `/hermandades/:id`
+  // Handle deep-link focus target `/hermandades/:id` and `/hermandades/invitacion/:token`
   useEffect(() => {
-    if (focusTarget?.kind === 'hermandad' && focusTarget.id) {
+    if (!focusTarget) return;
+    if (focusTarget.kind === 'hermandad-invite' && focusTarget.id) {
+      setActiveInviteToken(focusTarget.id);
+      setSelectedId(null);
+      setDetailMode('public');
+      onConsumeFocusTarget?.();
+    } else if (focusTarget.kind === 'hermandad' && focusTarget.id) {
+      setActiveInviteToken(null);
       setSelectedId(focusTarget.id);
       setDetailMode('public');
       onConsumeFocusTarget?.();
@@ -312,6 +335,41 @@ export function HermandadesSection({
       (m) => m.status === 'active' && m.hermandadId === selectedRanked.hermandad.id
     );
   }, [meetups, selectedRanked]);
+
+  // ==========================================================================
+  // VIEW: DIRECT INVITE LINK PAGE (LOGO, NAME, MOTTO & JOIN BUTTON ONLY)
+  // ==========================================================================
+  if (activeInviteToken) {
+    return (
+      <HermandadInvitePage
+        token={activeInviteToken}
+        user={user}
+        userProfile={userProfile}
+        isModerator={isModerator}
+        isBusinessUser={isBusinessUser}
+        myMembership={myMembership}
+        membershipLoaded={membershipLoaded}
+        onRequireAuth={onRequireAuth}
+        onJoinedHermandad={(hid) => {
+          setActiveInviteToken(null);
+          clearPendingHermandadInvite();
+          if (typeof window !== 'undefined' && window.location.pathname !== buildTabPath('hermandades')) {
+            window.history.replaceState({}, '', buildTabPath('hermandades'));
+          }
+          setSelectedId(hid);
+          setDetailMode('internal');
+        }}
+        onExitInvite={() => {
+          setActiveInviteToken(null);
+          clearPendingHermandadInvite();
+          if (typeof window !== 'undefined' && window.location.pathname !== buildTabPath('hermandades')) {
+            window.history.replaceState({}, '', buildTabPath('hermandades'));
+          }
+        }}
+        onNotify={onNotify}
+      />
+    );
+  }
 
   // ==========================================================================
   // VIEW: HERMANDAD DETAIL (FICHA PÚBLICA + PANEL INTERNO PARA MIEMBROS)

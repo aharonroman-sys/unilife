@@ -333,3 +333,77 @@ export async function compressSquareLogoFile(file: File): Promise<string> {
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+// ============================================================================
+// INVITE TOKEN GENERATION, PERSISTENCE & SHARE HELPERS
+// ============================================================================
+const INVITE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const PENDING_INVITE_STORAGE_KEY = 'unilife_pending_hermandad_invite_v1';
+
+export function generateHermandadInviteToken(): string {
+  const length = 24;
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < length; i++) {
+    suffix += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return `inv_${suffix}`;
+}
+
+export function savePendingHermandadInvite(token: string, autoJoin = false): void {
+  try {
+    if (typeof sessionStorage === 'undefined' || !token.trim()) return;
+    sessionStorage.setItem(
+      PENDING_INVITE_STORAGE_KEY,
+      JSON.stringify({ token: token.trim(), autoJoin: Boolean(autoJoin), savedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+export function getPendingHermandadInvite(): { token: string; autoJoin: boolean } | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: unknown; autoJoin?: unknown; savedAt?: unknown };
+    if (typeof parsed?.token !== 'string' || parsed.token.length < 16 || parsed.token.length > 64) {
+      return null;
+    }
+    // Expire pending session token after 2 hours
+    if (typeof parsed.savedAt === 'number' && Date.now() - parsed.savedAt > 2 * 60 * 60 * 1000) {
+      sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+      return null;
+    }
+    return { token: parsed.token, autoJoin: Boolean(parsed.autoJoin) };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingHermandadInvite(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function buildInviteShareText(hermandadName: string, inviteUrl: string): string {
+  return `¡Te invito a unirte a nuestra hermandad «${hermandadName}» en UniLife Algeciras! Entra directo desde aquí: ${inviteUrl}`;
+}
+
+export function buildWhatsAppInviteShareUrl(hermandadName: string, inviteUrl: string): string {
+  const text = buildInviteShareText(hermandadName, inviteUrl);
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}

@@ -452,7 +452,17 @@ export interface AnonymousSuggestion {
 
 export interface DeepLinkFocusTarget {
   tab: NavTab;
-  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject' | 'fiesta' | 'hermandad';
+  kind:
+    | 'housing'
+    | 'note'
+    | 'review'
+    | 'meetup'
+    | 'spot'
+    | 'carpool'
+    | 'subject'
+    | 'fiesta'
+    | 'hermandad'
+    | 'hermandad-invite';
   id: string;
   subjectId?: string;
   nonce: number;
@@ -888,12 +898,16 @@ export interface Hermandad {
   updatedAt?: unknown;
 }
 
+export type HermandadJoinSource = 'founder' | 'request' | 'invite';
+
 export interface HermandadMembership {
   userId: string;
   hermandadId: string;
   hermandadName: string;
   role: HermandadRole;
   status: 'pending_creation' | 'active';
+  joinedVia?: HermandadJoinSource;
+  inviteToken?: string;
   joinedAt?: unknown;
   updatedAt?: unknown;
 }
@@ -905,8 +919,45 @@ export interface HermandadMember {
   faculty: string;
   photo?: string;
   role: HermandadRole;
+  joinedVia?: HermandadJoinSource;
   joinedAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface HermandadInvite {
+  token: string;
+  hermandadId: string;
+  hermandadName: string;
+  hermandadLogo: string;
+  hermandadMotto: string;
+  primaryColor: string;
+  secondaryColor: string;
+  isActive: boolean;
+  createdByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+  revokedAt?: unknown;
+  revokedByUid?: string;
+}
+
+export interface HermandadPrivateInvitePointer {
+  hermandadId: string;
+  token: string;
+  isActive: boolean;
+  status: 'active' | 'disabled' | 'revoked';
+  updatedByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HermandadInviteLog {
+  id: string;
+  hermandadId: string;
+  userId: string;
+  userName: string;
+  userFaculty: string;
+  userPhoto?: string;
+  joinedAt?: unknown;
 }
 
 export interface HermandadJoinRequest {
