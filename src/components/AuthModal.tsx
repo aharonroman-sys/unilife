@@ -159,6 +159,31 @@ export function AuthModal({
   const isValidEmailFormat = (value: string) =>
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 
+  const formatGoogleAuthError = (err: unknown, fallback: string) => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const rawMsg = err instanceof Error ? err.message : '';
+    if (code === 'auth/unauthorized-domain' || rawMsg.includes('unauthorized-domain')) {
+      return 'Este dominio no está autorizado en Firebase para Google Sign-In. Si estás en local, abre la app en http://localhost:3000 (en lugar de 127.0.0.1).';
+    }
+    if (code === 'auth/popup-blocked' || rawMsg.includes('popup-blocked')) {
+      return 'El navegador ha bloqueado la ventana emergente de Google. Permite los popups o ábrelo en tu navegador habitual (Chrome/Edge).';
+    }
+    if (
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
+      rawMsg.includes('popup-closed-by-user')
+    ) {
+      return 'Se cerró la ventana de acceso de Google antes de completar el inicio de sesión.';
+    }
+    if (rawMsg && !rawMsg.includes('Firebase:')) {
+      return rawMsg;
+    }
+    return fallback;
+  };
+
   const handleGoogleLogin = async () => {
     setBusy(true);
     clearFeedback();
@@ -169,11 +194,12 @@ export function AuthModal({
       onAuthCompleted?.({});
       onClose();
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error && err.message && !err.message.includes('Firebase:')
-          ? err.message
-          : 'No pudimos completar el acceso con Google. Inténtalo de nuevo.';
-      setErrorMsg(msg);
+      setErrorMsg(
+        formatGoogleAuthError(
+          err,
+          'No pudimos completar el acceso con Google. Inténtalo de nuevo.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -225,7 +251,10 @@ export function AuthModal({
       setErrorMsg(
         raw === 'AUTH_STUDENT_DOMAIN_REQUIRED'
           ? STUDENT_GOOGLE_ERROR_MESSAGE
-          : 'No se pudo completar el registro con Google. Comprueba tu cuenta @alum.uca.es.'
+          : formatGoogleAuthError(
+              err,
+              'No se pudo completar el registro con Google. Comprueba tu cuenta @alum.uca.es.'
+            )
       );
     } finally {
       setBusy(false);
@@ -263,8 +292,13 @@ export function AuthModal({
       );
       onAuthCompleted?.({ role: 'business', businessCategory });
       onClose();
-    } catch {
-      setErrorMsg('No pudimos completar el registro con Google. Inténtalo de nuevo.');
+    } catch (err: unknown) {
+      setErrorMsg(
+        formatGoogleAuthError(
+          err,
+          'No pudimos completar el registro con Google. Inténtalo de nuevo.'
+        )
+      );
     } finally {
       setBusy(false);
     }

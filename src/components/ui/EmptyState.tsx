@@ -10,6 +10,8 @@ export interface EmptyStateProps {
   secondaryLabel?: string;
   onSecondaryAction?: () => void;
   compact?: boolean;
+  className?: string;
+  background?: React.ReactNode;
 }
 
 export function EmptyState({
@@ -21,22 +23,28 @@ export function EmptyState({
   secondaryLabel,
   onSecondaryAction,
   compact = false,
+  className = '',
+  background,
 }: EmptyStateProps) {
   return (
     <div
       className={[
-        'rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] text-center flex flex-col items-center justify-center',
+        'relative overflow-hidden rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] text-center flex flex-col items-center justify-center',
         compact ? 'px-4 py-6 gap-2.5' : 'px-5 py-10 sm:py-12 gap-3',
-      ].join(' ')}
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
+      {background}
       <div
         aria-hidden="true"
-        className="w-12 h-12 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center"
+        className="relative z-10 w-12 h-12 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center"
       >
         {icon}
       </div>
 
-      <div className="space-y-1 max-w-md">
+      <div className="relative z-10 space-y-1 max-w-md">
         <h3 className="font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] leading-snug">
           {title}
         </h3>
@@ -46,7 +54,7 @@ export function EmptyState({
       </div>
 
       {(actionLabel || secondaryLabel) && (
-        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+        <div className="relative z-10 flex flex-wrap items-center justify-center gap-2.5 pt-2">
           {actionLabel && onAction && (
             <Button variant="primary" size="md" onClick={onAction}>
               {actionLabel}

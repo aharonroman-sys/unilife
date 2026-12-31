@@ -310,16 +310,20 @@ export function QuedadasSection({
   };
 
   return (
-    <section aria-label="Quedadas y planes universitarios" className="space-y-5">
-      {/* Compact Unified Hero */}
+    <section
+      data-mode="party"
+      aria-label="Quedadas y planes universitarios"
+      className="space-y-5"
+    >
+      {/* Compact Unified Party Hero */}
       <Card
         padding="lg"
-        className="relative overflow-hidden border-[var(--accent-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        className="relative overflow-hidden party-hero-box flex flex-col sm:flex-row sm:items-center justify-between gap-4"
       >
         <PartyConfettiOverlay variant="hero" burstKey={1} />
 
         <div className="relative z-10 space-y-1.5 pt-1">
-          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--accent)]">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent)]">
             <PartyPopper className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Tablón Social · Campus Bahía de Algeciras</span>
           </div>
@@ -342,7 +346,7 @@ export function QuedadasSection({
       </Card>
 
       {/* Always-Visible Search + Date & Category Filter Chips */}
-      <Card padding="sm" className="space-y-3">
+      <Card padding="sm" className="party-card-box space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <div className="relative flex-1">
             <Search
@@ -417,6 +421,8 @@ export function QuedadasSection({
       {/* Results or Designed Empty State */}
       {filtered.length === 0 ? (
         <EmptyState
+          className="party-card-box"
+          background={<PartyConfettiOverlay variant="card" burstKey={1} seed={0} />}
           icon={<PartyPopper className="w-6 h-6" />}
           title={
             hasActiveFilters
@@ -435,7 +441,7 @@ export function QuedadasSection({
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-          {filtered.map((m) => {
+          {filtered.map((m, idx) => {
             const {
               takenSpots,
               maxSpots: planMaxSpots,
@@ -455,9 +461,10 @@ export function QuedadasSection({
                 id={`meetup-card-${m.id}`}
                 key={m.id}
                 highlighted={highlightedId === m.id}
-                className="flex flex-col justify-between gap-4"
+                className="relative overflow-hidden party-card-box flex flex-col justify-between gap-4"
               >
-                <div className="space-y-3">
+                <PartyConfettiOverlay variant="card" burstKey={1} seed={idx + 1} />
+                <div className="relative z-10 space-y-3">
                   {/* Top row: category pill + spots status + favorite */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="px-2.5 py-1 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold truncate">
@@ -530,7 +537,7 @@ export function QuedadasSection({
                 </div>
 
                 {/* Participants & Always-Visible Join Button */}
-                <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+                <div className="relative z-10 pt-3 border-t border-[var(--border-subtle)] space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <StackedAttendeeAvatars names={attendeeNames} totalCount={takenSpots} />
                     <span className="text-xs font-bold text-[var(--text-secondary)] tabular-nums shrink-0">

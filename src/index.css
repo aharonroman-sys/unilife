@@ -489,20 +489,135 @@
   animation: skeletonShimmer 1.4s ease-in-out infinite;
 }
 
-/* Subtle header-only confetti shimmer (strictly confined to a 10px top header strip, never behind text) */
-@keyframes headerConfettiPop {
+/* Party Hero & Card soft gradient surfaces (Quedadas y Planes) */
+.party-hero-box {
+  background: linear-gradient(
+      135deg,
+      rgba(245, 158, 11, 0.14) 0%,
+      rgba(236, 72, 153, 0.12) 50%,
+      rgba(139, 92, 246, 0.14) 100%
+    ),
+    var(--bg-card);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.party-card-box {
+  background: linear-gradient(
+      135deg,
+      rgba(245, 158, 11, 0.1) 0%,
+      rgba(236, 72, 153, 0.08) 52%,
+      rgba(139, 92, 246, 0.1) 100%
+    ),
+    var(--bg-card);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+[data-theme="dark"] .party-hero-box {
+  background: linear-gradient(
+      135deg,
+      rgba(245, 158, 11, 0.18) 0%,
+      rgba(236, 72, 153, 0.16) 50%,
+      rgba(139, 92, 246, 0.2) 100%
+    ),
+    var(--bg-card);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+[data-theme="dark"] .party-card-box {
+  background: linear-gradient(
+      135deg,
+      rgba(245, 158, 11, 0.13) 0%,
+      rgba(236, 72, 153, 0.12) 52%,
+      rgba(139, 92, 246, 0.15) 100%
+    ),
+    var(--bg-card);
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+/* Party mode falling & bursting confetti decoration */
+@keyframes confettiBurst {
   0% {
     opacity: 0;
-    transform: translateY(-4px) scale(0.7);
+    transform: translate3d(0, 12px, 0) scale(0.4) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(var(--tx-mid, 0px), var(--ty-mid, -28px), 0) scale(1.05) rotate(120deg);
   }
   100% {
-    opacity: 0.9;
-    transform: translateY(0) scale(1);
+    opacity: 0;
+    transform: translate3d(var(--tx-end, 16px), var(--ty-end, 130px), 0) scale(0.85) rotate(420deg);
   }
 }
 
-.animate-header-confetti {
-  animation: headerConfettiPop var(--dur-base) ease-out forwards;
+@keyframes confettiAmbient {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(0deg);
+  }
+  15% {
+    opacity: 0.92;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x, 12px), 185px, 0) rotate(320deg);
+  }
+}
+
+.animate-confetti-burst {
+  will-change: transform, opacity;
+  animation: confettiBurst var(--dur, 1.9s) cubic-bezier(0.2, 0.8, 0.3, 1) var(--delay, 0s) forwards;
+}
+
+.animate-confetti-ambient {
+  will-change: transform, opacity;
+  animation: confettiAmbient var(--dur, 4.4s) linear var(--delay, 0s) infinite;
+}
+
+/* Study mode faculty motifs (Engineering numbers/symbols, Law books, Nursing syringes) */
+@keyframes studyMotifBurst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.55) rotate(-10deg);
+  }
+  22% {
+    opacity: 0.48;
+    transform: translate3d(var(--tx-mid, 0px), var(--ty-mid, -16px), 0) scale(1.06) rotate(6deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx-end, 10px), var(--ty-end, 78px), 0) scale(0.88) rotate(-8deg);
+  }
+}
+
+@keyframes studyMotifAmbient {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0) rotate(-6deg);
+  }
+  18% {
+    opacity: 0.36;
+  }
+  82% {
+    opacity: 0.3;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift-x, 10px), 155px, 0) rotate(12deg);
+  }
+}
+
+.animate-study-burst {
+  will-change: transform, opacity;
+  animation: studyMotifBurst var(--dur, 2.2s) cubic-bezier(0.2, 0.8, 0.3, 1) var(--delay, 0s) forwards;
+}
+
+.animate-study-ambient {
+  will-change: transform, opacity;
+  animation: studyMotifAmbient var(--dur, 5.4s) linear var(--delay, 0s) infinite;
 }
 
 /* Route banner subtle draw */
@@ -548,11 +663,25 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  .animate-confetti-burst,
+  .animate-study-burst {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  .animate-confetti-ambient {
+    animation: none !important;
+    opacity: 0.48 !important;
+    transform: translate3d(0, 22px, 0) rotate(18deg) !important;
+  }
+  .animate-study-ambient {
+    animation: none !important;
+    opacity: 0.3 !important;
+    transform: translate3d(0, 22px, 0) !important;
+  }
   .animate-map-route-draw {
     stroke-dashoffset: 0;
   }
-  .animate-map-pin-pop,
-  .animate-header-confetti {
+  .animate-map-pin-pop {
     opacity: 1;
   }
 }

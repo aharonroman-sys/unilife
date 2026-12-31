@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { User } from 'firebase/auth';
 import {
@@ -264,6 +264,11 @@ export function PortadaSection({
   const studyFacultyKey = getStudyFacultyThemeKey(userDegree || userProfile?.faculty);
   const studyFacultyLabel = getStudyFacultyLabel(studyFacultyKey);
   const isParty = focusMode === 'party';
+  const [decorationKey, setDecorationKey] = useState(1);
+
+  useEffect(() => {
+    setDecorationKey((k) => k + 1);
+  }, [focusMode, studyFacultyKey]);
 
   const activeAcademicAlerts = academicAlerts
     .filter((a) => a.status === 'active')
@@ -667,7 +672,11 @@ export function PortadaSection({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-2.5 flex items-center justify-between gap-3"
+            className={`rounded-[12px] border px-4 py-2.5 flex items-center justify-between gap-3 ${
+              isParty
+                ? 'party-card-box'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-card)]'
+            }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <CalendarOff className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
@@ -685,15 +694,17 @@ export function PortadaSection({
         )
       )}
 
-      {/* Short, Crisp Hero — Same Layout in Study & Party, Only Accent & Top-Edge Strip Change */}
+      {/* Short, Crisp Hero — Same Layout in Study & Party, Party Uses Warm Party Gradient + Confetti */}
       <Card
         padding="lg"
-        className="relative overflow-hidden border-[var(--accent-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+        className={`relative overflow-hidden flex flex-col lg:flex-row lg:items-center justify-between gap-5 ${
+          isParty ? 'party-hero-box' : 'border-[var(--accent-border)]'
+        }`}
       >
         {isParty ? (
-          <PartyConfettiOverlay variant="hero" burstKey={1} />
+          <PartyConfettiOverlay variant="hero" burstKey={decorationKey} />
         ) : (
-          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={1} isHero />
+          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} isHero />
         )}
 
         <div className="relative z-10 space-y-2.5 max-w-2xl pt-1">
@@ -780,8 +791,16 @@ export function PortadaSection({
       />
 
       {/* Ranking UniLife with Top-3 Podium + Clean Aligned List */}
-      <Card padding="lg" className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <Card
+        padding="lg"
+        className={`relative overflow-hidden space-y-5 ${isParty ? 'party-card-box' : ''}`}
+      >
+        {isParty ? (
+          <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={3} />
+        ) : (
+          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={3} />
+        )}
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[var(--text-primary)] inline-flex items-center gap-2">
@@ -834,7 +853,7 @@ export function PortadaSection({
             onAction={() => (user ? onNavigate('quedadas') : onOpenAuth())}
           />
         ) : (
-          <div className="space-y-4">
+          <div className="relative z-10 space-y-4">
             {/* Top 3 Visual Podium (2nd | 1st elevated | 3rd) */}
             <div className="grid grid-cols-3 gap-2.5 sm:gap-4 items-end pt-2">
               {[
@@ -868,6 +887,8 @@ export function PortadaSection({
                     className={`relative rounded-[12px] border text-center flex flex-col items-center gap-2 transition-colors ${
                       isFirst
                         ? 'p-3.5 sm:p-5 border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : isParty
+                        ? 'p-3 sm:p-4 border-amber-300/50 dark:border-amber-400/30 bg-[var(--bg-card)]/80'
                         : 'p-3 sm:p-4 border-[var(--border-subtle)] bg-[var(--bg-subtle)]'
                     } ${isSelf ? 'ring-2 ring-[var(--accent)]' : ''}`}
                   >
@@ -921,7 +942,13 @@ export function PortadaSection({
 
             {/* Clean Aligned List for Positions 4+ */}
             {restRanking.length > 0 && (
-              <div className="divide-y divide-[var(--border-subtle)] rounded-[12px] border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-card)]">
+              <div
+                className={`divide-y divide-[var(--border-subtle)] rounded-[12px] border overflow-hidden ${
+                  isParty
+                    ? 'border-amber-300/45 dark:border-amber-400/25 bg-[var(--bg-card)]/85'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-card)]'
+                }`}
+              >
                 {restRanking.map((student, idx) => {
                   const rankPos = idx + 4;
                   const isSelf = Boolean(user && student.uid === user.uid);
@@ -1025,7 +1052,9 @@ export function PortadaSection({
       {user && !hasSelectedDegree && (
         <Card
           padding="md"
-          className="border-[var(--accent-border)] bg-[var(--accent-soft)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isParty ? 'party-card-box' : 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
+          }`}
         >
           <div className="flex items-start sm:items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-[12px] bg-[var(--bg-card)] text-[var(--accent)] flex items-center justify-center shrink-0">
@@ -1069,6 +1098,10 @@ export function PortadaSection({
         {user && !hasSelectedDegree ? (
           <EmptyState
             compact
+            className={isParty ? 'party-card-box' : ''}
+            background={
+              isParty ? <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={1} /> : undefined
+            }
             icon={<Bell className="w-5 h-5" />}
             title="Activa tus avisos por titulación"
             description="Selecciona tu carrera en Mi Perfil para filtrar automáticamente los exámenes y entregas de tu grado."
@@ -1078,6 +1111,10 @@ export function PortadaSection({
         ) : filteredAlerts.length === 0 ? (
           <EmptyState
             compact
+            className={isParty ? 'party-card-box' : ''}
+            background={
+              isParty ? <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={1} /> : undefined
+            }
             icon={<Calendar className="w-5 h-5" />}
             title="Sin avisos pendientes ahora mismo"
             description="Aquí aparecerán las fechas de exámenes y avisos académicos de tu carrera."
@@ -1086,7 +1123,7 @@ export function PortadaSection({
           />
         ) : (
           <div className="ds-snap-row md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
-            {filteredAlerts.map((alert) => {
+            {filteredAlerts.map((alert, idx) => {
               const resolvedDegrees = resolveItemDegrees(alert.degrees, subjects, alert.subjectId);
               const degreeChip = hasSelectedDegree
                 ? formatDegreeShortLabel(userDegree)
@@ -1123,9 +1160,16 @@ export function PortadaSection({
                       handleAlertClick();
                     }
                   }}
-                  className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2"
+                  className={`relative overflow-hidden w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2 ${
+                    isParty ? 'party-card-box' : ''
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  {isParty ? (
+                    <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={idx + 1} />
+                  ) : (
+                    <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 1} />
+                  )}
+                  <div className="relative z-10 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span
                         className={`px-2.5 py-0.5 rounded-[999px] text-xs font-bold ${
@@ -1148,13 +1192,13 @@ export function PortadaSection({
                     </span>
                   </div>
 
-                  <h3 className="font-bold text-sm sm:text-base text-[var(--text-primary)] leading-snug">
+                  <h3 className="relative z-10 font-bold text-sm sm:text-base text-[var(--text-primary)] leading-snug">
                     {alert.title}
                   </h3>
-                  <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                  <p className="relative z-10 text-xs font-semibold text-[var(--text-secondary)]">
                     {subjectLabel} · {alert.authorName}
                   </p>
-                  <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                  <p className="relative z-10 text-xs text-[var(--text-secondary)] line-clamp-2">
                     {alert.description}
                   </p>
                 </Card>
@@ -1197,7 +1241,7 @@ export function PortadaSection({
               />
             ) : (
               <div className="ds-snap-row md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
-                {activeNotes.map((note) => {
+                {activeNotes.map((note, idx) => {
                   const favKey = `notes:${note.id}`;
                   const isFav = favorites.includes(favKey);
                   const noteDegrees = resolveItemDegrees(note.degrees, subjects, note.subjectId);
@@ -1221,9 +1265,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none flex items-start justify-between gap-3"
+                      className="relative overflow-hidden w-[82vw] max-w-[320px] md:w-auto md:max-w-none flex items-start justify-between gap-3"
                     >
-                      <div className="min-w-0 space-y-1.5">
+                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 4} />
+                      <div className="relative z-10 min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="px-2.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold">
                             {note.type}
@@ -1249,7 +1294,7 @@ export function PortadaSection({
                           onToggleFavorite(favKey);
                         }}
                         aria-label="Guardar apunte en favoritos"
-                        className={`min-w-[40px] min-h-[40px] -mr-2 rounded-[999px] flex items-center justify-center shrink-0 cursor-pointer ${
+                        className={`relative z-10 min-w-[40px] min-h-[40px] -mr-2 rounded-[999px] flex items-center justify-center shrink-0 cursor-pointer ${
                           isFav ? 'text-[#BE123C]' : 'text-[var(--text-secondary)] hover:text-[#BE123C]'
                         }`}
                       >
@@ -1283,7 +1328,7 @@ export function PortadaSection({
               />
             ) : (
               <div className="ds-snap-row md:grid md:grid-cols-3 md:gap-4 md:overflow-visible">
-                {activeReviews.map((rev) => {
+                {activeReviews.map((rev, idx) => {
                   const att = rev.attendanceImportance ?? 3;
                   const req = rev.notesRequired ?? 4;
                   const target = {
@@ -1301,9 +1346,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-3"
+                      className="relative overflow-hidden w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-3"
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 6} />
+                      <div className="relative z-10 flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <span className="text-xs font-bold text-[var(--accent)] truncate block">
                             {findSubjectName(rev.subjectId)}
@@ -1317,7 +1363,7 @@ export function PortadaSection({
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="relative z-10 grid grid-cols-3 gap-2 text-xs">
                         <div>
                           <span className="text-[var(--text-secondary)] block mb-1">
                             Dific. {rev.difficulty}/5
@@ -1356,7 +1402,7 @@ export function PortadaSection({
                   );
                 })}
 
-                {studyMeetups.map((m) => {
+                {studyMeetups.map((m, idx) => {
                   const target = {
                     tab: 'quedadas' as const,
                     kind: 'meetup' as const,
@@ -1376,9 +1422,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none flex flex-col justify-between gap-2.5"
+                      className="relative overflow-hidden w-[82vw] max-w-[320px] md:w-auto md:max-w-none flex flex-col justify-between gap-2.5"
                     >
-                      <div className="space-y-1">
+                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 7} />
+                      <div className="relative z-10 space-y-1">
                         <span className="px-2.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold inline-block">
                           Grupo de estudio
                         </span>
@@ -1389,7 +1436,7 @@ export function PortadaSection({
                           {m.datetime} · {m.location}
                         </p>
                       </div>
-                      <div className="flex items-center justify-between text-xs font-bold pt-2 border-t border-[var(--border-subtle)]">
+                      <div className="relative z-10 flex items-center justify-between text-xs font-bold pt-2 border-t border-[var(--border-subtle)]">
                         <span
                           className={`tabular-nums ${
                             isFull ? 'text-[var(--color-error)]' : 'text-[var(--color-success)]'
@@ -1427,7 +1474,7 @@ export function PortadaSection({
               />
             ) : (
               <div className="ds-snap-row md:grid md:grid-cols-3 lg:grid-cols-4 md:gap-4 md:overflow-visible">
-                {activeHousing.map((item) => {
+                {activeHousing.map((item, idx) => {
                   const favKey = `housing:${item.id}`;
                   const isFav = favorites.includes(favKey);
                   const target = {
@@ -1444,9 +1491,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[300px] md:w-auto md:max-w-none space-y-2.5"
+                      className="relative overflow-hidden w-[82vw] max-w-[300px] md:w-auto md:max-w-none space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 10} />
+                      <div className="relative z-10 flex items-center justify-between gap-2">
                         <span className="px-2.5 py-0.5 rounded-[999px] bg-[var(--color-success-soft)] text-[var(--color-success)] text-xs font-bold">
                           {item.type === 'seeking' ? 'Busca piso' : 'Habitación libre'}
                         </span>
@@ -1464,10 +1512,10 @@ export function PortadaSection({
                           <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} aria-hidden="true" />
                         </button>
                       </div>
-                      <h3 className="font-bold text-sm sm:text-base text-[var(--text-primary)] truncate">
+                      <h3 className="relative z-10 font-bold text-sm sm:text-base text-[var(--text-primary)] truncate">
                         {item.title || `${item.name}, ${item.age} años`}
                       </h3>
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="relative z-10 flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[var(--text-secondary)] truncate">
                           {item.barrio}
                         </span>
@@ -1475,7 +1523,7 @@ export function PortadaSection({
                           {item.budget}€/mes
                         </span>
                       </div>
-                      <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{item.bio}</p>
+                      <p className="relative z-10 text-xs text-[var(--text-secondary)] line-clamp-2">{item.bio}</p>
                     </Card>
                   );
                 })}
@@ -1591,6 +1639,8 @@ export function PortadaSection({
             {publishedFiestas.length === 0 && visibleNightlifeEvents.length === 0 ? (
               <EmptyState
                 compact
+                className="party-card-box"
+                background={<PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={2} />}
                 icon={<PartyPopper className="w-6 h-6" />}
                 title="Sin fiestas publicadas ahora mismo"
                 description="Cuando se anuncien nuevas fiestas o eventos con entradas aparecerán aquí al instante."
@@ -1611,7 +1661,7 @@ export function PortadaSection({
                       as="article"
                       key={fiesta.id}
                       padding="none"
-                      className="w-[84vw] max-w-[330px] md:w-auto md:max-w-none overflow-hidden flex flex-col justify-between"
+                      className="party-card-box w-[84vw] max-w-[330px] md:w-auto md:max-w-none overflow-hidden flex flex-col justify-between"
                     >
                       <div className="relative aspect-[4/3] w-full bg-slate-900 overflow-hidden">
                         {fiesta.imagenUrl ? (
@@ -1691,7 +1741,7 @@ export function PortadaSection({
                       as="article"
                       key={ev.id}
                       padding="none"
-                      className="w-[84vw] max-w-[330px] md:w-auto md:max-w-none overflow-hidden flex flex-col justify-between"
+                      className="party-card-box w-[84vw] max-w-[330px] md:w-auto md:max-w-none overflow-hidden flex flex-col justify-between"
                     >
                       {ev.imageUrl && (
                         <div className="relative aspect-[4/3] w-full bg-slate-900 overflow-hidden">
@@ -1772,6 +1822,8 @@ export function PortadaSection({
             {partyMeetups.length === 0 ? (
               <EmptyState
                 compact
+                className="party-card-box"
+                background={<PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={4} />}
                 icon={<Users className="w-5 h-5" />}
                 title="Todavía no hay quedadas activas"
                 description="Propón un plan de tardeo, deporte o escapada y apúntate con otros estudiantes."
@@ -1780,7 +1832,7 @@ export function PortadaSection({
               />
             ) : (
               <div className="ds-snap-row md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
-                {partyMeetups.map((m) => {
+                {partyMeetups.map((m, idx) => {
                   const target = {
                     tab: 'quedadas' as const,
                     kind: 'meetup' as const,
@@ -1800,9 +1852,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2"
+                      className="relative overflow-hidden party-card-box w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2"
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={idx + 2} />
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-bold">
                         <span className="px-2.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)]">
                           {m.category}
                         </span>
@@ -1814,13 +1867,15 @@ export function PortadaSection({
                           {isFull ? 'Completo' : `${remainingSpots} libres`} ({takenSpots}/{maxSpots})
                         </span>
                       </div>
-                      <h3 className="font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] leading-snug">
+                      <h3 className="relative z-10 font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] leading-snug">
                         {m.title}
                       </h3>
-                      <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                      <p className="relative z-10 text-xs font-semibold text-[var(--text-secondary)]">
                         {m.datetime} · {m.location}
                       </p>
-                      <FacultyBadge faculty={m.authorFaculty} compact />
+                      <div className="relative z-10">
+                        <FacultyBadge faculty={m.authorFaculty} compact />
+                      </div>
                     </Card>
                   );
                 })}
@@ -1840,6 +1895,8 @@ export function PortadaSection({
             {partySpots.length === 0 ? (
               <EmptyState
                 compact
+                className="party-card-box"
+                background={<PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={5} />}
                 icon={<MapPin className="w-5 h-5" />}
                 title="Aún no hay bares destacados"
                 description="Recomienda tu bar o terraza favorita cerca del campus."
@@ -1848,7 +1905,7 @@ export function PortadaSection({
               />
             ) : (
               <div className="ds-snap-row md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-4 md:overflow-visible">
-                {partySpots.map((spot) => {
+                {partySpots.map((spot, idx) => {
                   const target = {
                     tab: 'guia' as const,
                     kind: 'spot' as const,
@@ -1863,9 +1920,10 @@ export function PortadaSection({
                       tabIndex={0}
                       onClick={() => handleOpenDeepLink(target)}
                       onKeyDown={makeCardKeyHandler(target)}
-                      className="w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2"
+                      className="relative overflow-hidden party-card-box w-[82vw] max-w-[320px] md:w-auto md:max-w-none space-y-2"
                     >
-                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={idx + 5} />
+                      <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-bold">
                         <span className="px-2.5 py-0.5 rounded-[999px] bg-[var(--color-success-soft)] text-[var(--color-success)] truncate">
                           {spot.badge}
                         </span>
@@ -1873,10 +1931,10 @@ export function PortadaSection({
                           {spot.price}
                         </span>
                       </div>
-                      <h3 className="font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] truncate">
+                      <h3 className="relative z-10 font-display font-extrabold text-base sm:text-lg text-[var(--text-primary)] truncate">
                         {spot.name}
                       </h3>
-                      <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                      <p className="relative z-10 text-xs text-[var(--text-secondary)] line-clamp-2">
                         {spot.barrio} · {spot.description}
                       </p>
                     </Card>
@@ -1901,6 +1959,10 @@ export function PortadaSection({
         {activeCarpools.length === 0 ? (
           <EmptyState
             compact
+            className={isParty ? 'party-card-box' : ''}
+            background={
+              isParty ? <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={12} /> : undefined
+            }
             icon={<Car className="w-5 h-5" />}
             title="Aún no hay trayectos publicados"
             description="¿Vienes en coche al campus? Publica tus plazas libres y comparte gasolina."
@@ -1909,7 +1971,7 @@ export function PortadaSection({
           />
         ) : (
           <div className="ds-snap-row md:grid md:grid-cols-2 md:gap-4 md:overflow-visible">
-            {activeCarpools.map((ride) => {
+            {activeCarpools.map((ride, idx) => {
               const target = {
                 tab: 'trayectos' as const,
                 kind: 'carpool' as const,
@@ -1929,9 +1991,16 @@ export function PortadaSection({
                   tabIndex={0}
                   onClick={() => handleOpenDeepLink(target)}
                   onKeyDown={makeCardKeyHandler(target)}
-                  className="w-[84vw] max-w-[330px] md:w-auto md:max-w-none flex items-center justify-between gap-3"
+                  className={`relative overflow-hidden w-[84vw] max-w-[330px] md:w-auto md:max-w-none flex items-center justify-between gap-3 ${
+                    isParty ? 'party-card-box' : ''
+                  }`}
                 >
-                  <div className="min-w-0 space-y-1">
+                  {isParty ? (
+                    <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={idx + 12} />
+                  ) : (
+                    <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={idx + 12} />
+                  )}
+                  <div className="relative z-10 min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-[var(--text-primary)]">
                         {ride.origin} → {ride.destination}
@@ -1942,7 +2011,7 @@ export function PortadaSection({
                       Ida {ride.departureTime} · Vuelta {ride.returnTime} · {ride.daysSummary}
                     </p>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="relative z-10 text-right shrink-0">
                     <span
                       className={`block text-xs font-extrabold tabular-nums ${
                         isFull ? 'text-[var(--color-error)]' : 'text-[var(--color-success)]'
@@ -1962,8 +2031,16 @@ export function PortadaSection({
       </div>
 
       {/* Anonymous Suggestion Box */}
-      <Card padding="lg" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <Card
+        padding="lg"
+        className={`relative overflow-hidden space-y-4 ${isParty ? 'party-card-box' : ''}`}
+      >
+        {isParty ? (
+          <PartyConfettiOverlay variant="card" burstKey={decorationKey} seed={15} />
+        ) : (
+          <StudyMotifsOverlay facultyKey={studyFacultyKey} studyKey={decorationKey} seed={15} />
+        )}
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="space-y-0.5">
             <h2 className="font-display font-extrabold text-lg sm:text-xl text-[var(--text-primary)] inline-flex items-center gap-2">
               <MessageSquare className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
@@ -1979,7 +2056,7 @@ export function PortadaSection({
           </span>
         </div>
 
-        <form onSubmit={(e) => void handleSubmitSuggestion(e)} className="space-y-3">
+        <form onSubmit={(e) => void handleSubmitSuggestion(e)} className="relative z-10 space-y-3">
           <TextareaField
             label="Tu sugerencia"
             rows={3}
