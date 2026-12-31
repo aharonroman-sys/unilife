@@ -392,6 +392,13 @@ export async function approveHermandadRequest(
   creatorPhoto = ''
 ): Promise<void> {
   const safePhoto = creatorPhoto && isSafeImageSrc(creatorPhoto) ? creatorPhoto : '';
+  const membershipRef = doc(db, 'hermandadMemberships', hermandad.creatorUid);
+  const nameLockRef = doc(db, 'hermandadNames', hermandad.nameNormalized);
+  const [membershipSnap, nameLockSnap] = await Promise.all([
+    getDoc(membershipRef),
+    getDoc(nameLockRef),
+  ]);
+
   const batch = writeBatch(db);
 
   batch.update(doc(db, 'hermandades', hermandad.id), {
@@ -401,23 +408,39 @@ export async function approveHermandadRequest(
     updatedAt: serverTimestamp(),
   });
 
-  batch.set(doc(db, 'hermandadNames', hermandad.nameNormalized), {
-    slug: hermandad.nameNormalized,
-    hermandadId: hermandad.id,
-    creatorUid: hermandad.creatorUid,
-    status: 'approved',
-    createdAt: serverTimestamp(),
-  });
+  if (nameLockSnap.exists()) {
+    batch.update(nameLockRef, {
+      status: 'approved',
+    });
+  } else {
+    batch.set(nameLockRef, {
+      slug: hermandad.nameNormalized,
+      hermandadId: hermandad.id,
+      creatorUid: hermandad.creatorUid,
+      status: 'approved',
+      createdAt: serverTimestamp(),
+    });
+  }
 
-  batch.set(doc(db, 'hermandadMemberships', hermandad.creatorUid), {
-    userId: hermandad.creatorUid,
-    hermandadId: hermandad.id,
-    hermandadName: hermandad.name,
-    role: 'presidente',
-    status: 'active',
-    joinedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  if (membershipSnap.exists()) {
+    // Preserve immutable `joinedAt` required by Firestore update rule
+    batch.update(membershipRef, {
+      hermandadName: hermandad.name,
+      role: 'presidente',
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(membershipRef, {
+      userId: hermandad.creatorUid,
+      hermandadId: hermandad.id,
+      hermandadName: hermandad.name,
+      role: 'presidente',
+      status: 'active',
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
 
   const memberDoc: Record<string, unknown> = {
     userId: hermandad.creatorUid,
@@ -526,13 +549,17 @@ export async function suspendOrDissolveHermandad(
     updatedAt: serverTimestamp(),
   });
 
+  const deletedMembershipUids = new Set<string>();
   for (const mDoc of membersSnap.docs) {
     batch.delete(doc(db, 'hermandades', hermandad.id, 'members', mDoc.id));
     batch.delete(doc(db, 'hermandadMemberships', mDoc.id));
+    deletedMembershipUids.add(mDoc.id);
   }
 
-  // Also ensure creator lock is cleared if any
-  batch.delete(doc(db, 'hermandadMemberships', hermandad.creatorUid));
+  // Also ensure creator lock is cleared if not already in members
+  if (!deletedMembershipUids.has(hermandad.creatorUid)) {
+    batch.delete(doc(db, 'hermandadMemberships', hermandad.creatorUid));
+  }
 
   if (targetStatus === 'dissolved') {
     batch.delete(doc(db, 'hermandadNames', hermandad.nameNormalized));

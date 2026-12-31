@@ -2118,14 +2118,17 @@ service cloud.firestore {
       allow get: if isValidId(slug);
       allow list: if isModerator();
       allow create: if isValidId(slug)
-        && isVerifiedUser()
         && isValidHermandadNameLock(incoming())
         && incoming().slug == slug
-        && incoming().creatorUid == request.auth.uid
-        && incoming().status == 'pending'
         && incoming().createdAt == request.time
         && !exists(/databases/$(database)/documents/hermandadNames/$(slug))
-        && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId));
+        && (
+          isModerator()
+          || (isVerifiedUser()
+            && incoming().creatorUid == request.auth.uid
+            && incoming().status == 'pending'
+            && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)))
+        );
       allow update, delete: if isValidId(slug) && isModerator();
     }
 
