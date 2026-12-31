@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -46,6 +46,8 @@ import {
 import type { BusinessCategory } from '../types/unilife';
 import { Modal } from './Modal';
 import { Button, InputField, SelectField } from './ui';
+
+const LazyFacultyMap3DSelector = lazy(() => import('./FacultyMap3DSelector'));
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -125,6 +127,13 @@ export function AuthModal({
     setErrorMsg(null);
     setResetSentMsg(null);
     setFieldErrors({});
+  };
+
+  const handleFacultyChange = (nextFaculty: string) => {
+    setFaculty(nextFaculty);
+    if (degree && resolveFacultyFromDegree(degree) !== nextFaculty) {
+      setDegree('');
+    }
   };
 
   useEffect(() => {
@@ -511,7 +520,7 @@ export function AuthModal({
       isOpen={isOpen}
       onClose={onClose}
       title={mode === 'register' ? 'Crear cuenta en UniLife' : 'Entrar en UniLife'}
-      maxWidthClass="max-w-lg"
+      maxWidthClass={mode === 'register' && registerRole === 'student' ? 'max-w-2xl' : 'max-w-lg'}
     >
       <div className="p-4 sm:p-6 space-y-5">
         <div className="flex flex-col items-center gap-1.5">
@@ -881,6 +890,20 @@ export function AuthModal({
                 error={fieldErrors.studentName}
               />
 
+              <Suspense
+                fallback={
+                  <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 h-[240px] flex items-center justify-center text-xs font-semibold text-[var(--text-secondary)]">
+                    Preparando mapa 3D de Algeciras...
+                  </div>
+                }
+              >
+                <LazyFacultyMap3DSelector
+                  variant="compact"
+                  selectedFaculty={faculty}
+                  onConfirmFaculty={handleFacultyChange}
+                />
+              </Suspense>
+
               <SelectField
                 label="Carrera / Grado universitario"
                 value={degree}
@@ -906,9 +929,9 @@ export function AuthModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <SelectField
-                  label="Facultad en Algeciras"
+                  label="Facultad en Algeciras (respaldo)"
                   value={faculty}
-                  onChange={(e) => setFaculty(e.target.value)}
+                  onChange={(e) => handleFacultyChange(e.target.value)}
                 >
                   {FACULTY_OPTIONS.map((fac) => (
                     <option key={fac} value={fac}>
