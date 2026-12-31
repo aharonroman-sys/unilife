@@ -46,7 +46,11 @@ import {
 } from '../lib/academicCalendar2627';
 import { CREDIT_REWARDS, getActivityRankInfo, SEEDED_ITEM_IDS } from '../lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
-import { findSubjectByIdOrLegacy } from '../lib/officialSubjectsCatalog';
+import {
+  findSubjectByIdOrLegacy,
+  isNoteLinkedToActiveSubject,
+  isReviewLinkedToActiveSubject,
+} from '../lib/officialSubjectsCatalog';
 import {
   createAnonymousSuggestion,
   createCollaborationProposal,
@@ -293,10 +297,11 @@ export function PortadaSection({
         ? notes.filter(
             (n) =>
               n.status === 'active' &&
+              isNoteLinkedToActiveSubject(n, subjects) &&
               doesAcademicItemMatchDegree(userDegree, n.degrees, subjects, n.subjectId)
           )
         : []
-      : notes.filter((n) => n.status === 'active')
+      : notes.filter((n) => n.status === 'active' && isNoteLinkedToActiveSubject(n, subjects))
   ).slice(0, 4);
 
   const activeReviews = (
@@ -305,10 +310,11 @@ export function PortadaSection({
         ? reviews.filter(
             (r) =>
               r.status === 'active' &&
+              isReviewLinkedToActiveSubject(r, subjects) &&
               doesAcademicItemMatchDegree(userDegree, r.degrees, subjects, r.subjectId)
           )
         : []
-      : reviews.filter((r) => r.status === 'active')
+      : reviews.filter((r) => r.status === 'active' && isReviewLinkedToActiveSubject(r, subjects))
   ).slice(0, 3);
 
   const activeMeetups = meetups.filter((m) => m.status === 'active');

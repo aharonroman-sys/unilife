@@ -50,7 +50,11 @@ import {
 } from '../lib/faculty';
 import { auth } from '../lib/firebase';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from '../lib/meetupUtils';
-import { findSubjectByIdOrLegacy } from '../lib/officialSubjectsCatalog';
+import {
+  findSubjectByIdOrLegacy,
+  isNoteLinkedToActiveSubject,
+  isReviewLinkedToActiveSubject,
+} from '../lib/officialSubjectsCatalog';
 import {
   careerStartYearFromCurrentYear,
   formatAcademicCourse,
@@ -741,8 +745,20 @@ export function PerfilSection({
   };
 
   const myHousing = housing.filter((h) => !h.isSeedPreview && h.userId === user.uid);
-  const myNotes = notes.filter((n) => !n.isSeedPreview && n.userId === user.uid);
-  const myReviews = reviews.filter((r) => !r.isSeedPreview && r.userId === user.uid);
+  const myNotes = notes.filter(
+    (n) =>
+      !n.isSeedPreview &&
+      n.userId === user.uid &&
+      n.status === 'active' &&
+      isNoteLinkedToActiveSubject(n, subjects)
+  );
+  const myReviews = reviews.filter(
+    (r) =>
+      !r.isSeedPreview &&
+      r.userId === user.uid &&
+      r.status === 'active' &&
+      isReviewLinkedToActiveSubject(r, subjects)
+  );
   const myTutors = tutors.filter((t) => !t.isSeedPreview && t.userId === user.uid);
   const myMeetups = meetups.filter((m) => !m.isSeedPreview && m.userId === user.uid);
   const mySpots = spots.filter((s) => !s.isSeedPreview && s.userId === user.uid);
@@ -770,7 +786,12 @@ export function PerfilSection({
           };
         }
       } else if (col === 'notes') {
-        const item = notes.find((x) => x.id === id);
+        const item = notes.find(
+          (x) =>
+            x.id === id &&
+            x.status === 'active' &&
+            isNoteLinkedToActiveSubject(x, subjects)
+        );
         if (item) {
           return {
             key,

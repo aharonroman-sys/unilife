@@ -43,6 +43,7 @@ import {
   getSubjectCourseYearsForDegree,
   matchesSubjectId,
   normalizeCatalogText,
+  noteMatchesSubject,
   OFFICIAL_ACADEMY_DEGREES,
 } from '../lib/officialSubjectsCatalog';
 import {
@@ -550,82 +551,96 @@ export function AcademiaSection({
     setPreviewLoading(false);
   }, [previewNote, onNotify]);
 
+  const activeSubjects = useMemo(
+    () => subjects.filter((s) => s.status === 'active'),
+    [subjects]
+  );
+
   const activeSubject = useMemo(
-    () => findSubjectByIdOrLegacy(subjects, activeSubjectId) || null,
-    [subjects, activeSubjectId]
+    () => findSubjectByIdOrLegacy(activeSubjects, activeSubjectId) || null,
+    [activeSubjects, activeSubjectId]
   );
 
   const modalTargetSubject = useMemo(
-    () => findSubjectByIdOrLegacy(subjects, modalSubjectId) || null,
-    [subjects, modalSubjectId]
+    () => findSubjectByIdOrLegacy(activeSubjects, modalSubjectId) || null,
+    [activeSubjects, modalSubjectId]
   );
+
+  // If the currently viewed subject is withdrawn in real time, close cleanly without errors
+  useEffect(() => {
+    if (activeSubjectId && !activeSubject) {
+      setActiveSubjectId(null);
+      setPreviewNote(null);
+      setDetailReview(null);
+      onNotify('Esta asignatura ya no está publicada', 'info');
+    }
+  }, [activeSubjectId, activeSubject, onNotify]);
 
   useEffect(() => {
     if (!focusTarget || focusTarget.tab !== 'academia') return;
     if (focusTarget.kind === 'note') {
-      const targetNote = notes.find((n) => n.id === focusTarget.id);
+      const targetNote = notes.find((n) => n.id === focusTarget.id && n.status === 'active');
       const rawSubjId = focusTarget.subjectId || targetNote?.subjectId;
-      const resolved = findSubjectByIdOrLegacy(subjects, rawSubjId);
-      const subjId = resolved?.id || rawSubjId;
-      if (subjId) {
+      const resolved = findSubjectByIdOrLegacy(activeSubjects, rawSubjId);
+      if (resolved && targetNote) {
         setSelectedCenter('all');
         setSelectedDegree('Todos');
         setSelectedCourse('all');
         setSearch('');
-        setActiveSubjectId(subjId);
+        setActiveSubjectId(resolved.id);
         setSubjectTab('notes');
         setNotesFilter('Todos');
-        if (targetNote) {
-          setPreviewNote(targetNote);
-          setHighlightedItemId(targetNote.id);
-          window.setTimeout(() => {
-            const el = document.getElementById(`academia-note-${targetNote.id}`);
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 90);
-          window.setTimeout(() => {
-            setHighlightedItemId((curr) => (curr === targetNote.id ? null : curr));
-          }, 2400);
-        }
+        setPreviewNote(targetNote);
+        setHighlightedItemId(targetNote.id);
+        window.setTimeout(() => {
+          const el = document.getElementById(`academia-note-${targetNote.id}`);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 90);
+        window.setTimeout(() => {
+          setHighlightedItemId((curr) => (curr === targetNote.id ? null : curr));
+        }, 2400);
+      } else {
+        onNotify('Este apunte o su asignatura no están disponibles actualmente', 'info');
       }
     } else if (focusTarget.kind === 'review') {
-      const targetRev = reviews.find((r) => r.id === focusTarget.id);
+      const targetRev = reviews.find((r) => r.id === focusTarget.id && r.status === 'active');
       const rawSubjId = focusTarget.subjectId || targetRev?.subjectId;
-      const resolved = findSubjectByIdOrLegacy(subjects, rawSubjId);
-      const subjId = resolved?.id || rawSubjId;
-      if (subjId) {
+      const resolved = findSubjectByIdOrLegacy(activeSubjects, rawSubjId);
+      if (resolved && targetRev) {
         setSelectedCenter('all');
         setSelectedDegree('Todos');
         setSelectedCourse('all');
         setSearch('');
-        setActiveSubjectId(subjId);
+        setActiveSubjectId(resolved.id);
         setSubjectTab('reviews');
-        if (targetRev) {
-          setDetailReview(targetRev);
-          setHighlightedItemId(targetRev.id);
-          window.setTimeout(() => {
-            const el = document.getElementById(`academia-review-${targetRev.id}`);
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 90);
-          window.setTimeout(() => {
-            setHighlightedItemId((curr) => (curr === targetRev.id ? null : curr));
-          }, 2400);
-        }
+        setDetailReview(targetRev);
+        setHighlightedItemId(targetRev.id);
+        window.setTimeout(() => {
+          const el = document.getElementById(`academia-review-${targetRev.id}`);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 90);
+        window.setTimeout(() => {
+          setHighlightedItemId((curr) => (curr === targetRev.id ? null : curr));
+        }, 2400);
+      } else {
+        onNotify('Esta reseña o su asignatura no están disponibles actualmente', 'info');
       }
     } else if (focusTarget.kind === 'subject') {
       const rawSubjId = focusTarget.subjectId || focusTarget.id;
-      const resolved = findSubjectByIdOrLegacy(subjects, rawSubjId);
-      const subjId = resolved?.id || rawSubjId;
-      if (subjId) {
+      const resolved = findSubjectByIdOrLegacy(activeSubjects, rawSubjId);
+      if (resolved) {
         setSelectedCenter('all');
         setSelectedDegree('Todos');
         setSelectedCourse('all');
         setSearch('');
-        setActiveSubjectId(subjId);
+        setActiveSubjectId(resolved.id);
         setSubjectTab('reviews');
+      } else {
+        onNotify('Esta asignatura ya no está publicada', 'info');
       }
     }
     onConsumeFocusTarget?.();
-  }, [focusTarget, notes, reviews, subjects, onConsumeFocusTarget]);
+  }, [focusTarget, notes, reviews, activeSubjects, onConsumeFocusTarget, onNotify]);
 
   // Check which notes in active subject the current user has liked
   useEffect(() => {
@@ -634,7 +649,7 @@ export function AcademiaSection({
       return;
     }
     const subjectNotes = notes.filter(
-      (n) => matchesSubjectId(activeSubject, n.subjectId) && !n.isSeedPreview
+      (n) => noteMatchesSubject(n, activeSubject) && n.status === 'active' && !n.isSeedPreview
     );
     Promise.all(
       subjectNotes.map(async (n) => {
@@ -730,7 +745,7 @@ export function AcademiaSection({
       (r) => matchesSubjectId(subj, r.subjectId) && r.status === 'active'
     );
     const notesCount = notes.filter(
-      (n) => matchesSubjectId(subj, n.subjectId) && n.status === 'active'
+      (n) => noteMatchesSubject(n, subj) && n.status === 'active'
     ).length;
     if (!revs.length) {
       return {
@@ -824,6 +839,7 @@ export function AcademiaSection({
         degrees: [subjDegree],
         name: subjName,
         userId: user.uid,
+        createdByName: userProfile?.name || user.displayName || undefined,
       });
       setAddSubjectOpen(false);
       setSubjName('');
@@ -995,7 +1011,7 @@ export function AcademiaSection({
             (r) => matchesSubjectId(activeSubject, r.subjectId) && r.status === 'active'
           );
           const allSubjectNotes = notes.filter(
-            (n) => matchesSubjectId(activeSubject, n.subjectId) && n.status === 'active'
+            (n) => noteMatchesSubject(n, activeSubject) && n.status === 'active'
           );
           const subjectNotes = allSubjectNotes.filter(
             (n) => notesFilter === 'Todos' || n.type === notesFilter

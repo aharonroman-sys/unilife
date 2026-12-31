@@ -36,7 +36,13 @@ import {
 import { auth, db, handleFirestoreError, MODERATOR_EMAIL, OperationType, storage } from '../lib/firebase';
 import { isUcaStudentEmail, STUDENT_EMAIL_ERROR_MESSAGE } from '../lib/authValidation';
 import { uploadPhotoSmart } from '../lib/imageUtils';
-import { OFFICIAL_SUBJECTS } from '../lib/officialSubjectsCatalog';
+import {
+  formatSubjectCoursesLabel,
+  getNoteActiveSubjects,
+  isOfficialCatalogSubjectId,
+  noteMatchesSubject,
+  OFFICIAL_SUBJECTS,
+} from '../lib/officialSubjectsCatalog';
 import {
   careerStartYearFromCurrentYear,
   CREDIT_REWARDS,
@@ -98,6 +104,7 @@ import type {
   SpotCategory,
   StudyNote,
   Subject,
+  SubjectModerationLog,
   SubjectReview,
   TutorContact,
   TutorModality,
@@ -1559,20 +1566,448 @@ export async function createSubject(payload: {
   degrees: string[];
   name: string;
   userId: string;
+  createdByName?: string;
+  courseYears?: number[];
 }): Promise<void> {
   const id = `subj-${Date.now()}`;
+  const docData: Record<string, unknown> = {
+    id,
+    centerId: payload.centerId,
+    degrees: payload.degrees.slice(0, 10),
+    name: payload.name.trim().slice(0, 120),
+    userId: payload.userId,
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+  const cleanCreator = (payload.createdByName || '').trim().slice(0, 80);
+  if (cleanCreator.length >= 2) {
+    docData.createdByName = cleanCreator;
+  }
+  if (Array.isArray(payload.courseYears) && payload.courseYears.length > 0) {
+    docData.courseYears = payload.courseYears
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 5)
+      .slice(0, 5);
+  }
   try {
-    await setDoc(doc(db, 'subjects', id), {
-      id,
-      centerId: payload.centerId,
-      degrees: payload.degrees.slice(0, 10),
-      name: payload.name.trim().slice(0, 120),
-      userId: payload.userId,
-      status: 'active',
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'subjects', id), docData);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `subjects/${id}`);
+  }
+}
+
+function getTimestampMillis(ts: unknown): number {
+  if (!ts || typeof ts !== 'object') return 0;
+  const obj = ts as { toMillis?: () => number; seconds?: number };
+  if (typeof obj.toMillis === 'function') return obj.toMillis();
+  if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  return 0;
+}
+
+export function subscribeHiddenSubjectIds(onData: (ids: string[]) => void): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'appSettings', 'hiddenSubjects'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData([]);
+        return;
+      }
+      const data = snap.data() as { hiddenIds?: unknown };
+      const list = Array.isArray(data.hiddenIds)
+        ? data.hiddenIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : [];
+      onData(list);
+    },
+    () => {
+      onData([]);
+    }
+  );
+}
+
+export function subscribeSubjectModerationLogs(
+  onData: (logs: SubjectModerationLog[]) => void,
+  onError?: (error: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'subjectModerationLogs'),
+    (snapshot) => {
+      const items: SubjectModerationLog[] = [];
+      snapshot.forEach((d) => {
+        const data = d.data() as SubjectModerationLog;
+        items.push({ ...data, id: data.id || d.id });
+      });
+      items.sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+      onData(items);
+    },
+    (error) => {
+      onError?.(error);
+    }
+  );
+}
+
+async function readCurrentHiddenSubjectIds(): Promise<string[]> {
+  try {
+    const snap = await getDoc(doc(db, 'appSettings', 'hiddenSubjects'));
+    if (!snap.exists()) return [];
+    const raw = (snap.data() as { hiddenIds?: unknown }).hiddenIds;
+    return Array.isArray(raw)
+      ? raw.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function withdrawSubjectByModerator(params: {
+  subject: Subject;
+  allSubjects: Subject[];
+  allNotes: StudyNote[];
+  moderatorUid: string;
+  moderatorName: string;
+  moderatorEmail?: string;
+  reason?: string;
+}): Promise<{ hiddenNotesCount: number; sharedKeptVisibleCount: number }> {
+  const { subject, allSubjects, allNotes, moderatorUid, moderatorName, moderatorEmail, reason } =
+    params;
+  const cleanModName = (moderatorName || 'Moderador').trim().slice(0, 80) || 'Moderador';
+  const cleanReason = (reason || '').trim().slice(0, 300);
+  const cleanEmail = (moderatorEmail || '').trim().slice(0, 160);
+  const subjectRef = doc(db, 'subjects', subject.id);
+
+  const [subjectSnap, currentHiddenIds] = await Promise.all([
+    getDoc(subjectRef),
+    isOfficialCatalogSubjectId(subject.id) ? readCurrentHiddenSubjectIds() : Promise.resolve([]),
+  ]);
+
+  const matchingNotes = allNotes.filter((n) => !n.isSeedPreview && noteMatchesSubject(n, subject));
+  const noteOps: Array<{ ref: ReturnType<typeof doc>; patch: Record<string, unknown> }> = [];
+  let hiddenNotesCount = 0;
+  let sharedKeptVisibleCount = 0;
+
+  for (const note of matchingNotes) {
+    const otherActive = getNoteActiveSubjects(note, allSubjects, subject.id);
+    const prevHiddenBy = Array.isArray(note.hiddenBySubjectIds) ? note.hiddenBySubjectIds : [];
+    const nextHiddenBy = Array.from(new Set([...prevHiddenBy, subject.id])).slice(0, 10);
+
+    if (otherActive.length > 0) {
+      sharedKeptVisibleCount += 1;
+      if (!prevHiddenBy.includes(subject.id)) {
+        noteOps.push({
+          ref: doc(db, 'notes', note.id),
+          patch: { hiddenBySubjectIds: nextHiddenBy },
+        });
+      }
+      continue;
+    }
+
+    const patch: Record<string, unknown> = {
+      status: 'archived',
+      hiddenBySubjectIds: nextHiddenBy,
+    };
+    if (!note.statusBeforeSubjectWithdrawal) {
+      patch.statusBeforeSubjectWithdrawal = note.status;
+    }
+    noteOps.push({
+      ref: doc(db, 'notes', note.id),
+      patch,
+    });
+    hiddenNotesCount += 1;
+  }
+
+  const logId = `sml-w-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`.slice(0, 120);
+  const courseLabel = formatSubjectCoursesLabel(subject);
+  const logDoc: Record<string, unknown> = {
+    id: logId,
+    subjectId: subject.id,
+    subjectName: subject.name.trim().slice(0, 120),
+    centerId: subject.centerId,
+    degrees: (subject.degrees || []).slice(0, 10),
+    action: 'withdraw',
+    moderatorUid,
+    moderatorName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+    affectedNotesCount: hiddenNotesCount,
+    createdAt: serverTimestamp(),
+  };
+  if (courseLabel) logDoc.courseLabel = courseLabel.slice(0, 40);
+  if (cleanEmail) logDoc.moderatorEmail = cleanEmail;
+  if (cleanReason) logDoc.reason = cleanReason;
+
+  try {
+    const batch = writeBatch(db);
+    if (subjectSnap.exists()) {
+      const updatePatch: Record<string, unknown> = {
+        status: 'archived',
+        withdrawnAt: serverTimestamp(),
+        withdrawnByUid: moderatorUid,
+        withdrawnByName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+        withdrawalReason: cleanReason ? cleanReason : deleteField(),
+        updatedAt: serverTimestamp(),
+      };
+      batch.update(subjectRef, updatePatch);
+    } else {
+      const newDoc: Record<string, unknown> = {
+        id: subject.id,
+        centerId: subject.centerId,
+        degrees: (subject.degrees || ['Campus Bahía de Algeciras']).slice(0, 10),
+        name: subject.name.trim().slice(0, 120),
+        userId:
+          subject.userId && subject.userId !== 'seed-admin' ? subject.userId : moderatorUid,
+        createdByName: isOfficialCatalogSubjectId(subject.id)
+          ? 'Catálogo oficial UCA'
+          : cleanModName,
+        status: 'archived',
+        withdrawnAt: serverTimestamp(),
+        withdrawnByUid: moderatorUid,
+        withdrawnByName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (Array.isArray(subject.courseYears) && subject.courseYears.length > 0) {
+        newDoc.courseYears = subject.courseYears.slice(0, 5);
+      }
+      if (cleanReason) newDoc.withdrawalReason = cleanReason;
+      batch.set(subjectRef, newDoc);
+    }
+
+    if (isOfficialCatalogSubjectId(subject.id)) {
+      const nextHiddenIds = Array.from(new Set([...currentHiddenIds, subject.id])).slice(0, 500);
+      batch.set(doc(db, 'appSettings', 'hiddenSubjects'), {
+        id: 'hiddenSubjects',
+        hiddenIds: nextHiddenIds,
+        updatedBy: moderatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'subjectModerationLogs', logId), logDoc);
+
+    const firstChunk = noteOps.slice(0, 380);
+    for (const op of firstChunk) {
+      batch.update(op.ref, op.patch);
+    }
+    await batch.commit();
+
+    for (let i = 380; i < noteOps.length; i += 400) {
+      const extraBatch = writeBatch(db);
+      for (const op of noteOps.slice(i, i + 400)) {
+        extraBatch.update(op.ref, op.patch);
+      }
+      await extraBatch.commit();
+    }
+
+    return { hiddenNotesCount, sharedKeptVisibleCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `subjects/${subject.id}`);
+  }
+}
+
+export async function restoreSubjectByModerator(params: {
+  subject: Subject;
+  allNotes: StudyNote[];
+  moderatorUid: string;
+  moderatorName: string;
+  moderatorEmail?: string;
+}): Promise<{ restoredNotesCount: number }> {
+  const { subject, allNotes, moderatorUid, moderatorName, moderatorEmail } = params;
+  const cleanModName = (moderatorName || 'Moderador').trim().slice(0, 80) || 'Moderador';
+  const cleanEmail = (moderatorEmail || '').trim().slice(0, 160);
+  const subjectRef = doc(db, 'subjects', subject.id);
+
+  const [subjectSnap, currentHiddenIds] = await Promise.all([
+    getDoc(subjectRef),
+    isOfficialCatalogSubjectId(subject.id) ? readCurrentHiddenSubjectIds() : Promise.resolve([]),
+  ]);
+
+  const noteOps: Array<{ ref: ReturnType<typeof doc>; patch: Record<string, unknown> }> = [];
+  let restoredNotesCount = 0;
+
+  for (const note of allNotes) {
+    if (note.isSeedPreview) continue;
+    const prevHiddenBy = Array.isArray(note.hiddenBySubjectIds) ? note.hiddenBySubjectIds : [];
+    const explicitlyHiddenByThis = prevHiddenBy.includes(subject.id);
+    const matchesArchivedByThis =
+      note.status === 'archived' &&
+      Boolean(note.statusBeforeSubjectWithdrawal) &&
+      noteMatchesSubject(note, subject);
+
+    if (!explicitlyHiddenByThis && !matchesArchivedByThis) continue;
+
+    const nextHiddenBy = prevHiddenBy.filter((id) => id !== subject.id);
+    const patch: Record<string, unknown> = {
+      hiddenBySubjectIds: nextHiddenBy.length > 0 ? nextHiddenBy : deleteField(),
+    };
+    if (note.status === 'archived' && note.statusBeforeSubjectWithdrawal) {
+      patch.status = note.statusBeforeSubjectWithdrawal;
+      patch.statusBeforeSubjectWithdrawal = deleteField();
+      restoredNotesCount += 1;
+    }
+    noteOps.push({ ref: doc(db, 'notes', note.id), patch });
+  }
+
+  const logId = `sml-r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`.slice(0, 120);
+  const courseLabel = formatSubjectCoursesLabel(subject);
+  const logDoc: Record<string, unknown> = {
+    id: logId,
+    subjectId: subject.id,
+    subjectName: subject.name.trim().slice(0, 120),
+    centerId: subject.centerId,
+    degrees: (subject.degrees || []).slice(0, 10),
+    action: 'restore',
+    moderatorUid,
+    moderatorName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+    affectedNotesCount: restoredNotesCount,
+    createdAt: serverTimestamp(),
+  };
+  if (courseLabel) logDoc.courseLabel = courseLabel.slice(0, 40);
+  if (cleanEmail) logDoc.moderatorEmail = cleanEmail;
+
+  try {
+    const batch = writeBatch(db);
+    if (subjectSnap.exists()) {
+      batch.update(subjectRef, {
+        status: 'active',
+        restoredAt: serverTimestamp(),
+        restoredByUid: moderatorUid,
+        restoredByName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(subjectRef, {
+        id: subject.id,
+        centerId: subject.centerId,
+        degrees: (subject.degrees || ['Campus Bahía de Algeciras']).slice(0, 10),
+        name: subject.name.trim().slice(0, 120),
+        userId: moderatorUid,
+        status: 'active',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (isOfficialCatalogSubjectId(subject.id)) {
+      const nextHiddenIds = currentHiddenIds.filter((id) => id !== subject.id);
+      batch.set(doc(db, 'appSettings', 'hiddenSubjects'), {
+        id: 'hiddenSubjects',
+        hiddenIds: nextHiddenIds,
+        updatedBy: moderatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'subjectModerationLogs', logId), logDoc);
+
+    const firstChunk = noteOps.slice(0, 380);
+    for (const op of firstChunk) {
+      batch.update(op.ref, op.patch);
+    }
+    await batch.commit();
+
+    for (let i = 380; i < noteOps.length; i += 400) {
+      const extraBatch = writeBatch(db);
+      for (const op of noteOps.slice(i, i + 400)) {
+        extraBatch.update(op.ref, op.patch);
+      }
+      await extraBatch.commit();
+    }
+
+    return { restoredNotesCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `subjects/${subject.id}`);
+  }
+}
+
+export async function permanentlyDeleteSubjectByModerator(params: {
+  subject: Subject;
+  allSubjects: Subject[];
+  allNotes: StudyNote[];
+  moderatorUid: string;
+  moderatorName: string;
+  moderatorEmail?: string;
+}): Promise<{ archivedNotesCount: number }> {
+  const { subject, allSubjects, allNotes, moderatorUid, moderatorName, moderatorEmail } = params;
+  const cleanModName = (moderatorName || 'Moderador').trim().slice(0, 80) || 'Moderador';
+  const cleanEmail = (moderatorEmail || '').trim().slice(0, 160);
+  const subjectRef = doc(db, 'subjects', subject.id);
+
+  const [subjectSnap, currentHiddenIds] = await Promise.all([
+    getDoc(subjectRef),
+    isOfficialCatalogSubjectId(subject.id) ? readCurrentHiddenSubjectIds() : Promise.resolve([]),
+  ]);
+
+  const matchingNotes = allNotes.filter((n) => !n.isSeedPreview && noteMatchesSubject(n, subject));
+  const noteOps: Array<{ ref: ReturnType<typeof doc>; patch: Record<string, unknown> }> = [];
+  let archivedNotesCount = 0;
+
+  for (const note of matchingNotes) {
+    const otherActive = getNoteActiveSubjects(note, allSubjects, subject.id);
+    if (otherActive.length > 0) continue;
+    archivedNotesCount += 1;
+    if (note.status !== 'archived') {
+      const prevHiddenBy = Array.isArray(note.hiddenBySubjectIds) ? note.hiddenBySubjectIds : [];
+      noteOps.push({
+        ref: doc(db, 'notes', note.id),
+        patch: {
+          status: 'archived',
+          hiddenBySubjectIds: Array.from(new Set([...prevHiddenBy, subject.id])).slice(0, 10),
+          ...(note.statusBeforeSubjectWithdrawal
+            ? {}
+            : { statusBeforeSubjectWithdrawal: note.status }),
+        },
+      });
+    }
+  }
+
+  const logId = `sml-d-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`.slice(0, 120);
+  const courseLabel = formatSubjectCoursesLabel(subject);
+  const logDoc: Record<string, unknown> = {
+    id: logId,
+    subjectId: subject.id,
+    subjectName: subject.name.trim().slice(0, 120),
+    centerId: subject.centerId,
+    degrees: (subject.degrees || []).slice(0, 10),
+    action: 'delete',
+    moderatorUid,
+    moderatorName: cleanModName.length >= 2 ? cleanModName : 'Moderador',
+    affectedNotesCount: archivedNotesCount,
+    createdAt: serverTimestamp(),
+  };
+  if (courseLabel) logDoc.courseLabel = courseLabel.slice(0, 40);
+  if (cleanEmail) logDoc.moderatorEmail = cleanEmail;
+
+  try {
+    const batch = writeBatch(db);
+    if (subjectSnap.exists()) {
+      batch.delete(subjectRef);
+    }
+
+    if (isOfficialCatalogSubjectId(subject.id)) {
+      const nextHiddenIds = Array.from(new Set([...currentHiddenIds, subject.id])).slice(0, 500);
+      batch.set(doc(db, 'appSettings', 'hiddenSubjects'), {
+        id: 'hiddenSubjects',
+        hiddenIds: nextHiddenIds,
+        updatedBy: moderatorUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'subjectModerationLogs', logId), logDoc);
+
+    const firstChunk = noteOps.slice(0, 380);
+    for (const op of firstChunk) {
+      batch.update(op.ref, op.patch);
+    }
+    await batch.commit();
+
+    for (let i = 380; i < noteOps.length; i += 400) {
+      const extraBatch = writeBatch(db);
+      for (const op of noteOps.slice(i, i + 400)) {
+        extraBatch.update(op.ref, op.patch);
+      }
+      await extraBatch.commit();
+    }
+
+    return { archivedNotesCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `subjects/${subject.id}`);
   }
 }
 
@@ -2896,13 +3331,19 @@ export async function seedCampusDatabase(moderatorUid: string): Promise<number> 
 
   // 1. Subjects (batch in chunks of 25: create missing + update modified official catalog names/degrees)
   try {
-    const existingSnap = await getDocs(collection(db, 'subjects'));
+    const [existingSnap, hiddenIds] = await Promise.all([
+      getDocs(collection(db, 'subjects')),
+      readCurrentHiddenSubjectIds(),
+    ]);
+    const hiddenSet = new Set(hiddenIds);
     const existingMap = new Map<string, Subject>();
     existingSnap.forEach((d) => {
       existingMap.set(d.id, d.data() as Subject);
     });
 
-    const missingSubj = INITIAL_SUBJECTS.filter((s) => !existingMap.has(s.id));
+    const missingSubj = INITIAL_SUBJECTS.filter(
+      (s) => !existingMap.has(s.id) && !hiddenSet.has(s.id)
+    );
     for (let i = 0; i < missingSubj.length; i += 25) {
       const chunk = missingSubj.slice(i, i + 25);
       const batch = writeBatch(db);

@@ -119,10 +119,41 @@
         "degrees": { "type": "array" },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "courseYears": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "archived"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "withdrawnAt": { "type": "string", "format": "date-time" },
+        "withdrawnByUid": { "type": "string", "maxLength": 128 },
+        "withdrawnByName": { "type": "string", "maxLength": 80 },
+        "withdrawalReason": { "type": "string", "maxLength": 300 },
+        "restoredAt": { "type": "string", "format": "date-time" },
+        "restoredByUid": { "type": "string", "maxLength": 128 },
+        "restoredByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "centerId", "degrees", "name", "userId", "status", "createdAt"]
+    },
+    "SubjectModerationLog": {
+      "title": "SubjectModerationLog",
+      "description": "Immutable moderator audit log for withdrawing, restoring, and permanently deleting published subjects.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "centerId": { "type": "string", "enum": ["enfermeria", "derecho", "etsia"] },
+        "degrees": { "type": "array" },
+        "courseLabel": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "enum": ["withdraw", "restore", "delete"] },
+        "moderatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moderatorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "moderatorEmail": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "affectedNotesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectId", "subjectName", "centerId", "action", "moderatorUid", "moderatorName", "affectedNotesCount", "createdAt"]
     },
     "SubjectReview": {
       "title": "SubjectReview",
@@ -679,6 +710,10 @@
     "/subjects/{subjectId}": {
       "schema": { "$ref": "#/entities/Subject" },
       "description": "Campus Bahía de Algeciras subjects"
+    },
+    "/subjectModerationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SubjectModerationLog" },
+      "description": "Immutable audit log for moderator subject withdrawals, restorations, and deletions"
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/SubjectReview" },

@@ -47,6 +47,7 @@ import { Modal } from './Modal';
 import { ModerationChartsTab } from './ModerationChartsTab';
 import { ModerationHermandadesTab } from './ModerationHermandadesTab';
 import { ModerationPollsTab } from './ModerationPollsTab';
+import { ModerationSubjectsTab } from './ModerationSubjectsTab';
 import { ModerationUsersTab } from './ModerationUsersTab';
 import { ModerationVenuesTab } from './ModerationVenuesTab';
 import { PhotoPicker } from './PhotoPicker';
@@ -159,6 +160,7 @@ interface ModerationSectionProps {
 type ModTab =
   | 'notifications'
   | 'reports'
+  | 'subjects'
   | 'charts'
   | 'hermandades'
   | 'polls'
@@ -697,7 +699,7 @@ export function ModerationSection({
           { label: 'Solicitudes Empresarios', value: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length, highlight: pendingBusinessRequests.length + awaitingPaymentBusinessRequests.length > 0 },
           { label: 'Usuarios registrados', value: activeUsers.length, highlight: false },
           { label: 'Pisos activos', value: housing.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
-          { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
+          { label: 'Asignaturas', value: subjects.filter((x) => x.status === 'active').length, highlight: false },
           { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
         ].map((kpi) => (
           <div key={kpi.label} className="bg-[var(--bg-card)] rounded-[12px] border border-[var(--border-subtle)] p-4 flex flex-col justify-between">
@@ -1154,6 +1156,14 @@ export function ModerationSection({
               ...(isModerator
                 ? [
                     {
+                      id: 'subjects' as ModTab,
+                      label: `Asignaturas (${subjects.filter((s) => s.status === 'active').length})`,
+                    },
+                  ]
+                : []),
+              ...(isModerator
+                ? [
+                    {
                       id: 'hermandades' as ModTab,
                       label: 'Hermandades',
                       badge: pendingHermandadesCount,
@@ -1191,7 +1201,7 @@ export function ModerationSection({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`min-h-[44px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                 tab === t.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1213,6 +1223,18 @@ export function ModerationSection({
           ))}
         </div>
       </div>
+
+      {/* TAB: ASIGNATURAS (SOLO MODERADOR) */}
+      {tab === 'subjects' && isModerator && (
+        <ModerationSubjectsTab
+          user={user}
+          isModerator={isModerator}
+          subjects={subjects}
+          notes={notes}
+          users={users}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* TAB: HERMANDADES (SOLO MODERADOR) */}
       {tab === 'hermandades' && isModerator && (

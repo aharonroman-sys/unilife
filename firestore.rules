@@ -425,15 +425,66 @@ service cloud.firestore {
 
     function isValidSubject(data) {
       return data.keys().hasAll(['id', 'centerId', 'degrees', 'name', 'userId', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'centerId', 'degrees', 'name', 'userId', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'centerId', 'degrees', 'name', 'userId', 'createdByName', 'courseYears', 'status', 'withdrawnAt', 'withdrawnByUid', 'withdrawnByName', 'withdrawalReason', 'restoredAt', 'restoredByUid', 'restoredByName', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.centerId in ['enfermeria', 'derecho', 'etsia']
         && data.degrees is list && data.degrees.size() >= 1 && data.degrees.size() <= 10
         && data.degrees[0] is string
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && isValidId(data.userId)
+        && (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 80))
+        && (!('courseYears' in data) || (data.courseYears is list && data.courseYears.size() <= 5))
         && data.status in ['active', 'archived']
+        && (!('withdrawnAt' in data) || data.withdrawnAt is timestamp)
+        && (!('withdrawnByUid' in data) || isValidId(data.withdrawnByUid))
+        && (!('withdrawnByName' in data) || (data.withdrawnByName is string && data.withdrawnByName.size() <= 80))
+        && (!('withdrawalReason' in data) || (data.withdrawalReason is string && data.withdrawalReason.size() <= 300))
+        && (!('restoredAt' in data) || data.restoredAt is timestamp)
+        && (!('restoredByUid' in data) || isValidId(data.restoredByUid))
+        && (!('restoredByName' in data) || (data.restoredByName is string && data.restoredByName.size() <= 80))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidHiddenSubjectsConfig(data) {
+      return data.keys().hasAll(['id', 'hiddenIds', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hiddenIds', 'updatedBy', 'updatedAt'])
+        && data.id == 'hiddenSubjects'
+        && data.hiddenIds is list
+        && data.hiddenIds.size() <= 500
+        && (data.hiddenIds.size() == 0 || data.hiddenIds[0] is string)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubjectModerationLog(data) {
+      return data.keys().hasAll(['id', 'subjectId', 'subjectName', 'centerId', 'action', 'moderatorUid', 'moderatorName', 'affectedNotesCount', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'subjectName', 'centerId', 'degrees', 'courseLabel', 'action', 'moderatorUid', 'moderatorName', 'moderatorEmail', 'reason', 'affectedNotesCount', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.subjectId)
+        && data.subjectName is string && data.subjectName.size() >= 2 && data.subjectName.size() <= 120
+        && data.centerId in ['enfermeria', 'derecho', 'etsia']
+        && (!('degrees' in data) || (data.degrees is list && data.degrees.size() <= 10))
+        && (!('courseLabel' in data) || (data.courseLabel is string && data.courseLabel.size() <= 40))
+        && data.action in ['withdraw', 'restore', 'delete']
+        && isValidId(data.moderatorUid)
+        && data.moderatorName is string && data.moderatorName.size() >= 2 && data.moderatorName.size() <= 80
+        && (!('moderatorEmail' in data) || (data.moderatorEmail is string && data.moderatorEmail.size() <= 160))
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 300))
+        && data.affectedNotesCount is number && data.affectedNotesCount >= 0 && data.affectedNotesCount <= 10000
         && data.createdAt is timestamp;
+    }
+
+    function isSubjectActiveOrMissing(subjectId) {
+      let sPath = /databases/$(database)/documents/subjects/$(subjectId);
+      return !exists(sPath) || get(sPath).data.status == 'active';
+    }
+
+    function isNotePubliclyReadable(noteData) {
+      return noteData.status == 'active' && (
+        isSubjectActiveOrMissing(noteData.subjectId)
+        || (('subjectIds' in noteData) && noteData.subjectIds.size() > 1)
+      );
     }
 
     function isValidReview(data) {
@@ -458,21 +509,35 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isSafeNoteUrl(val) {
+      return val is string && val.size() >= 5 && val.size() <= 900000 && (
+        val.matches('^https?://.*')
+        || val.matches('^firestore-chunked://[a-zA-Z0-9_\\-]+(\\?.*)?$')
+        || val.matches('^data:application/pdf;base64,.*')
+        || val.matches('^data:application/msword;base64,.*')
+        || val.matches('^data:application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document;base64,.*')
+        || val.matches('^data:image/(jpeg|jpg|png|webp|avif);base64,.*')
+      );
+    }
+
     function isValidNote(data) {
       return data.keys().hasAll(['id', 'subjectId', 'title', 'type', 'author', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'subjectId', 'degrees', 'title', 'type', 'author', 'authorFaculty', 'userId', 'url', 'likesCount', 'date', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'subjectId', 'subjectIds', 'degrees', 'title', 'type', 'author', 'authorFaculty', 'userId', 'url', 'likesCount', 'date', 'status', 'hiddenBySubjectIds', 'statusBeforeSubjectWithdrawal', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.subjectId)
+        && (!('subjectIds' in data) || (data.subjectIds is list && data.subjectIds.size() <= 10 && (data.subjectIds.size() == 0 || data.subjectIds[0] is string)))
         && (!('degrees' in data) || (data.degrees is list && data.degrees.size() <= 10 && (data.degrees.size() == 0 || data.degrees[0] is string)))
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
         && data.type in ['Apuntes', 'Resumen', 'Exámenes resueltos']
         && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
         && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
         && isValidId(data.userId)
-        && data.url is string && data.url.size() >= 5 && data.url.size() <= 900000
+        && isSafeNoteUrl(data.url)
         && data.likesCount is number && data.likesCount >= 0
         && data.date is string && data.date.size() >= 4 && data.date.size() <= 20
         && data.status in ['active', 'flagged', 'archived']
+        && (!('hiddenBySubjectIds' in data) || (data.hiddenBySubjectIds is list && data.hiddenBySubjectIds.size() <= 10 && (data.hiddenBySubjectIds.size() == 0 || data.hiddenBySubjectIds[0] is string)))
+        && (!('statusBeforeSubjectWithdrawal' in data) || data.statusBeforeSubjectWithdrawal in ['active', 'flagged', 'archived'])
         && data.createdAt is timestamp;
     }
 
@@ -482,7 +547,7 @@ service cloud.firestore {
         && isValidId(data.noteId)
         && data.index is number && data.index >= 0 && data.index < 24
         && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 24
-        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 120
+        && data.mimeType in ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/octet-stream']
         && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
         && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
         && isValidId(data.userId)
@@ -973,14 +1038,29 @@ service cloud.firestore {
     // =========================================================================
     match /subjects/{subjectId} {
       allow get: if isValidId(subjectId) && (existing().status == 'active' || isModerator());
-      allow list: if resource.data.status == 'active' || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || isModerator();
       allow create: if isValidId(subjectId)
-        && isNotBanned()
         && isValidSubject(incoming())
         && incoming().id == subjectId
-        && incoming().userId == request.auth.uid
-        && incoming().status == 'active'
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (isNotBanned()
+            && !isBusinessAccount()
+            && incoming().userId == request.auth.uid
+            && incoming().status == 'active'
+            && !('withdrawnAt' in incoming())
+            && !('withdrawnByUid' in incoming())
+            && !('withdrawnByName' in incoming())
+            && !('withdrawalReason' in incoming())
+            && !('restoredAt' in incoming())
+            && !('restoredByUid' in incoming())
+            && !('restoredByName' in incoming()))
+          || (isModerator()
+            && incoming().status == 'archived'
+            && incoming().withdrawnAt == request.time
+            && incoming().withdrawnByUid == request.auth.uid
+            && incoming().updatedAt == request.time)
+        );
       allow update: if isValidId(subjectId)
         && isValidSubject(incoming())
         && incoming().id == existing().id
@@ -988,12 +1068,31 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (
           (isOwner(existing().userId) && isNotBanned()
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'degrees', 'centerId']))
+            && existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'degrees', 'centerId', 'courseYears']))
           || (isModerator()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'degrees', 'centerId']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'degrees', 'centerId', 'courseYears', 'withdrawnAt', 'withdrawnByUid', 'withdrawnByName', 'withdrawalReason', 'restoredAt', 'restoredByUid', 'restoredByName', 'updatedAt'])
+            && (!(existing().status == 'active' && incoming().status == 'archived')
+              || (incoming().withdrawnAt == request.time && incoming().withdrawnByUid == request.auth.uid))
+            && (!(existing().status == 'archived' && incoming().status == 'active')
+              || (incoming().restoredAt == request.time && incoming().restoredByUid == request.auth.uid)))
         );
-      allow delete: if isValidId(subjectId) && (isOwner(existing().userId) || isModerator());
+      allow delete: if isValidId(subjectId) && isModerator();
+    }
+
+    // =========================================================================
+    // SUBJECT MODERATION AUDIT LOGS (MODERATOR-ONLY, IMMUTABLE)
+    // =========================================================================
+    match /subjectModerationLogs/{logId} {
+      allow get, list: if isModerator();
+      allow create: if isValidId(logId)
+        && isModerator()
+        && isValidSubjectModerationLog(incoming())
+        && incoming().id == logId
+        && incoming().moderatorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
 
     // =========================================================================
@@ -1001,7 +1100,7 @@ service cloud.firestore {
     // =========================================================================
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isModerator();
       allow create: if isValidId(reviewId)
         && isNotBanned()
         && isValidReview(incoming())
@@ -1009,7 +1108,8 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && incoming().status == 'active'
         && incoming().createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && getAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId)).data.status == 'active';
       allow update: if isValidId(reviewId)
         && isValidReview(incoming())
         && incoming().id == existing().id
@@ -1030,8 +1130,12 @@ service cloud.firestore {
     // NOTES & ATOMIC LIKES SUBCOLLECTION
     // =========================================================================
     match /notes/{noteId} {
-      allow get: if isValidId(noteId) && (existing().status == 'active' || isOwner(existing().userId) || isModerator());
-      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isBootstrappedModerator();
+      allow get: if isValidId(noteId) && (
+        isNotePubliclyReadable(existing())
+        || isOwner(existing().userId)
+        || isModerator()
+      );
+      allow list: if resource.data.status == 'active' || (isSignedIn() && resource.data.userId == request.auth.uid) || isModerator();
       allow create: if isValidId(noteId)
         && isNotBanned()
         && isValidNote(incoming())
@@ -1039,8 +1143,11 @@ service cloud.firestore {
         && incoming().userId == request.auth.uid
         && incoming().likesCount == 0
         && incoming().status == 'active'
+        && !('hiddenBySubjectIds' in incoming())
+        && !('statusBeforeSubjectWithdrawal' in incoming())
         && incoming().createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+        && existsAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+        && getAfter(/databases/$(database)/documents/subjects/$(incoming().subjectId)).data.status == 'active';
       allow update: if isValidId(noteId)
         && isValidNote(incoming())
         && incoming().id == existing().id
@@ -1049,22 +1156,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && (
           (isNotBanned()
+            && existing().status == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
             && incoming().likesCount == existing().likesCount + 1
             && existsAfter(/databases/$(database)/documents/notes/$(noteId)/likes/$(request.auth.uid)))
           ||
           (isNotBanned()
+            && existing().status == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
             && incoming().likesCount == existing().likesCount - 1
             && !existsAfter(/databases/$(database)/documents/notes/$(noteId)/likes/$(request.auth.uid)))
           ||
           (isOwner(existing().userId) && isNotBanned()
+            && existing().status == 'active'
             && incoming().likesCount == existing().likesCount
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'url']))
           ||
           (isModerator()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hiddenBySubjectIds', 'statusBeforeSubjectWithdrawal']))
         );
       allow delete: if isValidId(noteId) && (isOwner(existing().userId) || isModerator());
 
@@ -1084,13 +1194,13 @@ service cloud.firestore {
 
       match /chunks/{chunkId} {
         allow get: if isValidId(noteId) && isValidId(chunkId)
-          && (get(/databases/$(database)/documents/notes/$(noteId)).data.status == 'active'
+          && (isNotePubliclyReadable(get(/databases/$(database)/documents/notes/$(noteId)).data)
             || isOwner(existing().userId)
             || isModerator());
         allow list: if isValidId(noteId)
-          && (get(/databases/$(database)/documents/notes/$(noteId)).data.status == 'active'
+          && (isNotePubliclyReadable(get(/databases/$(database)/documents/notes/$(noteId)).data)
             || (isSignedIn() && resource.data.userId == request.auth.uid)
-            || isBootstrappedModerator());
+            || isModerator());
         allow create: if isValidId(noteId) && isValidId(chunkId)
           && isNotBanned()
           && isValidNoteChunk(incoming())
@@ -1499,11 +1609,11 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL SETTINGS (PUBLICATION FEES & HERMANDADES CONFIG)
+    // GLOBAL SETTINGS (PUBLICATION FEES, HERMANDADES & HIDDEN SUBJECTS CONFIG)
     // =========================================================================
     match /appSettings/{settingId} {
-      allow get: if isValidId(settingId) && settingId in ['publicationFees', 'hermandadesConfig'];
-      allow list: if isBootstrappedModerator();
+      allow get: if isValidId(settingId) && settingId in ['publicationFees', 'hermandadesConfig', 'hiddenSubjects'];
+      allow list: if isModerator();
       allow create, update: if isValidId(settingId)
         && isModerator()
         && incoming().id == settingId
@@ -1512,6 +1622,7 @@ service cloud.firestore {
         && (
           (settingId == 'publicationFees' && isValidPublicationFees(incoming()))
           || (settingId == 'hermandadesConfig' && isValidHermandadesConfig(incoming()))
+          || (settingId == 'hiddenSubjects' && isValidHiddenSubjectsConfig(incoming()))
         );
       allow delete: if false;
     }
