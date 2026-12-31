@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Info, Skull, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, ShieldAlert, X } from 'lucide-react';
 import type { ToastMessage } from '../types/unilife';
 
 interface ToastContainerProps {
@@ -10,21 +10,22 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   return (
     <div
       aria-live="polite"
+      aria-atomic="false"
       className="fixed top-[calc(4rem+env(safe-area-inset-top,0px))] inset-x-3 sm:inset-x-auto sm:top-20 sm:right-4 z-50 flex flex-col gap-2 sm:max-w-sm sm:w-full pointer-events-none"
     >
       {toasts.map((t) => {
         const tone =
           t.type === 'penalty'
-            ? 'bg-slate-950 text-white border border-rose-500/75 ring-1 ring-rose-500/35'
+            ? 'bg-slate-950 text-white border border-rose-500/75'
             : t.type === 'error'
-            ? 'bg-rose-600 text-white'
+            ? 'bg-[#BE123C] text-white border border-rose-400/30'
             : t.type === 'info'
-            ? 'bg-slate-900 text-white'
-            : 'bg-[#2563EB] text-white';
+            ? 'bg-slate-900 text-white border border-slate-700'
+            : 'bg-[#047857] text-white border border-emerald-400/30';
 
         const Icon =
           t.type === 'penalty'
-            ? Skull
+            ? ShieldAlert
             : t.type === 'error'
             ? AlertCircle
             : t.type === 'info'
@@ -34,11 +35,13 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-start justify-between gap-2 animate-fade-in ${tone}`}
+            role={t.type === 'error' || t.type === 'penalty' ? 'alert' : 'status'}
+            className={`pointer-events-auto px-4 py-3 rounded-[12px] shadow-[var(--shadow-elevated)] text-sm font-semibold flex items-center justify-between gap-2.5 animate-modal-enter ${tone}`}
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <Icon
-                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                aria-hidden="true"
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
                   t.type === 'penalty' ? 'text-rose-400' : ''
                 }`}
               />
@@ -47,10 +50,10 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             <button
               type="button"
               onClick={() => onDismiss(t.id)}
-              className="opacity-80 hover:opacity-100 shrink-0 min-w-[36px] min-h-[36px] -my-1.5 -mr-1.5 flex items-center justify-center cursor-pointer"
-              aria-label="Cerrar aviso"
+              className="opacity-85 hover:opacity-100 shrink-0 min-w-[44px] min-h-[44px] -my-2 -mr-2 rounded-[999px] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              aria-label="Cerrar notificación"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         );

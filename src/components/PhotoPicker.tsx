@@ -91,12 +91,25 @@ export function PhotoPicker({
     };
   }, [cameraOpen, facingMode, onNotify]);
 
+  const ALLOWED_IMAGE_MIMES = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'image/avif',
+  ]);
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      onNotify?.('Selecciona un archivo de imagen válido', 'error');
+    if (!ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase())) {
+      onNotify?.('Formato no permitido. Usa una foto JPG, PNG, WebP o AVIF.', 'error');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      onNotify?.('La imagen supera el límite de 10 MB.', 'error');
       return;
     }
     setProcessing(true);
@@ -152,14 +165,14 @@ export function PhotoPicker({
       <input
         ref={galleryInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
         onChange={handleFileSelected}
         className="hidden"
       />
       <input
         ref={nativeCameraInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
         capture={facingMode}
         onChange={handleFileSelected}
         className="hidden"
@@ -253,9 +266,18 @@ export function PhotoPicker({
           type="url"
           maxLength={500}
           value={value.startsWith('data:') ? '' : value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            if (!raw || /^https?:\/\//i.test(raw)) {
+              onChange(raw);
+            } else if (!/^[a-z]+:/i.test(raw)) {
+              onChange(raw);
+            } else {
+              onNotify?.('Solo se permiten enlaces seguros http:// o https://', 'error');
+            }
+          }}
           placeholder="https://..."
-          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
+          className="w-full min-h-[42px] rounded-[12px] border border-[var(--border-subtle)] px-3 py-2 text-xs"
         />
       )}
 

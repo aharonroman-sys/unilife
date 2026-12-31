@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
@@ -17,15 +17,8 @@ import { FiestasBusinessSection } from './components/FiestasBusinessSection';
 import { GuiaSection } from './components/GuiaSection';
 import { Header } from './components/Header';
 import { IosInstallBanner } from './components/IosInstallBanner';
-import {
-  ChildSafetyPage,
-  DeleteAccountPage,
-  PrivacyPolicyPage,
-  type LegalRoute,
-} from './components/LegalPages';
+import type { LegalRoute } from './components/LegalPages';
 import { MobileNav } from './components/MobileNav';
-import { ModerationSection } from './components/ModerationSection';
-import { NotFoundPage } from './components/NotFoundPage';
 import { PerfilSection } from './components/PerfilSection';
 import { PisosSection } from './components/PisosSection';
 import { PortadaSection } from './components/PortadaSection';
@@ -35,6 +28,24 @@ import { ReportModal } from './components/ReportModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrayectosSection } from './components/TrayectosSection';
 import { UniLifeLogo } from './components/UniLifeLogo';
+import { PageBootSkeleton } from './components/ui';
+
+// Lazy-loaded heavy routes (Moderation + Recharts, Legal pages, 404)
+const ModerationSection = lazy(() =>
+  import('./components/ModerationSection').then((m) => ({ default: m.ModerationSection }))
+);
+const NotFoundPage = lazy(() =>
+  import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('./components/LegalPages').then((m) => ({ default: m.PrivacyPolicyPage }))
+);
+const ChildSafetyPage = lazy(() =>
+  import('./components/LegalPages').then((m) => ({ default: m.ChildSafetyPage }))
+);
+const DeleteAccountPage = lazy(() =>
+  import('./components/LegalPages').then((m) => ({ default: m.DeleteAccountPage }))
+);
 import { auth, googleProvider, testConnection } from './lib/firebase';
 import {
   clearBiometricSessionState,
@@ -279,27 +290,20 @@ function UniLifeMainApp() {
       : null
   );
 
-  // Progressive Day / Night Theme clock + DOM CSS variable sync
+  // Sync light/dark theme attribute and design mode (Study vs Party) on <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-mode', focusMode);
+  }, [focusMode]);
+
   useEffect(() => {
     const syncTheme = () => {
       const next = computeProgressiveTheme(new Date(), manualThemeMode);
       setThemeTokens(next);
-      const root = document.documentElement;
-      root.setAttribute('data-theme', next.isDark ? 'dark' : 'light');
-      root.style.setProperty('--bg-page', next.bgPage);
-      root.style.setProperty('--bg-card', next.bgCard);
-      root.style.setProperty('--bg-subtle', next.bgSubtle);
-      root.style.setProperty('--bg-header', next.bgHeader);
-      root.style.setProperty('--border-subtle', next.borderSubtle);
-      root.style.setProperty('--text-primary', next.textPrimary);
-      root.style.setProperty('--text-secondary', next.textSecondary);
-      root.style.setProperty('--accent', next.accent);
-      root.style.setProperty('--accent-hover', next.accentHover);
-      root.style.setProperty('--card-shadow', next.cardShadow);
+      document.documentElement.setAttribute('data-theme', next.isDark ? 'dark' : 'light');
     };
 
     syncTheme();
-    const timer = window.setInterval(syncTheme, 30000);
+    const timer = window.setInterval(syncTheme, 60000);
     return () => window.clearInterval(timer);
   }, [manualThemeMode]);
 
@@ -310,6 +314,8 @@ function UniLifeMainApp() {
       window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
     };
   }, []);
+
+  const scrollPositionsRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     const syncFromUrl = () => {
@@ -326,6 +332,11 @@ function UniLifeMainApp() {
         setActiveTab(parsed.tab);
         if (parsed.focusTarget) {
           setFocusTarget({ ...parsed.focusTarget, nonce: Date.now() });
+        } else {
+          const savedY = scrollPositionsRef.current[parsed.tab] ?? 0;
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: savedY, behavior: 'auto' });
+          });
         }
       }
     };
@@ -1297,6 +1308,7 @@ function UniLifeMainApp() {
   }, [footerPoliciesOpen]);
 
   const handleNavigate = (tab: NavTab) => {
+    scrollPositionsRef.current[activeTab] = window.scrollY;
     const targetTab: NavTab =
       isBusinessUser &&
       tab !== 'pisos' &&
@@ -1312,11 +1324,12 @@ function UniLifeMainApp() {
     setLegalRoute(null);
     setNotFoundPath(null);
     setActiveTab(targetTab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleOpenTarget = useCallback(
     (target: Omit<DeepLinkFocusTarget, 'nonce'>) => {
+      scrollPositionsRef.current[activeTab] = window.scrollY;
       if (
         isBusinessUser &&
         target.tab !== 'pisos' &&
@@ -1416,48 +1429,40 @@ function UniLifeMainApp() {
         onOpenRegister={() => openAuthModal('register')}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3.5 sm:pt-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] md:pb-12">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] lg:pb-12">
         {legalRoute === '/privacidad' ? (
-          <PrivacyPolicyPage
-            onGoHome={() => navigateLegalRoute(null)}
-            onNavigateLegal={(route) => navigateLegalRoute(route)}
-          />
-        ) : legalRoute === '/seguridad-infantil' ? (
-          <ChildSafetyPage
-            onGoHome={() => navigateLegalRoute(null)}
-            onNavigateLegal={(route) => navigateLegalRoute(route)}
-          />
-        ) : legalRoute === '/eliminar-cuenta' ? (
-          <DeleteAccountPage
-            user={user}
-            onGoHome={() => navigateLegalRoute(null)}
-            onNavigateLegal={(route) => navigateLegalRoute(route)}
-            onNotify={notify}
-          />
-        ) : notFoundPath ? (
-          <NotFoundPage
-            pathname={notFoundPath}
-            isBusinessUser={isBusinessUser}
-            onNavigate={handleNavigate}
-          />
-        ) : !authReady || !coreCatalogLoaded ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="min-h-[55vh] flex flex-col items-center justify-center gap-3.5 text-center px-4"
-          >
-            <UniLifeLogo
-              isDark={themeTokens.isDark}
-              className="w-28 h-28 animate-pulse"
+          <Suspense fallback={<PageBootSkeleton />}>
+            <PrivacyPolicyPage
+              onGoHome={() => navigateLegalRoute(null)}
+              onNavigateLegal={(route) => navigateLegalRoute(route)}
             />
-            <div className="w-8 h-8 rounded-full border-3 border-blue-200 border-t-[#2563EB] animate-spin" />
-            <p className="text-sm font-semibold text-slate-700">
-              Cargando UniLife Algeciras…
-            </p>
-            <p className="text-xs text-slate-500">
-              Conectando con los datos en tiempo real del campus.
-            </p>
-          </div>
+          </Suspense>
+        ) : legalRoute === '/seguridad-infantil' ? (
+          <Suspense fallback={<PageBootSkeleton />}>
+            <ChildSafetyPage
+              onGoHome={() => navigateLegalRoute(null)}
+              onNavigateLegal={(route) => navigateLegalRoute(route)}
+            />
+          </Suspense>
+        ) : legalRoute === '/eliminar-cuenta' ? (
+          <Suspense fallback={<PageBootSkeleton />}>
+            <DeleteAccountPage
+              user={user}
+              onGoHome={() => navigateLegalRoute(null)}
+              onNavigateLegal={(route) => navigateLegalRoute(route)}
+              onNotify={notify}
+            />
+          </Suspense>
+        ) : notFoundPath ? (
+          <Suspense fallback={<PageBootSkeleton />}>
+            <NotFoundPage
+              pathname={notFoundPath}
+              isBusinessUser={isBusinessUser}
+              onNavigate={handleNavigate}
+            />
+          </Suspense>
+        ) : !authReady || !coreCatalogLoaded ? (
+          <PageBootSkeleton />
         ) : (
           <>
             <div className="animate-fade-in">
@@ -1620,6 +1625,15 @@ function UniLifeMainApp() {
               userProfile={userProfile}
               userPrivate={userPrivate}
               displayCredits={displayCredits}
+              rankPosition={(() => {
+                if (!user || isBusinessUser) return null;
+                const active = liveLeaderboard
+                  .filter((e) => e.status === 'active')
+                  .slice()
+                  .sort((a, b) => (Number(b.credits) || 0) - (Number(a.credits) || 0));
+                const idx = active.findIndex((e) => e.uid === user.uid);
+                return idx >= 0 ? idx + 1 : null;
+              })()}
               penaltiesCount={selfPenaltiesCount}
               favorites={favorites}
               onToggleFavorite={handleToggleFavorite}
@@ -1640,6 +1654,7 @@ function UniLifeMainApp() {
               noClassNotices={campusNotices}
               onOpenAuth={() => setAuthModalOpen(true)}
               onNavigate={handleNavigate}
+              onOpenLegal={(route) => navigateLegalRoute(route)}
               onOpenTarget={handleOpenTarget}
               onProfileSaved={() => {
                 if (user) refreshProfile(user);
@@ -1657,41 +1672,43 @@ function UniLifeMainApp() {
           )}
 
           {!isBusinessUser && activeTab === 'moderacion' && (
-            <ModerationSection
-              user={user}
-              isModerator={isModerator}
-              reports={reports}
-              suggestions={anonymousSuggestions}
-              collaborations={collaborations}
-              noClassNotices={campusNotices}
-              publicationFees={publicationFees}
-              paymentTransactions={paymentTransactions}
-              moderatorNotifications={moderatorNotifications}
-              fiestas={liveFiestas}
-              nightlifeEvents={liveNightlifeEvents}
-              users={allUsers}
-              leaderboard={liveLeaderboard}
-              housing={housing}
-              subjects={subjects}
-              reviews={reviews}
-              notes={notes}
-              tutors={tutors}
-              meetups={meetups}
-              spots={spots}
-              carpools={carpools}
-              onlineCount={onlineCount}
-              registeredOnlineCount={registeredOnlineCount}
-              guestOnlineCount={guestOnlineCount}
-              analyticsErrors={analyticsErrors}
-              hasSeedPreviewOnly={hasSeedPreviewOnly}
-              onNotify={notify}
-            />
+            <Suspense fallback={<PageBootSkeleton />}>
+              <ModerationSection
+                user={user}
+                isModerator={isModerator}
+                reports={reports}
+                suggestions={anonymousSuggestions}
+                collaborations={collaborations}
+                noClassNotices={campusNotices}
+                publicationFees={publicationFees}
+                paymentTransactions={paymentTransactions}
+                moderatorNotifications={moderatorNotifications}
+                fiestas={liveFiestas}
+                nightlifeEvents={liveNightlifeEvents}
+                users={allUsers}
+                leaderboard={liveLeaderboard}
+                housing={housing}
+                subjects={subjects}
+                reviews={reviews}
+                notes={notes}
+                tutors={tutors}
+                meetups={meetups}
+                spots={spots}
+                carpools={carpools}
+                onlineCount={onlineCount}
+                registeredOnlineCount={registeredOnlineCount}
+                guestOnlineCount={guestOnlineCount}
+                analyticsErrors={analyticsErrors}
+                hasSeedPreviewOnly={hasSeedPreviewOnly}
+                onNotify={notify}
+              />
+            </Suspense>
           )}
             </div>
           </>
         )}
 
-        <footer className="mt-10 pt-5 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-2.5 text-[11px] sm:text-xs text-slate-500">
+        <footer className="mt-10 pt-5 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
           <div className="inline-flex items-center gap-2">
             <UniLifeLogo
               isDark={themeTokens.isDark}
@@ -1707,11 +1724,11 @@ function UniLifeMainApp() {
               aria-expanded={footerPoliciesOpen}
               aria-controls="footer-policies-menu"
               aria-haspopup="true"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200/80 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600 hover:text-[#2563EB] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-[999px] border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] hover:text-[var(--accent)] font-semibold transition-colors duration-150 cursor-pointer"
             >
               <span>Políticas</span>
               <ChevronDown
-                className={`w-3 h-3 transition-transform duration-150 ${
+                className={`w-3.5 h-3.5 transition-transform duration-150 ${
                   footerPoliciesOpen ? 'rotate-180' : ''
                 }`}
                 aria-hidden="true"
@@ -1722,7 +1739,7 @@ function UniLifeMainApp() {
               <nav
                 id="footer-policies-menu"
                 aria-label="Políticas y enlaces legales"
-                className="theme-card absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-0 min-w-[180px] rounded-xl border border-slate-200/90 dark:border-slate-700/90 shadow-lg py-1.5 z-30 flex flex-col"
+                className="ds-card absolute bottom-full mb-2 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-0 min-w-[200px] rounded-[12px] border border-[var(--border-subtle)] shadow-[var(--shadow-elevated)] py-1.5 z-30 flex flex-col animate-modal-enter"
               >
                 <a
                   href="/privacidad"
@@ -1730,7 +1747,7 @@ function UniLifeMainApp() {
                     e.preventDefault();
                     navigateLegalRoute('/privacidad');
                   }}
-                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-[#2563EB] transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-4 flex items-center text-left text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--accent)] transition-colors whitespace-nowrap"
                 >
                   Política de Privacidad
                 </a>
@@ -1740,7 +1757,7 @@ function UniLifeMainApp() {
                     e.preventDefault();
                     navigateLegalRoute('/seguridad-infantil');
                   }}
-                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-[#2563EB] transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-4 flex items-center text-left text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--accent)] transition-colors whitespace-nowrap"
                 >
                   Seguridad infantil
                 </a>
@@ -1750,7 +1767,7 @@ function UniLifeMainApp() {
                     e.preventDefault();
                     navigateLegalRoute('/eliminar-cuenta');
                   }}
-                  className="px-3.5 py-2 text-left text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 hover:text-rose-600 transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-4 flex items-center text-left text-xs font-semibold text-[var(--color-error)] hover:bg-[var(--color-error-soft)] transition-colors whitespace-nowrap"
                 >
                   Eliminar cuenta
                 </a>
@@ -1765,6 +1782,9 @@ function UniLifeMainApp() {
         onNavigate={handleNavigate}
         isModerator={isModerator}
         isBusinessUser={isBusinessUser}
+        isDark={themeTokens.isDark}
+        onToggleTheme={handleToggleManualTheme}
+        pendingReportsCount={pendingReportsCount}
       />
 
       <IosInstallBanner />

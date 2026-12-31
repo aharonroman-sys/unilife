@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { applyApiSecurityHeaders, isLivePaymentEnvironment } from '../_lib/security.ts';
 
 interface ApiRequest extends IncomingMessage {
   body?: unknown;
@@ -36,9 +37,7 @@ function parseFirestoreNumber(field: Record<string, unknown> | undefined): numbe
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   try {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    applyApiSecurityHeaders(req, res, 'GET, OPTIONS');
 
     if (req.method === 'OPTIONS') {
       sendJson(res, 200, { success: true });
@@ -86,10 +85,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const stripeConfigured = /^(sk|rk)_(test|live)_[a-zA-Z0-9]+/.test(rawSecret);
     const rawPub = process.env.VITE_STRIPE_PUBLISHABLE_KEY?.trim() || '';
     const stripePublishableConfigured = /^pk_(test|live)_[a-zA-Z0-9]+$/.test(rawPub);
-    const environment: 'TEST' | 'PRODUCTION' =
-      /^(sk|rk)_live_/.test(rawSecret) || rawPub.startsWith('pk_live_')
-        ? 'PRODUCTION'
-        : 'TEST';
+    const environment: 'TEST' | 'PRODUCTION' = isLivePaymentEnvironment()
+      ? 'PRODUCTION'
+      : 'TEST';
 
     sendJson(res, 200, {
       success: true,
@@ -108,12 +106,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         precio_publicacion_fiesta: fiesta,
       },
     });
-  } catch (error: unknown) {
-    const errObj = error instanceof Error ? error : new Error(String(error));
+  } catch {
     sendJson(res, 500, {
       success: false,
-      error: errObj.message || 'Error consultando configuración de pagos',
-      stack: errObj.stack,
+      error: 'Error consultando configuración de pagos',
     });
   }
 }

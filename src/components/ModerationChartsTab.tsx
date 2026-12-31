@@ -135,22 +135,22 @@ const TOOLTIP_STYLE = {
 
 const ROLE_COLORS = {
   student: '#2563EB',
-  business: '#F59E0B',
-  moderator: '#10B981',
+  business: '#D97706',
+  moderator: '#047857',
 };
 
 const CONTENT_COLORS = {
   quedadas: '#2563EB',
-  fiestas: '#EC4899',
-  pisos: '#10B981',
-  guia: '#F59E0B',
+  fiestas: '#C81E5A',
+  pisos: '#047857',
+  guia: '#D97706',
 };
 
 const MOD_STATUS_COLORS = {
-  pendientes: '#F59E0B',
-  esperandoPago: '#8B5CF6',
-  aprobados: '#10B981',
-  rechazados: '#EF4444',
+  pendientes: '#D97706',
+  esperandoPago: '#7C3AED',
+  aprobados: '#047857',
+  rechazados: '#BE123C',
 };
 
 export function ModerationChartsTab({

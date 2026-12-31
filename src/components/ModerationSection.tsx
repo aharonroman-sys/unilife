@@ -684,8 +684,8 @@ export function ModerationSection({
         </button>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5 sm:mb-6">
+      {/* KPI Row — Aligned 4-column grid with Design System tokens */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5 sm:mb-6">
         {[
           { label: 'Reportes pendientes', value: pendingReports.length, highlight: pendingReports.length > 0 },
           { label: 'Notificaciones sin leer', value: unreadModNotificationsCount, highlight: unreadModNotificationsCount > 0 },
@@ -696,11 +696,11 @@ export function ModerationSection({
           { label: 'Asignaturas', value: subjects.filter((x) => !x.isSeedPreview).length, highlight: false },
           { label: 'Quedadas y Guía', value: meetups.filter((x) => !x.isSeedPreview).length + spots.filter((x) => !x.isSeedPreview && (x.status === 'active' || x.status === 'approved')).length, highlight: false },
         ].map((kpi) => (
-          <div key={kpi.label} className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4">
-            <p className="text-xs text-slate-500">{kpi.label}</p>
+          <div key={kpi.label} className="bg-[var(--bg-card)] rounded-[12px] border border-[var(--border-subtle)] p-4 flex flex-col justify-between">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">{kpi.label}</p>
             <p
-              className={`font-display text-xl sm:text-2xl font-extrabold tabular-nums mt-1 ${
-                kpi.highlight ? 'text-rose-600' : 'text-slate-900'
+              className={`ds-stat text-2xl sm:text-3xl tabular-nums mt-1.5 ${
+                kpi.highlight ? 'text-[var(--color-error)]' : 'text-[var(--text-primary)]'
               }`}
             >
               {kpi.value}

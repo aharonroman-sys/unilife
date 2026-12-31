@@ -1,6 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Building2, Clock, Flag, Map as MapIcon, MapPin, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
+import {
+  Award,
+  Building2,
+  Clock,
+  Coffee,
+  Flag,
+  Map as MapIcon,
+  MapPin,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { FacultyBadge } from './FacultyBadge';
 import { formatEur, GooglePayCheckoutModal } from './GooglePayCheckoutModal';
 import { GuiaRouteBanner } from './GuiaRouteBanner';
@@ -8,6 +24,15 @@ import { LocationPickerMap, type PickedLocation } from './LocationPickerMap';
 import { Modal } from './Modal';
 import { PhotoPicker } from './PhotoPicker';
 import { SpotsMap } from './SpotsMap';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  InputField,
+  SelectField,
+  TextareaField,
+} from './ui';
 import { BARRIOS, SPOT_CATEGORIES } from '../data/campusData';
 import { GOOGLE_MAPS_API_KEY, isValidCoordinates } from '../lib/maps';
 import {
@@ -40,6 +65,13 @@ interface GuiaSectionProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
+function normalizeSearch(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
 export function GuiaSection({
   spots,
   mySubmissions = [],
@@ -56,10 +88,12 @@ export function GuiaSection({
 }: GuiaSectionProps) {
   const [catFilter, setCatFilter] = useState<'Todas' | SpotCategory>('Todas');
   const [barrioFilter, setBarrioFilter] = useState('Todos');
+  const [search, setSearch] = useState('');
   const [showMap, setShowMap] = useState(false);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [detailSpot, setDetailSpot] = useState<LocalSpot | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const savedScrollYRef = useRef<number | null>(null);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState<SpotCategory>(SPOT_CATEGORIES[0]);
@@ -83,16 +117,44 @@ export function GuiaSection({
   const [editLocationValue, setEditLocationValue] = useState<PickedLocation | null>(null);
   const [savingLocation, setSavingLocation] = useState(false);
 
-  const filtered = useMemo(
-    () =>
-      spots.filter(
-        (s) =>
-          (s.status === 'active' || s.status === 'approved') &&
-          (catFilter === 'Todas' || s.category === catFilter) &&
-          (barrioFilter === 'Todos' || s.barrio === barrioFilter)
-      ),
-    [spots, catFilter, barrioFilter]
-  );
+  const hasActiveFilters =
+    catFilter !== 'Todas' || barrioFilter !== 'Todos' || search.trim().length > 0;
+
+  const clearFilters = () => {
+    setCatFilter('Todas');
+    setBarrioFilter('Todos');
+    setSearch('');
+  };
+
+  const filtered = useMemo(() => {
+    const q = normalizeSearch(search.trim());
+    return spots.filter((s) => {
+      if (s.status !== 'active' && s.status !== 'approved') return false;
+      if (catFilter !== 'Todas' && s.category !== catFilter) return false;
+      if (barrioFilter !== 'Todos' && s.barrio !== barrioFilter) return false;
+      if (q) {
+        const hay = normalizeSearch(
+          `${s.name} ${s.category} ${s.barrio} ${s.badge} ${s.description} ${s.locationName || ''}`
+        );
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [spots, catFilter, barrioFilter, search]);
+
+  const openDetail = (spot: LocalSpot) => {
+    savedScrollYRef.current = window.scrollY;
+    setDetailSpot(spot);
+  };
+
+  const closeDetail = () => {
+    setDetailSpot(null);
+    if (savedScrollYRef.current !== null) {
+      const y = savedScrollYRef.current;
+      savedScrollYRef.current = null;
+      window.requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+    }
+  };
 
   const resetFormFields = () => {
     setName('');
@@ -102,6 +164,25 @@ export function GuiaSection({
     setDescription('');
     setSchedule('');
     setConditions('');
+  };
+
+  const handleOpenAddModal = () => {
+    if (!user) {
+      onNotify('Inicia sesión para recomendar un sitio', 'info');
+      onRequireAuth();
+      return;
+    }
+    if (userProfile?.isBanned) {
+      onNotify('Tu cuenta está suspendida', 'error');
+      return;
+    }
+    setPendingDraftId(null);
+    setSpotLocation(null);
+    if (isBusinessUser) {
+      setBusinessEmail(userProfile?.businessEmail || user.email || '');
+      setBusinessPhone(userProfile?.businessPhone || '');
+    }
+    setModalOpen(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -145,7 +226,6 @@ export function GuiaSection({
       });
 
       if (isBusinessUser) {
-        // Keep form state & photo untouched while Google Pay is in progress!
         setPendingDraftId(createdOrUpdatedId);
         setCheckoutTarget({
           id: createdOrUpdatedId,
@@ -154,13 +234,13 @@ export function GuiaSection({
       } else {
         setModalOpen(false);
         resetFormFields();
-        onNotify('Sitio añadido a la guía de Algeciras');
+        onNotify('Sitio añadido a la guía de Algeciras (+10 pts UniLife)');
       }
     } catch {
       onNotify(
         isBusinessUser
-          ? 'No se pudo preparar el local para el pago. Tus datos siguen guardados.'
-          : 'Error al publicar recomendación',
+          ? 'No pudimos preparar el local para el pago. Tus datos siguen guardados.'
+          : 'No pudimos publicar tu recomendación. Revisa los datos e inténtalo de nuevo.',
         'error'
       );
     } finally {
@@ -204,9 +284,7 @@ export function GuiaSection({
   const handleFocusCard = (spotId: string) => {
     setHighlightedId(spotId);
     const el = document.getElementById(`spot-card-${spotId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     window.setTimeout(() => {
       setHighlightedId((curr) => (curr === spotId ? null : curr));
     }, 2400);
@@ -218,6 +296,7 @@ export function GuiaSection({
     if (target) {
       setCatFilter('Todas');
       setBarrioFilter('Todos');
+      setSearch('');
       setDetailSpot(target);
       window.setTimeout(() => handleFocusCard(target.id), 90);
     }
@@ -225,86 +304,71 @@ export function GuiaSection({
   }, [focusTarget, spots, onConsumeFocusTarget]);
 
   return (
-    <section aria-label="Guía estudiantil y bares en Algeciras">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
-        <div>
-          <p className="text-xs font-semibold text-[#2563EB] mb-1">
-            Sitios clave en Algeciras · Recomendado por estudiantes
+    <section aria-label="Guía estudiantil y bares en Algeciras" className="space-y-5">
+      {/* Header Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
+        <div className="space-y-1">
+          <p className="text-xs font-bold text-[var(--accent)]">
+            Algeciras · Recomendado por estudiantes
           </p>
-          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] tracking-tight">
             Guía Estudiantil y Bares
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-2xl">
-            Dónde comer barato entre clases, cafeterías con enchufes, copisterías y ocio.
+          <p className="text-sm text-[var(--text-secondary)] max-w-2xl">
+            Bares y tapas baratas, cafeterías con enchufes, copisterías y ocio nocturno.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!user) {
-              onNotify('Inicia sesión para recomendar un sitio', 'info');
-              onRequireAuth();
-              return;
-            }
-            if (userProfile?.isBanned) {
-              onNotify('Tu cuenta está suspendida', 'error');
-              return;
-            }
-            setPendingDraftId(null);
-            setSpotLocation(null);
-            if (isBusinessUser) {
-              setBusinessEmail(userProfile?.businessEmail || user.email || '');
-              setBusinessPhone(userProfile?.businessPhone || '');
-            }
-            setModalOpen(true);
-          }}
-          className="w-full sm:w-auto min-h-[44px] shrink-0 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+        <Button
+          variant="primary"
+          leftIcon={<Plus className="w-5 h-5" aria-hidden="true" />}
+          onClick={handleOpenAddModal}
+          className="w-full sm:w-auto shrink-0"
         >
-          <Plus className="w-4 h-4" />
-          <span>{isBusinessUser ? 'Publicar mi local' : 'Recomendar sitio'}</span>
-        </button>
+          {isBusinessUser ? 'Publicar mi local' : 'Recomendar sitio'}
+        </Button>
       </div>
 
+      {/* Business Own Submissions Status */}
       {isBusinessUser && mySubmissions.length > 0 && (
-        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-[#2563EB]" />
-              <span>Tus locales en Guía Estudiantil ({mySubmissions.length})</span>
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <Card padding="md" className="space-y-3">
+          <h2 className="font-display font-extrabold text-base text-[var(--text-primary)] flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-[var(--accent)]" aria-hidden="true" />
+            <span>Tus locales en Guía Estudiantil ({mySubmissions.length})</span>
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {mySubmissions.map((sub) => {
               const isUnpaid = sub.status === 'pendiente_pago';
               const isPublished = sub.status === 'approved' || sub.status === 'active';
               return (
                 <div
                   key={sub.id}
-                  className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-3"
+                  className="p-3.5 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] flex items-start justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-bold text-slate-900 truncate">{sub.name}</p>
-                    <p className="text-xs text-slate-500 truncate">
+                    <p className="text-sm font-bold text-[var(--text-primary)] truncate">
+                      {sub.name}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)] truncate">
                       {sub.category} · {sub.barrio} · {sub.price}
                       {typeof sub.paidAmountEur === 'number'
                         ? ` · Pagado ${formatEur(sub.paidAmountEur)}`
                         : ''}
                     </p>
                     {sub.status === 'rejected' && sub.rejectionReason && (
-                      <p className="text-xs text-rose-600 mt-1">
+                      <p className="text-xs font-semibold text-[var(--color-error)] mt-1">
                         Motivo: {sub.rejectionReason}
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                  <div className="flex flex-col items-end gap-2 shrink-0">
                     <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                      className={`px-2.5 py-1 rounded-[999px] text-xs font-bold ${
                         isPublished
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          ? 'bg-[var(--color-success-soft)] text-[var(--color-success)]'
                           : sub.status === 'rejected'
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          ? 'bg-[var(--color-error-soft)] text-[var(--color-error)]'
+                          : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                       }`}
                     >
                       {isPublished
@@ -313,226 +377,294 @@ export function GuiaSection({
                         ? 'Pendiente de pago'
                         : sub.status === 'rejected'
                         ? 'Rechazado'
-                        : 'Pendiente de revisión'}
+                        : 'En revisión'}
                     </span>
                     {isUnpaid && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        leftIcon={<Wallet className="w-4 h-4" aria-hidden="true" />}
                         onClick={() =>
                           setCheckoutTarget({
                             id: sub.id,
                             title: sub.name,
                           })
                         }
-                        className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <Wallet className="w-3 h-3" />
-                        <span>Pagar {formatEur(guiaFeeEur)}</span>
-                      </button>
+                        Pagar {formatEur(guiaFeeEur)}
+                      </Button>
                     )}
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </Card>
       )}
 
       <GuiaRouteBanner showMap={showMap} onToggleMap={() => setShowMap((prev) => !prev)} />
 
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4 sm:mb-5">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+      {/* Always-visible Search + Category Chips + Zone Select */}
+      <Card padding="sm" className="space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search
+              className="w-5 h-5 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar bar, cafetería, zona u oferta..."
+              aria-label="Buscar locales y bares"
+              className="w-full min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] pl-11 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Limpiar búsqueda"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              aria-label="Filtrar por zona"
+              value={barrioFilter}
+              onChange={(e) => setBarrioFilter(e.target.value)}
+              className="flex-1 md:flex-initial min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            >
+              <option value="Todos">Todas las zonas</option>
+              {BARRIOS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+
+            {GOOGLE_MAPS_API_KEY && (
+              <Button
+                variant={showMap ? 'primary' : 'secondary'}
+                size="md"
+                leftIcon={<MapIcon className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => setShowMap((prev) => !prev)}
+              >
+                {showMap ? 'Ocultar mapa' : 'Mapa'}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Categorías de guía"
+          className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        >
           {(['Todas', ...SPOT_CATEGORIES] as const).map((cat) => (
-            <button
+            <Chip
               key={cat}
-              type="button"
+              size="sm"
+              active={catFilter === cat}
               onClick={() => setCatFilter(cat)}
-              className={`shrink-0 min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap ${
-                catFilter === cat
-                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
             >
               {cat}
-            </button>
+            </Chip>
           ))}
         </div>
-
-        <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
-          <select
-            value={barrioFilter}
-            onChange={(e) => setBarrioFilter(e.target.value)}
-            className="flex-1 md:flex-initial min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shrink-0 focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-          >
-            <option value="Todos">Todas las zonas</option>
-            {BARRIOS.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-
-          {GOOGLE_MAPS_API_KEY && (
-            <button
-              type="button"
-              onClick={() => setShowMap((prev) => !prev)}
-              className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                showMap
-                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-              }`}
-            >
-              <MapIcon className="w-3.5 h-3.5" />
-              <span>{showMap ? 'Ocultar mapa' : 'Ver mapa'}</span>
-            </button>
-          )}
-        </div>
-      </div>
+      </Card>
 
       {showMap && GOOGLE_MAPS_API_KEY && <SpotsMap spots={filtered} onFocusCard={handleFocusCard} />}
 
+      {/* Spots Grid or Empty State */}
       {filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
-          <MapPin className="w-9 h-9 text-slate-300 mx-auto mb-2" />
-          <h3 className="font-bold text-slate-900">Todavía no hay sitios en esta zona</h3>
-          <p className="text-sm text-slate-500 mt-1">
-            Prueba otra categoría o añade el primer lugar recomendado del campus.
-          </p>
-        </div>
+        <EmptyState
+          icon={<MapPin className="w-6 h-6" />}
+          title={
+            hasActiveFilters
+              ? 'No encontramos locales con esos filtros'
+              : 'Todavía no hay sitios recomendados aquí'
+          }
+          description={
+            hasActiveFilters
+              ? 'Limpia los filtros para ver todos los bares, cafeterías y servicios de Algeciras.'
+              : 'Aquí aparecerán los bares, cafeterías con enchufes y ofertas locales para estudiantes UCA.'
+          }
+          actionLabel={
+            hasActiveFilters
+              ? 'Limpiar filtros'
+              : isBusinessUser
+              ? 'Publicar mi local'
+              : 'Recomendar el primer sitio'
+          }
+          onAction={hasActiveFilters ? clearFilters : handleOpenAddModal}
+          secondaryLabel={hasActiveFilters ? (isBusinessUser ? 'Publicar local' : 'Recomendar sitio') : undefined}
+          onSecondaryAction={hasActiveFilters ? handleOpenAddModal : undefined}
+        />
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-        {filtered.map((spot) => {
-          const canDelete = Boolean(
-            user && !spot.isSeedPreview && (spot.userId === user.uid || isModerator)
-          );
-          const canEditLocation = Boolean(
-            user && !spot.isSeedPreview && spot.userId === user.uid
-          );
-          const hasCoords = isValidCoordinates(spot.lat, spot.lng);
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          {filtered.map((spot) => {
+            const canDelete = Boolean(
+              user && !spot.isSeedPreview && (spot.userId === user.uid || isModerator)
+            );
+            const canEditLocation = Boolean(
+              user && !spot.isSeedPreview && spot.userId === user.uid
+            );
+            const hasCoords = isValidCoordinates(spot.lat, spot.lng);
 
-          return (
-            <article
-              id={`spot-card-${spot.id}`}
-              key={spot.id}
-              className={`bg-white rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all ${
-                highlightedId === spot.id
-                  ? 'border-[#2563EB] ring-2 ring-[#2563EB]/30 shadow-lg'
-                  : 'border-slate-200'
-              }`}
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-emerald-600">{spot.badge}</span>
-                    {spot.authorRole === 'business' && (
-                      <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-[#2563EB] text-[10px] font-bold">
-                        Local verificado
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-slate-700 font-mono">{spot.price}</span>
-                </div>
-
+            return (
+              <Card
+                as="article"
+                id={`spot-card-${spot.id}`}
+                key={spot.id}
+                padding="none"
+                highlighted={highlightedId === spot.id}
+                className="overflow-hidden flex flex-col justify-between"
+              >
                 <div>
+                  {/* 4:3 Protagonist Photo with reserved aspect ratio (zero CLS) */}
                   <button
                     type="button"
-                    onClick={() => setDetailSpot(spot)}
-                    className="text-left group cursor-pointer"
+                    onClick={() => openDetail(spot)}
+                    aria-label={`Ver ficha de ${spot.name}`}
+                    className="relative block w-full aspect-[4/3] bg-[var(--bg-subtle)] overflow-hidden cursor-pointer group"
                   >
-                    <h2 className="font-display font-bold text-lg text-slate-900 group-hover:text-[#2563EB] leading-snug transition-colors">
-                      {spot.name}
-                    </h2>
-                  </button>
-                  <p className="text-xs font-medium text-[#2563EB] mt-0.5 inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      {spot.category} · {spot.barrio}
+                    {spot.photo ? (
+                      <img
+                        src={spot.photo}
+                        alt={spot.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover transition-transform duration-250 group-hover:scale-[1.03]"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[var(--accent)] bg-[var(--accent-soft)]">
+                        <Coffee className="w-10 h-10 opacity-75" aria-hidden="true" />
+                        <span className="text-xs font-bold">{spot.category}</span>
+                      </div>
+                    )}
+
+                    {/* Offer Chip over photo */}
+                    <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-3 py-1 rounded-[999px] bg-[var(--bg-card)]/95 text-[var(--color-success)] text-xs font-extrabold shadow-[var(--shadow-card)] max-w-[72%] truncate">
+                      <Tag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{spot.badge}</span>
                     </span>
-                  </p>
-                </div>
 
-                {spot.locationName && (
-                  <p className="text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1 max-w-full">
-                    <MapPin className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                    <span className="truncate">{spot.locationName}</span>
-                  </p>
-                )}
+                    <span className="absolute top-3 right-3 px-2.5 py-1 rounded-[999px] bg-slate-950/80 text-white font-mono text-xs font-bold">
+                      {spot.price}
+                    </span>
+                  </button>
 
-                {spot.photo && (
-                  <img
-                    src={spot.photo}
-                    alt={spot.name}
-                    className="w-full h-36 object-cover rounded-xl border border-slate-100"
-                  />
-                )}
+                  {/* Card Body */}
+                  <div className="p-4 sm:p-5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <span className="text-[var(--accent)] truncate">{spot.category}</span>
+                      {spot.authorRole === 'business' && (
+                        <span className="px-2 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-bold shrink-0">
+                          Verificado
+                        </span>
+                      )}
+                    </div>
 
-                <p className="text-sm text-slate-600 leading-relaxed">{spot.description}</p>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => openDetail(spot)}
+                        className="text-left group cursor-pointer w-full"
+                      >
+                        <h2 className="font-display font-extrabold text-lg sm:text-xl text-[var(--text-primary)] group-hover:text-[var(--accent)] leading-snug transition-colors">
+                          {spot.name}
+                        </h2>
+                      </button>
+                      <p className="text-xs font-semibold text-[var(--text-secondary)] mt-1 inline-flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                        <span>{spot.barrio}</span>
+                        {spot.locationName ? (
+                          <span className="truncate">· {spot.locationName}</span>
+                        ) : null}
+                      </p>
+                    </div>
 
-                {(spot.schedule || spot.conditions) && (
-                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 px-3 py-2 text-xs text-slate-600 space-y-1">
+                    <p className="text-sm text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                      {spot.description}
+                    </p>
+
                     {spot.schedule && (
-                      <p className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                        <span>{spot.schedule}</span>
+                      <p className="text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                        <span className="truncate">{spot.schedule}</span>
                       </p>
                     )}
-                    {spot.conditions && (
-                      <p className="text-slate-500">{spot.conditions}</p>
-                    )}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-400">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="truncate">
-                    {spot.authorRole === 'business'
-                      ? spot.businessName || spot.author
-                      : `Por ${spot.author}`}
-                  </span>
-                  {spot.authorRole !== 'business' && (
-                    <FacultyBadge faculty={spot.authorFaculty} compact />
-                  )}
+                <div className="px-4 sm:px-5 pb-4 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    fullWidth
+                    onClick={() => openDetail(spot)}
+                  >
+                    Ver ficha, horario y ofertas
+                  </Button>
+
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate">
+                        {spot.authorRole === 'business'
+                          ? spot.businessName || spot.author
+                          : `Por ${spot.author}`}
+                      </span>
+                      {spot.authorRole !== 'business' && (
+                        <FacultyBadge faculty={spot.authorFaculty} compact />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canEditLocation && (
+                        <button
+                          type="button"
+                          onClick={() => openEditLocationModal(spot)}
+                          aria-label={hasCoords ? 'Editar ubicación' : 'Añadir ubicación'}
+                          className="min-h-[36px] px-2 rounded-[8px] text-xs font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mapa</span>
+                        </button>
+                      )}
+                      {user && !spot.isSeedPreview && (
+                        <button
+                          type="button"
+                          onClick={() => onReport('spots', spot.id, spot.name)}
+                          aria-label={`Reportar ${spot.name}`}
+                          className="min-h-[36px] px-2 rounded-[8px] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--color-error)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteContentItem('spots', spot.id);
+                            onNotify('Sitio eliminado', 'info');
+                          }}
+                          aria-label={`Eliminar ${spot.name}`}
+                          className="min-h-[36px] px-2 rounded-[8px] text-xs font-bold text-[var(--color-error)] hover:bg-[var(--color-error-soft)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {canEditLocation && (
-                    <button
-                      type="button"
-                      onClick={() => openEditLocationModal(spot)}
-                      className="text-[11px] font-semibold text-[#2563EB] hover:text-blue-800 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      {hasCoords ? 'Editar ubicación' : 'Añadir ubicación'}
-                    </button>
-                  )}
-                  {user && !spot.isSeedPreview && (
-                    <button
-                      type="button"
-                      onClick={() => onReport('spots', spot.id, spot.name)}
-                      className="text-[11px] font-medium text-slate-400 hover:text-rose-600 inline-flex items-center gap-1"
-                    >
-                      <Flag className="w-3 h-3" /> Reportar
-                    </button>
-                  )}
-                  {canDelete && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteContentItem('spots', spot.id);
-                        onNotify('Sitio eliminado', 'info');
-                      }}
-                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" /> Eliminar
-                    </button>
-                  )}
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
+              </Card>
+            );
+          })}
+        </div>
       )}
 
       {/* Add Spot Modal */}
@@ -546,71 +678,61 @@ export function GuiaSection({
         }}
         title={
           isBusinessUser
-            ? 'Publicar local en Guía Estudiantil (Empresario)'
+            ? 'Publicar local en Guía Estudiantil'
             : 'Recomendar sitio en Algeciras'
         }
       >
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3.5">
           {isBusinessUser && (
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex items-center justify-between gap-3">
+            <div className="p-3.5 rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs flex items-center justify-between gap-3">
               <div>
-                <p className="font-bold text-[#2563EB]">Tarifa de publicación en Guía Estudiantil</p>
-                <p className="text-slate-600 mt-0.5">
-                  Pago único mediante Google Pay / Google Wallet tras completar este formulario.
+                <p className="font-bold text-[var(--accent)]">
+                  Tarifa de publicación en Guía Estudiantil
+                </p>
+                <p className="text-[var(--text-secondary)] mt-0.5">
+                  Pago único seguro tras completar este formulario.
                 </p>
               </div>
-              <span className="shrink-0 font-display text-base font-extrabold text-slate-900 tabular-nums">
+              <span className="shrink-0 font-display text-lg font-extrabold text-[var(--text-primary)] tabular-nums">
                 {formatEur(guiaFeeEur)}
               </span>
             </div>
           )}
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Nombre del local o sitio
-            </label>
-            <input
-              required
-              minLength={2}
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Cafetería La Marina"
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-            />
-          </div>
+
+          <InputField
+            label="Nombre del local o sitio"
+            required
+            minLength={2}
+            maxLength={100}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ej. Cafetería La Marina"
+          />
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Categoría
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as SpotCategory)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              >
-                {SPOT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Zona / Barrio
-              </label>
-              <select
-                value={barrio}
-                onChange={(e) => setBarrio(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              >
-                {BARRIOS.map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <SelectField
+              label="Categoría"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as SpotCategory)}
+            >
+              {SPOT_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </SelectField>
+
+            <SelectField
+              label="Zona / Barrio"
+              value={barrio}
+              onChange={(e) => setBarrio(e.target.value)}
+            >
+              {BARRIOS.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </SelectField>
           </div>
 
           <LocationPickerMap
@@ -620,94 +742,65 @@ export function GuiaSection({
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Rango de precios
-              </label>
-              <select
-                value={price}
-                onChange={(e) => setPrice(e.target.value as '€' | '€€' | '€€€')}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-              >
-                <option value="€">€ (Muy económico)</option>
-                <option value="€€">€€ (Precio medio)</option>
-                <option value="€€€">€€€ (Especial)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Etiqueta destacada
-              </label>
-              <input
-                required
-                minLength={2}
-                maxLength={60}
-                value={badge}
-                onChange={(e) => setBadge(e.target.value)}
-                placeholder={isBusinessUser ? 'Ej. 10% dto. UCA' : 'Ej. Tapa gratis'}
-                className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-              />
-            </div>
+            <SelectField
+              label="Rango de precios"
+              value={price}
+              onChange={(e) => setPrice(e.target.value as '€' | '€€' | '€€€')}
+            >
+              <option value="€">€ (Muy económico)</option>
+              <option value="€€">€€ (Precio medio)</option>
+              <option value="€€€">€€€ (Especial)</option>
+            </SelectField>
+
+            <InputField
+              label="Oferta o etiqueta destacada"
+              required
+              minLength={2}
+              maxLength={60}
+              value={badge}
+              onChange={(e) => setBadge(e.target.value)}
+              placeholder={isBusinessUser ? 'Ej. 10% dto. UCA' : 'Ej. Tapa gratis'}
+            />
           </div>
 
           {isBusinessUser && (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Horario de apertura
-                  </label>
-                  <input
-                    maxLength={200}
-                    value={schedule}
-                    onChange={(e) => setSchedule(e.target.value)}
-                    placeholder="Ej. L-V 08:30-21:00"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Condiciones / Promo UCA
-                  </label>
-                  <input
-                    maxLength={400}
-                    value={conditions}
-                    onChange={(e) => setConditions(e.target.value)}
-                    placeholder="Ej. Enseñando carnet universitario"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                  />
-                </div>
+                <InputField
+                  label="Horario de apertura"
+                  maxLength={200}
+                  value={schedule}
+                  onChange={(e) => setSchedule(e.target.value)}
+                  placeholder="Ej. L-V 08:30-21:00"
+                />
+                <InputField
+                  label="Condiciones / Promo UCA"
+                  maxLength={400}
+                  value={conditions}
+                  onChange={(e) => setConditions(e.target.value)}
+                  placeholder="Ej. Enseñando carnet universitario"
+                />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Correo de contacto
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    maxLength={160}
-                    value={businessEmail}
-                    onChange={(e) => setBusinessEmail(e.target.value)}
-                    placeholder="contacto@negocio.com"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Teléfono / WhatsApp
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    minLength={6}
-                    maxLength={24}
-                    value={businessPhone}
-                    onChange={(e) => setBusinessPhone(e.target.value)}
-                    placeholder="600 123 456"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-                  />
-                </div>
+                <InputField
+                  label="Correo de contacto"
+                  type="email"
+                  required
+                  maxLength={160}
+                  value={businessEmail}
+                  onChange={(e) => setBusinessEmail(e.target.value)}
+                  placeholder="contacto@negocio.com"
+                />
+                <InputField
+                  label="Teléfono / WhatsApp"
+                  type="tel"
+                  required
+                  minLength={6}
+                  maxLength={24}
+                  value={businessPhone}
+                  onChange={(e) => setBusinessPhone(e.target.value)}
+                  placeholder="600 123 456"
+                />
               </div>
             </>
           )}
@@ -721,39 +814,33 @@ export function GuiaSection({
             onNotify={onNotify}
           />
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              {isBusinessUser ? 'Descripción del local y servicios' : '¿Por qué lo recomiendas?'}
-            </label>
-            <textarea
-              required
-              minLength={5}
-              maxLength={600}
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Buen café, precios baratos, enchufes..."
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm"
-            />
-          </div>
-          <button
+          <TextareaField
+            label={
+              isBusinessUser ? 'Descripción del local y servicios' : '¿Por qué lo recomiendas?'
+            }
+            required
+            minLength={5}
+            maxLength={600}
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Buen café, precios baratos, enchufes..."
+          />
+
+          <Button
             type="submit"
-            disabled={busy}
-            className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            variant="primary"
+            fullWidth
+            loading={busy}
+            loadingLabel={isBusinessUser ? 'Preparando pago...' : 'Publicando...'}
+            leftIcon={isBusinessUser ? <Wallet className="w-5 h-5" aria-hidden="true" /> : undefined}
           >
-            {isBusinessUser && <Wallet className="w-4 h-4" />}
-            <span>
-              {busy
-                ? isBusinessUser
-                  ? 'Preparando pago...'
-                  : 'Publicando...'
-                : isBusinessUser
-                ? guiaFeeEur > 0
-                  ? `Continuar al pago (${formatEur(guiaFeeEur)})`
-                  : 'Publicar gratis (0,00 €)'
-                : 'Publicar recomendación'}
-            </span>
-          </button>
+            {isBusinessUser
+              ? guiaFeeEur > 0
+                ? `Continuar al pago (${formatEur(guiaFeeEur)})`
+                : 'Publicar gratis (0,00 €)'
+              : 'Publicar recomendación'}
+          </Button>
         </form>
       </Modal>
 
@@ -765,9 +852,10 @@ export function GuiaSection({
         title="Ubicación del sitio"
       >
         <form onSubmit={handleSaveEditedLocation} className="p-4 sm:p-5 space-y-4">
-          <p className="text-xs text-slate-600">
+          <p className="text-sm text-[var(--text-secondary)]">
             Añade o ajusta la dirección exacta de{' '}
-            <strong>{editingLocationSpot?.name}</strong> para que aparezca en el mapa de la guía.
+            <strong className="text-[var(--text-primary)]">{editingLocationSpot?.name}</strong> para
+            que aparezca en el mapa de la guía.
           </p>
           <LocationPickerMap
             value={editLocationValue}
@@ -775,104 +863,129 @@ export function GuiaSection({
             onNotify={onNotify}
           />
           <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setEditingLocationSpot(null)}
-              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-            >
+            <Button variant="secondary" size="sm" onClick={() => setEditingLocationSpot(null)}>
               Cancelar
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              disabled={savingLocation}
-              className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              variant="primary"
+              size="sm"
+              loading={savingLocation}
+              loadingLabel="Guardando..."
             >
-              {savingLocation ? 'Guardando...' : 'Guardar ubicación'}
-            </button>
+              Guardar ubicación
+            </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Spot Detail Modal (Deep-Link / Click View) */}
+      {/* Spot Detail Modal (Ficha completa con horario, ubicación, ofertas y puntos) */}
       <Modal
         isOpen={Boolean(detailSpot)}
-        onClose={() => setDetailSpot(null)}
-        title={detailSpot?.name || 'Detalle del sitio'}
+        onClose={closeDetail}
+        title={detailSpot?.name || 'Ficha del sitio'}
         maxWidthClass="max-w-lg"
       >
         {detailSpot && (
           <div className="p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+            {/* 4:3 Photo */}
+            {detailSpot.photo && (
+              <div className="aspect-[4/3] w-full rounded-[12px] overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
+                <img
+                  src={detailSpot.photo}
+                  alt={detailSpot.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+
+            {/* Offer & Price Chips */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-2.5 py-1 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
-                  {detailSpot.badge}
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[999px] bg-[var(--color-success-soft)] text-[var(--color-success)] text-xs font-extrabold">
+                  <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{detailSpot.badge}</span>
                 </span>
                 {detailSpot.authorRole === 'business' && (
-                  <span className="px-2.5 py-1 rounded-md bg-blue-500/12 text-[#2563EB] font-bold">
+                  <span className="px-3 py-1 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-bold">
                     Local verificado
                   </span>
                 )}
               </div>
-              <span className="font-mono text-sm font-bold text-slate-800">{detailSpot.price}</span>
+              <span className="font-mono text-sm font-extrabold text-[var(--text-primary)] px-2.5 py-1 rounded-[999px] bg-[var(--bg-subtle)]">
+                {detailSpot.price}
+              </span>
             </div>
 
-            {detailSpot.photo && (
-              <img
-                src={detailSpot.photo}
-                alt={detailSpot.name}
-                className="w-full h-48 object-cover rounded-xl border border-slate-200"
-              />
+            {/* Structured info blocks: Ubicación, Horario, Ofertas, Puntos */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-3 space-y-1">
+                <p className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Ubicación</span>
+                </p>
+                <p className="text-sm font-bold text-[var(--text-primary)]">
+                  {detailSpot.barrio}
+                </p>
+                {detailSpot.locationName && (
+                  <p className="text-xs text-[var(--text-secondary)]">{detailSpot.locationName}</p>
+                )}
+              </div>
+
+              <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-3 space-y-1">
+                <p className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Horario</span>
+                </p>
+                <p className="text-sm font-bold text-[var(--text-primary)]">
+                  {detailSpot.schedule || 'Consultar en el local'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">{detailSpot.category}</p>
+              </div>
+            </div>
+
+            {detailSpot.conditions && (
+              <div className="rounded-[12px] bg-[var(--color-success-soft)] border border-[var(--color-success-border)] p-3.5 space-y-1">
+                <p className="text-xs font-bold text-[var(--color-success)] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>Oferta y condiciones</span>
+                </p>
+                <p className="text-sm text-[var(--text-primary)]">{detailSpot.conditions}</p>
+              </div>
             )}
 
-            <div className="space-y-1.5">
-              <p className="text-xs font-semibold text-[#2563EB] inline-flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  {detailSpot.category} · {detailSpot.barrio}
-                </span>
-              </p>
-              {detailSpot.locationName && (
-                <p className="text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
-                  Dirección: {detailSpot.locationName}
-                </p>
-              )}
-              {(detailSpot.schedule || detailSpot.conditions) && (
-                <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 space-y-1">
-                  {detailSpot.schedule && (
+            <div className="rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] p-3 flex items-center gap-2.5 text-xs font-semibold text-[var(--text-primary)]">
+              <Award className="w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              <span>
+                Los puntos por entradas confirmadas en eventos y fiestas se acreditan automáticamente en tu ranking UniLife.
+              </span>
+            </div>
+
+            <p className="text-sm text-[var(--text-primary)] leading-relaxed">
+              {detailSpot.description}
+            </p>
+
+            {detailSpot.authorRole === 'business' &&
+              (detailSpot.businessPhone || detailSpot.businessEmail) && (
+                <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-3 text-xs text-[var(--text-primary)] space-y-1">
+                  {detailSpot.businessPhone && (
                     <p>
-                      <strong>Horario:</strong> {detailSpot.schedule}
+                      <strong>Tel / WhatsApp:</strong> {detailSpot.businessPhone}
                     </p>
                   )}
-                  {detailSpot.conditions && (
+                  {detailSpot.businessEmail && (
                     <p>
-                      <strong>Condiciones:</strong> {detailSpot.conditions}
+                      <strong>Email:</strong> {detailSpot.businessEmail}
                     </p>
                   )}
                 </div>
               )}
-              {detailSpot.authorRole === 'business' &&
-                (detailSpot.businessPhone || detailSpot.businessEmail) && (
-                  <div className="text-xs text-slate-700 bg-blue-50/50 border border-blue-100 rounded-lg px-3 py-2 space-y-0.5">
-                    {detailSpot.businessPhone && (
-                      <p>
-                        <strong>Tel / WhatsApp:</strong> {detailSpot.businessPhone}
-                      </p>
-                    )}
-                    {detailSpot.businessEmail && (
-                      <p>
-                        <strong>Email:</strong> {detailSpot.businessEmail}
-                      </p>
-                    )}
-                  </div>
-                )}
-              <p className="text-sm text-slate-700 leading-relaxed pt-1">{detailSpot.description}</p>
-            </div>
 
-            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
+            <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
                 <span>
                   {detailSpot.authorRole === 'business' ? 'Publicado por ' : 'Recomendado por '}
-                  <strong className="text-slate-800">
+                  <strong className="text-[var(--text-primary)]">
                     {detailSpot.authorRole === 'business'
                       ? detailSpot.businessName || detailSpot.author
                       : detailSpot.author}
@@ -885,26 +998,22 @@ export function GuiaSection({
 
               <div className="flex items-center gap-2">
                 {user && !detailSpot.isSeedPreview && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<Flag className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => {
                       const target = detailSpot;
-                      setDetailSpot(null);
+                      closeDetail();
                       onReport('spots', target.id, target.name);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Flag className="w-3.5 h-3.5" />
-                    <span>Reportar</span>
-                  </button>
+                    Reportar
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setDetailSpot(null)}
-                  className="px-4 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                >
+                <Button variant="primary" size="sm" onClick={closeDetail}>
                   Cerrar
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -929,4 +1038,3 @@ export function GuiaSection({
     </section>
   );
 }
-

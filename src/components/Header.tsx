@@ -46,34 +46,33 @@ export function Header({
   registeredOnlineCount,
   guestOnlineCount,
   onOpenAuth,
-  onOpenRegister,
 }: HeaderProps) {
   const safeOnlineCount = Math.max(0, onlineCount);
   const breakdownSuffix =
     typeof registeredOnlineCount === 'number' && typeof guestOnlineCount === 'number'
       ? ` (${registeredOnlineCount} registrados · ${guestOnlineCount} invitados)`
       : '';
-  const onlineShortLabel =
-    safeOnlineCount === 1
+  const onlineFullLabel =
+    (safeOnlineCount === 1
       ? '1 persona conectada'
-      : `${safeOnlineCount} personas conectadas`;
-  const onlineFullLabel = onlineShortLabel + breakdownSuffix;
+      : `${safeOnlineCount} personas conectadas`) + breakdownSuffix;
+
   const navItems: { id: NavTab; label: string }[] = isBusinessUser
     ? [
         { id: 'pisos', label: 'Pisos' },
-        { id: 'guia', label: 'Guía Estudiantil' },
+        { id: 'guia', label: 'Guía' },
         { id: 'fiestas', label: 'Fiestas' },
         { id: 'perfil', label: 'Mi Cuenta' },
       ]
     : [
         { id: 'inicio', label: 'Inicio' },
-        { id: 'pisos', label: 'Pisos' },
-        { id: 'academia', label: 'Academia' },
-        { id: 'trayectos', label: 'Trayectos' },
-        { id: 'clases', label: 'Clases' },
         { id: 'quedadas', label: 'Quedadas' },
         { id: 'guia', label: 'Guía' },
-        { id: 'perfil', label: 'Mi Perfil' },
+        { id: 'pisos', label: 'Pisos' },
+        { id: 'trayectos', label: 'Trayectos' },
+        { id: 'academia', label: 'Academia' },
+        { id: 'clases', label: 'Clases' },
+        { id: 'perfil', label: 'Perfil' },
       ];
 
   if (isModerator) {
@@ -89,43 +88,39 @@ export function Header({
   const activityRank = getActivityRankInfo(displayCredits);
 
   return (
-    <header className="sticky top-0 z-40 theme-header backdrop-blur-md border-b safe-top">
-      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
-        {/* Adaptive high-contrast UniLife Algeciras logo */}
+    <header className="sticky top-0 z-40 theme-header backdrop-blur-md border-b border-[var(--border-subtle)] safe-top overflow-x-clip">
+      {/* Strictly constant height across all screens: 56px mobile / 64px desktop */}
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-4 min-w-0">
+        {/* Brand */}
         <button
           type="button"
           onClick={() => onNavigate(isBusinessUser ? 'pisos' : 'inicio')}
-          className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-lg cursor-pointer min-h-[40px]"
+          aria-label="Ir a Inicio de UniLife Algeciras"
+          className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-h-[44px] rounded-[12px] pr-0.5 sm:pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
         >
-          <UniLifeLogo
-            isDark={isDark}
-            className="w-10 h-10 sm:w-12 sm:h-12"
-          />
-          <span className="text-left leading-none sm:leading-tight">
-            <span
-              className="block font-display font-extrabold text-[13px] sm:text-base tracking-tight whitespace-nowrap"
-              style={{ color: 'var(--text-primary)' }}
-            >
+          <UniLifeLogo isDark={isDark} className="w-8 h-8 sm:w-10 sm:h-10 shrink-0" />
+          <span className="text-left leading-none">
+            <span className="block font-display font-extrabold text-[15px] sm:text-lg tracking-tight text-[var(--text-primary)] whitespace-nowrap">
               UniLife{' '}
-              <span
-                className="block sm:inline text-[10px] sm:text-base font-bold sm:font-extrabold"
-                style={{ color: 'var(--accent)' }}
-              >
+              <span className="hidden sm:inline" style={{ color: 'var(--accent)' }}>
                 Algeciras
               </span>
             </span>
             <span
-              className="hidden sm:block text-[10px] font-semibold tracking-wider uppercase"
-              style={{ color: 'var(--text-secondary)' }}
+              className="block sm:hidden text-[10px] font-extrabold tracking-tight"
+              style={{ color: 'var(--accent)' }}
             >
-              {isBusinessUser ? 'Empresas & Eventos' : 'Study · Party · Connect'}
+              Algeciras
+            </span>
+            <span className="hidden sm:block text-[11px] font-semibold text-[var(--text-secondary)]">
+              {isBusinessUser ? 'Empresas y Eventos' : 'Campus UCA'}
             </span>
           </span>
         </button>
 
-        {/* Desktop Nav */}
+        {/* Desktop Primary Navigation (lg+) */}
         <nav
-          className="hidden xl:flex items-center gap-3"
+          className="hidden lg:flex items-center gap-1"
           aria-label="Navegación principal"
         >
           {navItems.map((item) => {
@@ -134,183 +129,132 @@ export function Header({
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigate(item.id)}
-                className={`relative py-1.5 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded cursor-pointer ${
-                  active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
+                className={`relative min-h-[40px] px-2.5 xl:px-3 rounded-[999px] text-sm font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  active
+                    ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
                 }`}
-                style={active ? { color: 'var(--accent)' } : undefined}
               >
                 {item.label}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 right-0 -bottom-[1px] h-0.5"
-                    style={{ backgroundColor: 'var(--accent)' }}
-                  />
-                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Right Controls: Live Online Pill + Study/Party Toggle + Sun/Moon Theme + User */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
-          {/* Minimalist Real-Time Online Indicator (visible to all users and roles) */}
+        {/* Right Controls: Compact Mode Toggle + Theme (desktop) + Single Primary Action */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Desktop live online badge */}
           <div
             role="status"
             aria-live="polite"
             aria-label={onlineFullLabel}
             title={onlineFullLabel}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[30px] rounded-full border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 whitespace-nowrap shrink-0 tabular-nums"
+            className="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[999px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] tabular-nums"
           >
-            <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22c55e] opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
-            </span>
-            <span className="2xl:hidden">{safeOnlineCount} en línea</span>
-            <span className="hidden 2xl:inline">{onlineShortLabel}</span>
+            <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" aria-hidden="true" />
+            <span>{safeOnlineCount} en línea</span>
           </div>
 
-          {/* Dual Focus Toggle: Modo Study vs Modo Party (students/visitors only) */}
+          {/* Study / Party theme switcher (single layout, accent swap) */}
           {!isBusinessUser && (
             <div
               role="group"
-              aria-label="Enfoque de portada"
-              className="inline-flex p-0.5 rounded-xl border border-slate-200 bg-slate-50"
+              aria-label="Tema de la aplicación"
+              className="inline-flex p-0.5 rounded-[999px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)]"
             >
               <button
                 type="button"
+                aria-pressed={focusMode === 'study'}
                 onClick={() => {
                   onChangeFocusMode('study');
                   if (activeTab !== 'inicio') onNavigate('inicio');
                 }}
-                className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                className={`min-h-[36px] px-2 sm:px-3 rounded-[999px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
                   focusMode === 'study'
-                    ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[var(--accent-study-fill)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  <span className="hidden sm:inline">Modo </span>Study
-                </span>
+                <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Study</span>
               </button>
               <button
                 type="button"
+                aria-pressed={focusMode === 'party'}
                 onClick={() => {
                   onChangeFocusMode('party');
                   if (activeTab !== 'inicio') onNavigate('inicio');
                 }}
-                className={`px-2 sm:px-3 py-1.5 min-h-[34px] sm:min-h-0 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 sm:gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                className={`min-h-[36px] px-2 sm:px-3 rounded-[999px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
                   focusMode === 'party'
-                    ? 'bg-amber-500 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-[var(--accent-party-fill)] text-white'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <PartyPopper className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  <span className="hidden sm:inline">Modo </span>Party
-                </span>
+                <PartyPopper className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Party</span>
               </button>
             </div>
           )}
 
-          {/* Discrete Manual Day/Night Button */}
+          {/* Day / Night toggle (desktop; on mobile accessible from Más / Perfil) */}
           <button
             type="button"
             onClick={onToggleTheme}
-            title={`Tema: ${themeLabel}${themeMode !== 'auto' ? ' (fijado en esta sesión)' : ' (automático)'}`}
-            aria-label="Cambiar tema día o noche manualmente"
-            className="w-9 h-9 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            title={`Tema: ${themeLabel}${themeMode !== 'auto' ? ' (fijado)' : ' (automático)'}`}
+            aria-label={isDark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+            className="hidden sm:flex w-10 h-10 rounded-[999px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-card)] items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer"
             style={{ color: isDark ? '#FBBF24' : 'var(--text-secondary)' }}
           >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {isDark ? (
+              <Sun className="w-5 h-5" aria-hidden="true" />
+            ) : (
+              <Moon className="w-5 h-5" aria-hidden="true" />
+            )}
           </button>
 
+          {/* Single Primary Header Action */}
           {user ? (
             <button
               type="button"
               onClick={() => onNavigate('perfil')}
-              className="px-2 sm:px-2.5 py-1 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-left whitespace-nowrap shrink-0 transition-colors max-w-[116px] sm:max-w-[195px] inline-flex items-center gap-1.5 sm:gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
+              aria-label={`Ir a tu perfil (${displayName})`}
+              className="min-h-[44px] px-2 sm:px-2.5 rounded-[999px] border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-2 max-w-[140px] sm:max-w-[190px] transition-colors duration-150 cursor-pointer"
             >
-              {userProfile?.photo && (
+              {userProfile?.photo ? (
                 <img
                   src={userProfile.photo}
-                  alt={displayName}
-                  className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover shrink-0 border border-slate-200"
+                  alt=""
+                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-[var(--border-subtle)]"
                 />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="w-7 h-7 rounded-full ds-btn-primary text-white text-xs font-extrabold flex items-center justify-center shrink-0"
+                >
+                  {displayName.charAt(0).toUpperCase()}
+                </span>
               )}
-              <div className="min-w-0">
-                <span className="block text-[11px] sm:text-xs font-bold text-slate-900 truncate leading-tight">
+              <span className="hidden sm:block min-w-0 text-left">
+                <span className="block text-xs font-bold text-[var(--text-primary)] truncate leading-tight">
                   {displayName}
                 </span>
-                {isBusinessUser ? (
-                  <span className="hidden sm:block text-[10px] font-semibold truncate leading-tight text-amber-600">
-                    Empresario
-                  </span>
-                ) : (
-                  <span className={`hidden sm:block text-[10px] font-semibold truncate leading-tight ${activityRank.colorClass}`}>
-                    {activityRank.title} · {activityRank.credits} pts
-                  </span>
-                )}
-              </div>
+                <span className="block text-[11px] font-semibold text-[var(--text-secondary)] truncate leading-tight tabular-nums">
+                  {isBusinessUser ? 'Empresario' : `${activityRank.credits} pts`}
+                </span>
+              </span>
             </button>
           ) : (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenAuth}
-                className="px-2.5 sm:px-3 py-2 min-h-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
-              >
-                Entrar
-              </button>
-              <button
-                type="button"
-                onClick={onOpenRegister || onOpenAuth}
-                className="hidden sm:inline-flex items-center px-3.5 py-2 min-h-[38px] rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] cursor-pointer"
-              >
-                Registrarse
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Tablet secondary desktop nav strip (md..xl) */}
-      <nav
-        className="hidden md:flex xl:hidden items-center gap-4 px-4 sm:px-6 pb-2 overflow-x-auto no-scrollbar border-t border-slate-100"
-        aria-label="Navegación de secciones"
-      >
-        {navItems.map((item) => {
-          const active = activeTab === item.id;
-          return (
             <button
-              key={item.id}
               type="button"
-              onClick={() => onNavigate(item.id)}
-              className={`py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                active ? 'text-[#2563EB]' : 'text-slate-600 hover:text-slate-900'
-              }`}
-              style={active ? { color: 'var(--accent)' } : undefined}
+              onClick={onOpenAuth}
+              className="min-h-[44px] px-3 sm:px-4 rounded-[12px] ds-btn-primary text-white text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-all duration-150 active:scale-[0.98] cursor-pointer"
             >
-              {item.label}
+              Entrar
             </button>
-          );
-        })}
-      </nav>
-      {/* Mobile subtle live online strip (< sm) */}
-      <div className="flex sm:hidden items-center justify-center px-3 py-1 border-t border-slate-100">
-        <div
-          role="status"
-          aria-live="polite"
-          aria-label={onlineFullLabel}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 tabular-nums"
-        >
-          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#22c55e] opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22c55e]" />
-          </span>
-          <span>{onlineFullLabel}</span>
+          )}
         </div>
       </div>
     </header>

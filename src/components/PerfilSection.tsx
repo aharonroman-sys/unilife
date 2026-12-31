@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileText,
   GraduationCap,
   Heart,
   Home,
@@ -28,9 +29,12 @@ import {
   ThumbsUp,
   Trash2,
   TrendingUp,
+  Trophy,
   UserCheck,
+  Users,
   XCircle,
 } from 'lucide-react';
+import { Button, Card } from './ui';
 import {
   DEFAULT_AVATAR_CONFIG,
   FREE_AVATAR_GESTURE_IDS,
@@ -109,6 +113,7 @@ interface PerfilSectionProps {
   userPrivate: UserPrivateInfo | null;
   viewedProfileUserId?: string;
   displayCredits: number;
+  rankPosition?: number | null;
   penaltiesCount?: number;
   favorites: string[];
   onToggleFavorite: (itemKey: string) => void;
@@ -129,6 +134,7 @@ interface PerfilSectionProps {
   noClassNotices?: NoClassNotice[];
   onOpenAuth: () => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenLegal?: (route: '/privacidad' | '/seguridad-infantil' | '/eliminar-cuenta') => void;
   onOpenTarget?: (target: Omit<DeepLinkFocusTarget, 'nonce'>) => void;
   onProfileSaved: () => void;
   userAvatarConfig?: AvatarConfig;
@@ -144,6 +150,7 @@ export function PerfilSection({
   userPrivate,
   viewedProfileUserId,
   displayCredits,
+  rankPosition = null,
   penaltiesCount = 0,
   favorites,
   onToggleFavorite,
@@ -164,6 +171,7 @@ export function PerfilSection({
   noClassNotices = [],
   onOpenAuth,
   onNavigate,
+  onOpenLegal,
   onOpenTarget,
   onProfileSaved,
   userAvatarConfig,
@@ -319,13 +327,9 @@ export function PerfilSection({
           Inicia sesión con tu cuenta de Google para configurar tu tarjeta de hábitos, calcular tus
           notas, consultar tu reputación y gestionar tu calendario académico.
         </p>
-        <button
-          type="button"
-          onClick={onOpenAuth}
-          className="px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold transition-colors cursor-pointer"
-        >
+        <Button variant="primary" size="lg" onClick={onOpenAuth}>
           Entrar o registrarse
-        </button>
+        </Button>
       </section>
     );
   }
@@ -887,45 +891,170 @@ export function PerfilSection({
   );
 
   return (
-    <section aria-label="Mi Perfil Universitario">
-      {/* Profile Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-4 sm:mb-5">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <p className="text-xs font-semibold text-[#2563EB]">
-              Rol: {isModerator ? 'Moderador (Administrador)' : 'Cliente (Estudiante UCA)'}
-              {userProfile?.isBanned ? ' · Cuenta suspendida' : ''}
-            </p>
-            <RankBadge careerYearOverride={effectiveCareerYear} size="sm" />
-            <FacultyBadge faculty={userProfile?.faculty || faculty} compact />
+    <section aria-label="Mi Perfil Universitario" className="space-y-5">
+      {/* Protagonist Profile Hero Card: Avatar + Points + Ranking Position */}
+      <Card padding="lg" className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            {photo ? (
+              <img
+                src={photo}
+                alt={name || 'Avatar'}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] object-cover border-2 border-[var(--accent-border)] shrink-0"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] ds-btn-primary text-white font-display font-extrabold text-2xl sm:text-3xl flex items-center justify-center shrink-0"
+              >
+                {(name || user.displayName || 'U').trim().charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <RankBadge careerYearOverride={effectiveCareerYear} size="sm" />
+                <FacultyBadge faculty={userProfile?.faculty || faculty} compact />
+                {userProfile?.isBanned && (
+                  <span className="px-2 py-0.5 rounded-[999px] bg-[var(--color-error-soft)] text-[var(--color-error)] text-xs font-bold">
+                    Suspendida
+                  </span>
+                )}
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)] truncate">
+                {name || user.displayName || 'Mi Perfil'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] truncate">{user.email}</p>
+            </div>
           </div>
-          <h1 className="font-display text-xl sm:text-3xl font-extrabold text-slate-900">
-            Mi Perfil Universitario
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500">{user.email}</p>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isModerator && (
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<ShieldCheck className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => onNavigate('moderacion')}
+              >
+                Moderar
+              </Button>
+            )}
+            <Button
+              variant="danger"
+              size="sm"
+              leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
+              onClick={handleLogout}
+            >
+              Cerrar sesión
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isModerator && (
-            <button
-              type="button"
-              onClick={() => onNavigate('moderacion')}
-              className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              <span>Abrir Moderación</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Cerrar sesión</span>
-          </button>
+        {/* Protagonist Impact Figures: Puntos & Posición en Ranking */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-4 border-t border-[var(--border-subtle)]">
+          <div className="rounded-[12px] bg-[var(--accent-soft)] border border-[var(--accent-border)] p-3.5 sm:p-4">
+            <p className="text-xs font-bold text-[var(--accent)] inline-flex items-center gap-1.5">
+              <Award className="w-4 h-4" aria-hidden="true" />
+              <span>Puntos UniLife</span>
+            </p>
+            <p className="ds-stat text-2xl sm:text-3xl text-[var(--text-primary)] tabular-nums mt-1">
+              {displayCredits}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+              {activityRank.title}
+            </p>
+          </div>
+
+          <div className="rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-3.5 sm:p-4">
+            <p className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+              <Trophy className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>Ranking campus</span>
+            </p>
+            <p className="ds-stat text-2xl sm:text-3xl text-[var(--text-primary)] tabular-nums mt-1">
+              {rankPosition ? `#${rankPosition}` : '—'}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+              {totalContributions} aportaciones
+            </p>
+          </div>
+
+          <div className="col-span-2 sm:col-span-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] p-3.5 sm:p-4 flex sm:block items-center justify-between">
+            <p className="text-xs font-bold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>Actividad</span>
+            </p>
+            <p className="ds-stat text-xl sm:text-3xl text-[var(--text-primary)] tabular-nums sm:mt-1">
+              {joinedMeetups.length}{' '}
+              <span className="text-xs font-sans font-semibold text-[var(--text-secondary)]">
+                quedadas
+              </span>
+            </p>
+            <p className="hidden sm:block text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+              {myHousing.length} pisos · {favorites.length} favoritos
+            </p>
+          </div>
         </div>
-      </div>
+
+        {/* Grouped Quick-Access Shortcuts with Icons */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+          {[
+            {
+              label: 'Mis quedadas',
+              count: joinedMeetups.length,
+              icon: Users,
+              onClick: () => setActiveSubTab('actividad'),
+            },
+            {
+              label: 'Mis pisos',
+              count: myHousing.length,
+              icon: Home,
+              onClick: () => setActiveSubTab('actividad'),
+            },
+            {
+              label: 'Ajustes',
+              icon: Sliders,
+              onClick: () => setActiveSubTab('habitos'),
+            },
+            {
+              label: 'Seguridad',
+              icon: Lock,
+              onClick: () => {
+                setActiveSubTab('habitos');
+                window.setTimeout(() => {
+                  document
+                    .getElementById('account-security-section')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 80);
+              },
+            },
+            {
+              label: 'Políticas',
+              icon: FileText,
+              onClick: () =>
+                onOpenLegal ? onOpenLegal('/privacidad') : (window.location.href = '/privacidad'),
+            },
+          ].map((shortcut) => {
+            const Icon = shortcut.icon;
+            return (
+              <button
+                key={shortcut.label}
+                type="button"
+                onClick={shortcut.onClick}
+                className="min-h-[44px] px-3 py-2 rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:bg-[var(--bg-subtle)] text-xs font-bold text-[var(--text-primary)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <Icon className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                  <span className="truncate">{shortcut.label}</span>
+                </span>
+                {typeof shortcut.count === 'number' && shortcut.count > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-extrabold tabular-nums">
+                    {shortcut.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
 
       {!user.emailVerified && user.email && (
         <div className="mb-5 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">

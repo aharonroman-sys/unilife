@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -21,6 +21,8 @@ export function Modal({
   dismissible = true,
   dark = false,
 }: ModalProps) {
+  const titleId = useId();
+
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -43,8 +45,9 @@ export function Modal({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
       className={`fixed inset-0 z-50 ${
-        dark ? 'bg-[#090717]/80' : 'bg-slate-900/55'
+        dark ? 'bg-slate-950/80' : 'bg-slate-950/55'
       } backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in`}
       onClick={(e) => {
         if (dismissible && e.target === e.currentTarget) onClose();
@@ -53,34 +56,35 @@ export function Modal({
       <div
         className={`${
           dark
-            ? 'bg-[#130F26] border-[#31285C] text-white'
-            : 'bg-white border-slate-200 text-slate-900'
-        } w-full ${maxWidthClass} rounded-t-3xl sm:rounded-2xl border shadow-2xl max-h-[92dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden safe-bottom`}
+            ? 'bg-[#111827] border-[#243044] text-white'
+            : 'bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+        } w-full ${maxWidthClass} rounded-t-[16px] sm:rounded-[16px] border shadow-[var(--shadow-elevated)] max-h-[92dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden safe-bottom animate-modal-enter`}
       >
         <div
-          className={`px-4 py-3 sm:px-5 sm:py-3.5 border-b flex items-center justify-between gap-3 shrink-0 ${
-            dark ? 'border-white/10 bg-[#181233]' : 'border-slate-100'
+          className={`px-4 py-3 sm:px-5 sm:py-4 border-b flex items-center justify-between gap-3 shrink-0 ${
+            dark ? 'border-white/10 bg-[#182135]' : 'border-[var(--border-subtle)]'
           }`}
         >
-          <div
-            className={`font-display font-bold text-base sm:text-lg leading-snug min-w-0 truncate ${
-              dark ? 'text-white' : 'text-slate-900'
+          <h2
+            id={titleId}
+            className={`font-display font-extrabold text-lg sm:text-xl leading-tight min-w-0 truncate ${
+              dark ? 'text-white' : 'text-[var(--text-primary)]'
             }`}
           >
             {title}
-          </div>
+          </h2>
           {dismissible && (
             <button
               type="button"
               onClick={onClose}
-              className={`min-h-[44px] min-w-[44px] -mr-1.5 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+              className={`min-h-[44px] min-w-[44px] -mr-2 rounded-[999px] flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 dark
                   ? 'hover:bg-white/10 text-slate-300'
-                  : 'hover:bg-slate-100 text-slate-500'
+                  : 'hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
               }`}
-              aria-label="Cerrar"
+              aria-label="Cerrar ventana"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           )}
         </div>

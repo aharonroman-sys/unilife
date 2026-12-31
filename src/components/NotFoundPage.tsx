@@ -1,6 +1,6 @@
-import React from 'react';
 import { ArrowLeft, CalendarDays, Compass, Home, SearchX } from 'lucide-react';
 import type { NavTab } from '../types/unilife';
+import { Button, Card } from './ui';
 
 interface NotFoundPageProps {
   pathname: string;
@@ -16,74 +16,78 @@ export function NotFoundPage({
   return (
     <section
       aria-label="Página no encontrada"
-      className="max-w-xl mx-auto my-8 sm:my-14 theme-card rounded-3xl border border-slate-200 p-6 sm:p-10 text-center space-y-5 shadow-xs"
+      className="max-w-xl mx-auto my-8 sm:my-14"
     >
-      <div className="w-16 h-16 rounded-2xl bg-blue-500/10 text-[#2563EB] flex items-center justify-center mx-auto">
-        <SearchX className="w-8 h-8" />
-      </div>
-
-      <div className="space-y-2">
-        <p className="text-xs font-extrabold uppercase tracking-widest text-[#2563EB]">
-          Error 404
-        </p>
-        <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900">
-          Esta página no existe
-        </h1>
-        <p className="text-sm text-slate-600 leading-relaxed">
-          No hemos encontrado la dirección{' '}
-          <code className="font-mono text-xs bg-slate-100 text-slate-800 px-2 py-0.5 rounded-md break-all">
-            {pathname}
-          </code>{' '}
-          en UniLife Algeciras. Puede que el enlace haya cambiado o se haya escrito mal.
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-        <button
-          type="button"
-          onClick={() => onNavigate(isBusinessUser ? 'pisos' : 'inicio')}
-          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+      <Card padding="lg" className="text-center space-y-5">
+        <div
+          aria-hidden="true"
+          className="w-16 h-16 rounded-[999px] bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center mx-auto"
         >
-          <Home className="w-4 h-4" />
-          <span>{isBusinessUser ? 'Ir a Pisos' : 'Volver a Inicio'}</span>
-        </button>
+          <SearchX className="w-8 h-8" />
+        </div>
 
-        {!isBusinessUser && (
-          <>
-            <button
-              type="button"
-              onClick={() => onNavigate('pisos')}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Compass className="w-4 h-4" />
-              <span>Pisos</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('quedadas')}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <CalendarDays className="w-4 h-4" />
-              <span>Quedadas</span>
-            </button>
-          </>
-        )}
-      </div>
+        <div className="space-y-2">
+          <p className="text-xs font-extrabold uppercase tracking-widest text-[var(--accent)]">
+            Error 404
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)]">
+            Esta página no existe
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+            No hemos encontrado la dirección{' '}
+            <code className="font-mono text-xs bg-[var(--bg-subtle)] text-[var(--text-primary)] px-2 py-0.5 rounded-[8px] break-all">
+              {pathname}
+            </code>{' '}
+            en UniLife Algeciras. Puede que el enlace haya cambiado o esté mal escrito.
+          </p>
+        </div>
 
-      <button
-        type="button"
-        onClick={() => {
-          if (window.history.length > 1) {
-            window.history.back();
-          } else {
-            onNavigate(isBusinessUser ? 'pisos' : 'inicio');
-          }
-        }}
-        className="text-xs font-semibold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer pt-1"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        <span>Volver a la página anterior</span>
-      </button>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+          <Button
+            variant="primary"
+            leftIcon={<Home className="w-5 h-5" aria-hidden="true" />}
+            onClick={() => onNavigate(isBusinessUser ? 'pisos' : 'inicio')}
+          >
+            {isBusinessUser ? 'Ir a Pisos' : 'Volver a Inicio'}
+          </Button>
+
+          {!isBusinessUser && (
+            <>
+              <Button
+                variant="secondary"
+                leftIcon={<Compass className="w-5 h-5" aria-hidden="true" />}
+                onClick={() => onNavigate('pisos')}
+              >
+                Pisos
+              </Button>
+              <Button
+                variant="secondary"
+                leftIcon={<CalendarDays className="w-5 h-5" aria-hidden="true" />}
+                onClick={() => onNavigate('quedadas')}
+              >
+                Quedadas
+              </Button>
+            </>
+          )}
+        </div>
+
+        <div className="pt-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}
+            onClick={() => {
+              if (window.history.length > 1) {
+                window.history.back();
+              } else {
+                onNavigate(isBusinessUser ? 'pisos' : 'inicio');
+              }
+            }}
+          >
+            Volver a la página anterior
+          </Button>
+        </div>
+      </Card>
     </section>
   );
 }

@@ -52,6 +52,7 @@ import {
   createSubject,
   deleteContentItem,
   fetchChunkedNoteBlob,
+  getSafeExternalHref,
   toggleNoteLike,
 } from '../services/firestoreService';
 import type {
@@ -908,6 +909,14 @@ export function AcademiaSection({
         });
       } else {
         let finalUrl = noteUrl.trim();
+        if (finalUrl) {
+          const safeUrl = getSafeExternalHref(finalUrl);
+          if (!safeUrl) {
+            onNotify('El enlace debe empezar por https:// o http://', 'error');
+            return;
+          }
+          finalUrl = safeUrl;
+        }
         if (!finalUrl && notePhoto) {
           finalUrl = await uploadPhotoSmart('notes', user.uid, notePhoto);
         }
@@ -1466,9 +1475,9 @@ export function AcademiaSection({
                                   <Download className="w-3.5 h-3.5" />
                                   <span>Descargar</span>
                                 </a>
-                              ) : (
+                              ) : getSafeExternalHref(note.url) ? (
                                 <a
-                                  href={note.url}
+                                  href={getSafeExternalHref(note.url) || '#'}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl ${activeSubjectVisuals.buttonClass} text-white text-xs font-semibold transition-colors`}
@@ -1476,7 +1485,7 @@ export function AcademiaSection({
                                   <Download className="w-3.5 h-3.5" />
                                   <span>Abrir</span>
                                 </a>
-                              )}
+                              ) : null}
                             </div>
                           </article>
                         );
@@ -1657,76 +1666,24 @@ export function AcademiaSection({
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {/* 1. Carrera / Grado */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  1. Carrera / Grado
-                </label>
-                <select
-                  value={selectedDegree}
-                  onChange={(e) => {
-                    const nextDegree = e.target.value;
-                    setSelectedDegree(nextDegree);
-                    const nextMax =
-                      nextDegree === 'Todos'
-                        ? 5
-                        : OFFICIAL_ACADEMY_DEGREES.find((d) => d.value === nextDegree)?.maxCourse ??
-                          4;
-                    if (selectedCourse !== 'all' && selectedCourse > nextMax) {
-                      setSelectedCourse('all');
-                    }
-                  }}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                >
-                  <option value="Todos">Todas las carreras</option>
-                  {availableDegreeOptions.map((deg) => (
-                    <option key={deg.value} value={deg.value}>
-                      {deg.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 2. Curso */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  2. Curso
-                </label>
-                <select
-                  value={selectedCourse === 'all' ? 'all' : String(selectedCourse)}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setSelectedCourse(val === 'all' ? 'all' : Number(val));
-                  }}
-                  className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
-                >
-                  <option value="all">Todos los cursos</option>
-                  {availableCourseOptions.map((year) => (
-                    <option key={year} value={String(year)}>
-                      {year}º Curso
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 3. Buscador / Autocompletado */}
-              <div ref={searchBoxRef} className="relative sm:col-span-2 lg:col-span-1">
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  3. Buscar asignatura (autocompletado)
+            <div className="space-y-3">
+              {/* 1. Buscador primero (siempre visible con autocompletado) */}
+              <div ref={searchBoxRef} className="relative">
+                <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                  Buscar asignatura o grado
                 </label>
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <Search className="w-5 h-5 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
                   <input
-                    type="text"
+                    type="search"
                     value={search}
                     onFocus={() => setAutocompleteOpen(true)}
                     onChange={(e) => {
                       setSearch(e.target.value);
                       setAutocompleteOpen(true);
                     }}
-                    placeholder="Escribe 2-3 letras (ej. Termotecnia, Civil...)"
-                    className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-9 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]"
+                    placeholder="Escribe 2-3 letras (ej. Termotecnia, Civil, Farmacología...)"
+                    className="w-full min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] pl-11 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                   {search && (
                     <button
@@ -1736,15 +1693,15 @@ export function AcademiaSection({
                         setAutocompleteOpen(false);
                       }}
                       aria-label="Limpiar buscador"
-                      className="absolute right-2.5 top-2.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-4 h-4" aria-hidden="true" />
                     </button>
                   )}
                 </div>
 
                 {autocompleteOpen && autocompleteSuggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-64 overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl divide-y divide-slate-100">
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-64 overflow-y-auto rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-[var(--shadow-elevated)] divide-y divide-[var(--border-subtle)]">
                     {autocompleteSuggestions.map((subj) => {
                       const courseLabel = formatSubjectCoursesLabel(subj, selectedDegree);
                       return (
@@ -1756,18 +1713,18 @@ export function AcademiaSection({
                             setActiveSubjectId(subj.id);
                             setSubjectTab('reviews');
                           }}
-                          className="w-full text-left px-3.5 py-2.5 hover:bg-blue-50 dark:hover:bg-blue-500/15 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                          className="w-full min-h-[44px] text-left px-3.5 py-2.5 hover:bg-[var(--accent-soft)] transition-colors flex items-center justify-between gap-2 cursor-pointer"
                         >
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">
+                            <p className="text-sm font-bold text-[var(--text-primary)] truncate">
                               {subj.name}
                             </p>
-                            <p className="text-[11px] text-slate-500 truncate">
+                            <p className="text-xs text-[var(--text-secondary)] truncate">
                               {formatCompactDegrees(subj.degrees || [], selectedDegree)}
                             </p>
                           </div>
                           {courseLabel && (
-                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold shrink-0 tabular-nums">
+                            <span className="px-2 py-0.5 rounded-[999px] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-bold shrink-0 tabular-nums">
                               {courseLabel}
                             </span>
                           )}
@@ -1776,6 +1733,60 @@ export function AcademiaSection({
                     })}
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 2. Carrera / Grado */}
+                <div>
+                  <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                    Carrera / Grado
+                  </label>
+                  <select
+                    value={selectedDegree}
+                    onChange={(e) => {
+                      const nextDegree = e.target.value;
+                      setSelectedDegree(nextDegree);
+                      const nextMax =
+                        nextDegree === 'Todos'
+                          ? 5
+                          : OFFICIAL_ACADEMY_DEGREES.find((d) => d.value === nextDegree)?.maxCourse ??
+                            4;
+                      if (selectedCourse !== 'all' && selectedCourse > nextMax) {
+                        setSelectedCourse('all');
+                      }
+                    }}
+                    className="w-full min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  >
+                    <option value="Todos">Todas las carreras</option>
+                    {availableDegreeOptions.map((deg) => (
+                      <option key={deg.value} value={deg.value}>
+                        {deg.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 3. Curso */}
+                <div>
+                  <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                    Curso
+                  </label>
+                  <select
+                    value={selectedCourse === 'all' ? 'all' : String(selectedCourse)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedCourse(val === 'all' ? 'all' : Number(val));
+                    }}
+                    className="w-full min-h-[44px] rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  >
+                    <option value="all">Todos los cursos</option>
+                    {availableCourseOptions.map((year) => (
+                      <option key={year} value={String(year)}>
+                        {year}º Curso
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
           </div>
@@ -2151,8 +2162,34 @@ export function AcademiaSection({
             </label>
             <input
               type="file"
-              accept=".pdf,.doc,.docx,application/pdf"
-              onChange={(e) => setNoteFile(e.target.files?.[0] || null)}
+              accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              onChange={(e) => {
+                const f = e.target.files?.[0] || null;
+                if (!f) {
+                  setNoteFile(null);
+                  return;
+                }
+                const allowedExt = /\.(pdf|docx?)$/i.test(f.name);
+                const allowedMime = [
+                  'application/pdf',
+                  'application/msword',
+                  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                  '',
+                ].includes(f.type);
+                if (!allowedExt || !allowedMime) {
+                  e.target.value = '';
+                  setNoteFile(null);
+                  onNotify('Tipo de archivo no permitido. Solo se aceptan PDF, DOC o DOCX.', 'error');
+                  return;
+                }
+                if (f.size > 8 * 1024 * 1024) {
+                  e.target.value = '';
+                  setNoteFile(null);
+                  onNotify('El documento supera el tamaño máximo permitido (8 MB).', 'error');
+                  return;
+                }
+                setNoteFile(f);
+              }}
               className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#2563EB]"
             />
             {noteFile && (
@@ -2283,9 +2320,9 @@ export function AcademiaSection({
                     <Download className="w-4 h-4" />
                     <span>Descargar archivo</span>
                   </a>
-                ) : (
+                ) : getSafeExternalHref(previewNote.url) ? (
                   <a
-                    href={previewNote.url}
+                    href={getSafeExternalHref(previewNote.url) || '#'}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2"
@@ -2293,7 +2330,7 @@ export function AcademiaSection({
                     <Download className="w-4 h-4" />
                     <span>Abrir enlace de apuntes</span>
                   </a>
-                )}
+                ) : null}
               </div>
             )}
           </div>
