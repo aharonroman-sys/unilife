@@ -88,6 +88,7 @@ import {
   subscribeCarpoolPassengers,
   subscribeCollaborations,
   subscribeFiestasUniversitarias,
+  subscribeHiddenSubjectIds,
   subscribeLeaderboard,
   subscribeMeetupAttendees,
   subscribeModeratorNotifications,
@@ -354,6 +355,7 @@ function UniLifeMainApp() {
   const [liveHousing, setLiveHousing] = useState<HousingListing[]>([]);
   const [myLiveHousing, setMyLiveHousing] = useState<HousingListing[]>([]);
   const [liveSubjects, setLiveSubjects] = useState<Subject[]>([]);
+  const [hiddenOfficialSubjectIds, setHiddenOfficialSubjectIds] = useState<string[]>([]);
   const [liveReviews, setLiveReviews] = useState<SubjectReview[]>([]);
   const [liveNotes, setLiveNotes] = useState<StudyNote[]>([]);
   const [liveTutors, setLiveTutors] = useState<TutorOffer[]>([]);
@@ -563,6 +565,7 @@ function UniLifeMainApp() {
       subscribeLeaderboard(isModerator, setLiveLeaderboard),
       subscribeCampusNotices(isModerator, setCampusNotices),
       subscribePublicationFees(setPublicationFees),
+      subscribeHiddenSubjectIds(setHiddenOfficialSubjectIds),
     ];
 
     if (user && isModerator) {
@@ -821,7 +824,10 @@ function UniLifeMainApp() {
   );
   const hasSeedPreviewOnly = false;
   const housing = liveHousing;
-  const subjects = useMemo(() => mergeWithOfficialCatalog(liveSubjects), [liveSubjects]);
+  const subjects = useMemo(
+    () => mergeWithOfficialCatalog(liveSubjects, hiddenOfficialSubjectIds),
+    [liveSubjects, hiddenOfficialSubjectIds]
+  );
   const reviews = liveReviews;
   const notes = liveNotes;
   const tutors = liveTutors;

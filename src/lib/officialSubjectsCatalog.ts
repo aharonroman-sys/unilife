@@ -628,27 +628,52 @@ export function normalizeCatalogText(raw?: string | null): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+export function isOfficialCatalogSubjectId(subjectId?: string | null): boolean {
+  if (!subjectId) return false;
+  return OFFICIAL_BY_ID.has(subjectId);
+}
+
 /**
  * Merges live Firestore subjects with the full official Campus Bahía de Algeciras catalog:
- * - Official subjects are ALWAYS available (never truncated to the old 39-subject list).
+ * - Official subjects are available unless explicitly hidden/withdrawn by a moderator
+ *   (tracked via /appSettings/hiddenSubjects for non-moderators and status === 'archived'
+ *   on live Firestore documents for moderators).
  * - Legacy pre-catalog IDs (e.g., old 'der-4' or 'ets-19') are folded into their official
  *   equivalents instead of producing duplicate cards, while preserving every linked review/note.
  * - Custom user-added subjects (created via "+ Añadir asignatura") are preserved cleanly.
  */
-export function mergeWithOfficialCatalog(liveSubjects: Subject[]): Subject[] {
+export function mergeWithOfficialCatalog(
+  liveSubjects: Subject[],
+  hiddenOfficialIds: string[] = []
+): Subject[] {
   const liveById = new Map(liveSubjects.map((s) => [s.id, s]));
+  const hiddenSet = new Set(hiddenOfficialIds);
 
-  const mergedOfficial: Subject[] = OFFICIAL_SUBJECTS.map((official) => {
+  const mergedOfficial: Subject[] = [];
+  for (const official of OFFICIAL_SUBJECTS) {
     const liveMatch = liveById.get(official.id);
-    if (!liveMatch) return official;
-    return {
-      ...official,
-      userId: liveMatch.userId || official.userId,
-      status: liveMatch.status || 'active',
-      createdAt: liveMatch.createdAt,
-      isSeedPreview: false,
-    };
-  });
+    if (liveMatch) {
+      mergedOfficial.push({
+        ...official,
+        ...liveMatch,
+        courseYears:
+          Array.isArray(liveMatch.courseYears) && liveMatch.courseYears.length > 0
+            ? liveMatch.courseYears
+            : official.courseYears,
+        courseByDegree: official.courseByDegree,
+        legacyIds: official.legacyIds,
+        userId: liveMatch.userId || official.userId,
+        status: liveMatch.status || 'active',
+        isSeedPreview: false,
+      });
+      continue;
+    }
+    if (hiddenSet.has(official.id)) {
+      // Withdrawn or deleted by moderator — never re-inject for students/visitors
+      continue;
+    }
+    mergedOfficial.push(official);
+  }
 
   const customLive: Subject[] = [];
   for (const live of liveSubjects) {
@@ -691,6 +716,45 @@ export function matchesSubjectId(subject: Subject, candidateSubjectId?: string |
   if (!candidateSubjectId) return false;
   if (subject.id === candidateSubjectId) return true;
   return Boolean(subject.legacyIds && subject.legacyIds.includes(candidateSubjectId));
+}
+
+export function noteMatchesSubject(
+  note: { subjectId?: string | null; subjectIds?: string[] },
+  subject: Subject
+): boolean {
+  if (matchesSubjectId(subject, note.subjectId)) return true;
+  if (Array.isArray(note.subjectIds) && note.subjectIds.length > 0) {
+    return note.subjectIds.some((id) => matchesSubjectId(subject, id));
+  }
+  return false;
+}
+
+export function getNoteActiveSubjects(
+  note: { subjectId?: string | null; subjectIds?: string[] },
+  subjects: Subject[],
+  excludeSubjectId?: string
+): Subject[] {
+  return subjects.filter(
+    (s) =>
+      s.status === 'active' &&
+      s.id !== excludeSubjectId &&
+      noteMatchesSubject(note, s)
+  );
+}
+
+export function isNoteLinkedToActiveSubject(
+  note: { subjectId?: string | null; subjectIds?: string[] },
+  subjects: Subject[]
+): boolean {
+  return getNoteActiveSubjects(note, subjects).length > 0;
+}
+
+export function isReviewLinkedToActiveSubject(
+  review: { subjectId?: string | null },
+  subjects: Subject[]
+): boolean {
+  if (!review.subjectId) return false;
+  return subjects.some((s) => s.status === 'active' && matchesSubjectId(s, review.subjectId));
 }
 
 export function findSubjectByIdOrLegacy(

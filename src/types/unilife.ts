@@ -156,12 +156,39 @@ export interface Subject {
   degrees: string[];
   name: string;
   userId: string;
+  createdByName?: string;
   status: 'active' | 'archived';
   courseYears?: number[];
   courseByDegree?: Record<string, number>;
   legacyIds?: string[];
+  withdrawnAt?: unknown;
+  withdrawnByUid?: string;
+  withdrawnByName?: string;
+  withdrawalReason?: string;
+  restoredAt?: unknown;
+  restoredByUid?: string;
+  restoredByName?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
   isSeedPreview?: boolean;
+}
+
+export type SubjectModerationAction = 'withdraw' | 'restore' | 'delete';
+
+export interface SubjectModerationLog {
+  id: string;
+  subjectId: string;
+  subjectName: string;
+  centerId: CenterId;
+  degrees?: string[];
+  courseLabel?: string;
+  action: SubjectModerationAction;
+  moderatorUid: string;
+  moderatorName: string;
+  moderatorEmail?: string;
+  reason?: string;
+  affectedNotesCount: number;
+  createdAt?: unknown;
 }
 
 export interface SubjectReview {
@@ -189,6 +216,7 @@ export type NoteType = 'Apuntes' | 'Resumen' | 'Exámenes resueltos';
 export interface StudyNote {
   id: string;
   subjectId: string;
+  subjectIds?: string[];
   degrees?: string[];
   title: string;
   type: NoteType;
@@ -199,6 +227,8 @@ export interface StudyNote {
   likesCount: number;
   date: string;
   status: 'active' | 'flagged' | 'archived';
+  hiddenBySubjectIds?: string[];
+  statusBeforeSubjectWithdrawal?: 'active' | 'flagged' | 'archived';
   createdAt?: unknown;
   isSeedPreview?: boolean;
 }
