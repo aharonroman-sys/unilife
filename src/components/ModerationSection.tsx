@@ -137,6 +137,7 @@ interface ModerationSectionProps {
   moderatorNotifications?: ModeratorNotification[];
   fiestas?: FiestaUniversitaria[];
   nightlifeEvents?: NightlifeEvent[];
+  pendingHermandadesCount?: number;
   users: UserProfile[];
   leaderboard: LeaderboardEntry[];
   housing: HousingListing[];
@@ -206,6 +207,7 @@ export function ModerationSection({
   moderatorNotifications = [],
   fiestas = [],
   nightlifeEvents = [],
+  pendingHermandadesCount = 0,
   users,
   leaderboard,
   housing,
@@ -1149,7 +1151,15 @@ export function ModerationSection({
                 badge: unreadModNotificationsCount,
               },
               { id: 'reports', label: `Reportes (${pendingReports.length})` },
-              ...(isModerator ? [{ id: 'hermandades' as ModTab, label: 'Hermandades' }] : []),
+              ...(isModerator
+                ? [
+                    {
+                      id: 'hermandades' as ModTab,
+                      label: 'Hermandades',
+                      badge: pendingHermandadesCount,
+                    },
+                  ]
+                : []),
               ...(isModerator ? [{ id: 'charts' as ModTab, label: 'Gráficas' }] : []),
               ...(isModerator ? [{ id: 'polls' as ModTab, label: 'Encuestas' }] : []),
               ...(isModerator
@@ -2386,6 +2396,8 @@ export function ModerationSection({
                     ? 'Pisos'
                     : notif.section === 'guia'
                     ? 'Guía'
+                    : notif.section === 'hermandades'
+                    ? 'Hermandades'
                     : 'Fiestas';
                 const badgeClass =
                   notif.type === 'publication_paid'
@@ -2436,14 +2448,24 @@ export function ModerationSection({
                       <button
                         type="button"
                         onClick={() => {
-                          setTab(notif.section === 'fiestas' ? 'fiestas' : 'business-requests');
+                          setTab(
+                            notif.section === 'fiestas'
+                              ? 'fiestas'
+                              : notif.section === 'hermandades'
+                              ? 'hermandades'
+                              : 'business-requests'
+                          );
                           if (!notif.read) {
                             void markModeratorNotificationRead(notif.id, true).catch(() => undefined);
                           }
                         }}
                         className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                       >
-                        {notif.section === 'fiestas' ? 'Ver en Fiestas' : 'Ver en Solicitudes'}
+                        {notif.section === 'fiestas'
+                          ? 'Ver en Fiestas'
+                          : notif.section === 'hermandades'
+                          ? 'Ver en Hermandades'
+                          : 'Ver en Solicitudes'}
                       </button>
                       {!notif.read && (
                         <button

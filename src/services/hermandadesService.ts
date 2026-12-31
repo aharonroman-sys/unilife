@@ -333,6 +333,7 @@ export async function createHermandadRequest(payload: {
     hermandadDoc.selectionDetails = cleanSelDetails;
   }
 
+  const notifId = `mnotif-herm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const batch = writeBatch(db);
   batch.set(doc(db, 'hermandades', id), hermandadDoc);
   batch.set(doc(db, 'hermandadNames', slug), {
@@ -351,8 +352,34 @@ export async function createHermandadRequest(payload: {
     joinedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+  batch.set(doc(db, 'moderatorNotifications', notifId), {
+    id: notifId,
+    type: 'publication_request',
+    section: 'hermandades',
+    targetId: id,
+    targetTitle: cleanName,
+    actorUid: payload.creatorUid,
+    businessName: cleanCreatorName,
+    targetStatus: 'pendiente_revision',
+    message: `Nueva solicitud de hermandad: «${cleanName}» creada por ${cleanCreatorName} (${Math.max(0, Math.round(payload.creatorPoints))} pts).`,
+    read: false,
+    createdAt: serverTimestamp(),
+  });
 
-  await batch.commit();
+  try {
+    await batch.commit();
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code.includes('permission-denied')) {
+      throw new Error(
+        'Firestore rechazó la solicitud por permisos. Comprueba que tu cuenta esté verificada, que tengas los puntos mínimos guardados y que las reglas actualizadas de firestore.rules estén publicadas en Firebase Console.'
+      );
+    }
+    throw err;
+  }
   return id;
 }
 

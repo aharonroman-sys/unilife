@@ -289,7 +289,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'type', 'section', 'targetId', 'targetTitle', 'actorUid', 'businessName', 'amountEur', 'targetStatus', 'message', 'read', 'readAt', 'createdAt'])
         && isValidId(data.id)
         && data.type in ['publication_request', 'publication_approved', 'publication_rejected', 'publication_paid']
-        && data.section in ['pisos', 'guia', 'fiestas']
+        && data.section in ['pisos', 'guia', 'fiestas', 'hermandades']
         && isValidId(data.targetId)
         && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160
         && isValidId(data.actorUid)
@@ -1794,6 +1794,10 @@ service cloud.firestore {
                 && incoming().targetStatus == 'pendiente_revision'
                 && getAfter(/databases/$(database)/documents/fiestasUniversitarias/$(incoming().targetId)).data.creadorId == request.auth.uid
                 && getAfter(/databases/$(database)/documents/fiestasUniversitarias/$(incoming().targetId)).data.estado == 'pendiente_revision')
+              || (incoming().section == 'hermandades'
+                && incoming().targetStatus == 'pendiente_revision'
+                && getAfter(/databases/$(database)/documents/hermandades/$(incoming().targetId)).data.creatorUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/hermandades/$(incoming().targetId)).data.status == 'pending')
             )
           )
         );
@@ -1903,26 +1907,38 @@ service cloud.firestore {
     }
 
     function isVerifiedStudent() {
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
       return isVerifiedUser()
-        && isNotBanned()
-        && !isBusinessAccount()
-        && (getUserRole() == 'student' || isInstitutionalStudentEmail() || isModerator());
+        && exists(uPath)
+        && get(uPath).data.isBanned == false
+        && get(uPath).data.role != 'business'
+        && (get(uPath).data.role == 'student' || isInstitutionalStudentEmail() || isBootstrappedModerator() || get(uPath).data.role == 'moderator');
     }
 
     function getHermandadMinPoints() {
-      return exists(/databases/$(database)/documents/appSettings/hermandadesConfig)
-        ? get(/databases/$(database)/documents/appSettings/hermandadesConfig).data.minPointsToCreate
+      let cfgPath = /databases/$(database)/documents/appSettings/hermandadesConfig;
+      return exists(cfgPath)
+        ? get(cfgPath).data.minPointsToCreate
         : 150;
     }
 
     function getCallerUnilifePoints() {
-      let userPts = exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('credits', 0)
-        : 0;
-      let lbPts = exists(/databases/$(database)/documents/leaderboard/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/leaderboard/$(request.auth.uid)).data.get('credits', 0)
-        : 0;
-      return userPts >= lbPts ? userPts : lbPts;
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return exists(uPath) ? get(uPath).data.get('credits', 0) : 0;
+    }
+
+    function canCreateHermandadBatch(slug) {
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      let u = get(uPath).data;
+      let isMod = isBootstrappedModerator() || u.role == 'moderator';
+      return isVerifiedUser()
+        && u.isBanned == false
+        && u.role != 'business'
+        && (u.role == 'student' || isInstitutionalStudentEmail() || isMod)
+        && (isMod || u.get('credits', 0) >= getHermandadMinPoints())
+        && !exists(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/hermandadNames/$(slug));
     }
 
     function isHermandadApproved(hid) {
@@ -2102,7 +2118,7 @@ service cloud.firestore {
       allow get: if isValidId(slug);
       allow list: if isModerator();
       allow create: if isValidId(slug)
-        && isVerifiedStudent()
+        && isVerifiedUser()
         && isValidHermandadNameLock(incoming())
         && incoming().slug == slug
         && incoming().creatorUid == request.auth.uid
@@ -2128,9 +2144,9 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && !exists(/databases/$(database)/documents/hermandadMemberships/$(userId))
         && (
-          // Self pending creation (atomic with hermandades create)
+          // Self pending creation (atomic with hermandades create, which enforces points & role)
           (isOwner(userId)
-            && isVerifiedStudent()
+            && isVerifiedUser()
             && incoming().status == 'pending_creation'
             && incoming().role == 'presidente'
             && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)))
@@ -2185,9 +2201,6 @@ service cloud.firestore {
         || (isSignedIn() && resource.data.creatorUid == request.auth.uid)
         || isModerator();
       allow create: if isValidId(hermandadId)
-        && isVerifiedStudent()
-        && getCallerUnilifePoints() >= getHermandadMinPoints()
-        && !exists(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
         && isValidHermandad(incoming())
         && incoming().id == hermandadId
         && incoming().status == 'pending'
@@ -2197,8 +2210,7 @@ service cloud.firestore {
         && !('foundedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && existsAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
-        && existsAfter(/databases/$(database)/documents/hermandadNames/$(incoming().nameNormalized));
+        && canCreateHermandadBatch(incoming().nameNormalized);
       allow update: if isValidId(hermandadId)
         && isValidHermandad(incoming())
         && incoming().id == existing().id

@@ -389,6 +389,7 @@ function UniLifeMainApp() {
   const [myTicketPurchases, setMyTicketPurchases] = useState<TicketPurchaseRecord[]>([]);
   const [avatarsByUid, setAvatarsByUid] = useState<Record<string, AvatarUsuario>>({});
   const [moderatorNotifications, setModeratorNotifications] = useState<ModeratorNotification[]>([]);
+  const [pendingHermandadesCount, setPendingHermandadesCount] = useState(0);
   const [biometricLocked, setBiometricLocked] = useState(false);
 
   const shownNotifIdsRef = useRef<Set<string>>(new Set());
@@ -614,10 +615,28 @@ function UniLifeMainApp() {
           }
         })
       );
+      let cancelledModHerm = false;
+      let unsubModHerm: (() => void) | null = null;
+      void import('./services/hermandadesService').then(({ subscribeAllHermandadesForModeration }) => {
+        if (cancelledModHerm) return;
+        unsubModHerm = subscribeAllHermandadesForModeration((items) => {
+          const count = items.filter(
+            (h) =>
+              h.status === 'pending' ||
+              (h.status === 'approved' && h.pendingNameStatus === 'pending' && Boolean(h.pendingName))
+          ).length;
+          setPendingHermandadesCount(count);
+        });
+      });
+      unsubs.push(() => {
+        cancelledModHerm = true;
+        unsubModHerm?.();
+      });
     } else {
       modNotifsLoadedRef.current = false;
       shownModNotifIdsRef.current.clear();
       setModeratorNotifications([]);
+      setPendingHermandadesCount(0);
       setReports([]);
       setAllUsers([]);
       setAnonymousSuggestions([]);
@@ -1272,8 +1291,9 @@ function UniLifeMainApp() {
       liveHousing.filter((h) => h.status === 'pending' || h.status === 'pendiente_pago').length +
       liveSpots.filter((s) => s.status === 'pending' || s.status === 'pendiente_pago').length +
       liveFiestas.filter((f) => f.estado === 'pendiente_revision').length +
+      pendingHermandadesCount +
       moderatorNotifications.filter((n) => !n.read).length,
-    [reports, liveHousing, liveSpots, liveFiestas, moderatorNotifications]
+    [reports, liveHousing, liveSpots, liveFiestas, pendingHermandadesCount, moderatorNotifications]
   );
 
   const navigateLegalRoute = useCallback((route: LegalRoute) => {
@@ -1713,6 +1733,7 @@ function UniLifeMainApp() {
                 moderatorNotifications={moderatorNotifications}
                 fiestas={liveFiestas}
                 nightlifeEvents={liveNightlifeEvents}
+                pendingHermandadesCount={pendingHermandadesCount}
                 users={allUsers}
                 leaderboard={liveLeaderboard}
                 housing={housing}

@@ -68,6 +68,7 @@ export function ModerationHermandadesTab({
   const [savingConfig, setSavingConfig] = useState(false);
 
   const [allHermandades, setAllHermandades] = useState<Hermandad[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [membersMap, setMembersMap] = useState<Record<string, HermandadMember[]>>({});
   const [rejectReasonById, setRejectReasonById] = useState<Record<string, string>>({});
   const [nameRejectReasonById, setNameRejectReasonById] = useState<Record<string, string>>({});
@@ -83,7 +84,23 @@ export function ModerationHermandadesTab({
       setConfig(cfg);
       setMinPointsInput(String(cfg.minPointsToCreate));
     });
-    const unsubAll = subscribeAllHermandadesForModeration(setAllHermandades);
+    const unsubAll = subscribeAllHermandadesForModeration(
+      (items) => {
+        setAllHermandades(items);
+        setLoadError(null);
+      },
+      (err) => {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+        setLoadError(
+          code.includes('permission-denied')
+            ? 'Firestore bloqueó la lectura de la colección hermandades. Publica las reglas actualizadas de firestore.rules en Firebase Console > Firestore > Reglas.'
+            : 'No se pudieron cargar las hermandades desde Firestore.'
+        );
+      }
+    );
     return () => {
       unsubCfg();
       unsubAll();
@@ -176,6 +193,16 @@ export function ModerationHermandadesTab({
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div
+          role="alert"
+          className="rounded-[12px] border border-[var(--color-error-border)] bg-[var(--color-error-soft)] p-4 flex items-start gap-2.5 text-xs sm:text-sm font-semibold text-[var(--color-error)]"
+        >
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
       {/* 1. CONFIGURATION: MINIMUM POINTS TO CREATE */}
       <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 sm:p-5 space-y-3">
         <div className="flex items-start gap-2.5">

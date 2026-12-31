@@ -760,7 +760,7 @@ export type ModeratorNotificationType =
   | 'publication_rejected'
   | 'publication_paid';
 
-export type ModeratorNotificationSection = 'pisos' | 'guia' | 'fiestas';
+export type ModeratorNotificationSection = 'pisos' | 'guia' | 'fiestas' | 'hermandades';
 
 export interface ModeratorNotification {
   id: string;
