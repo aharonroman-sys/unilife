@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { signOut, type User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -43,6 +43,8 @@ import { useOptionalAvatar } from '../context/AvatarContext';
 import { AvatarStudio } from './AvatarStudio';
 import { Modal } from './Modal';
 import { RankIcon } from './RankBadge';
+
+const LazyFacultyMap3DSelector = lazy(() => import('./FacultyMap3DSelector'));
 
 interface ProfileOnboardingModalProps {
   isOpen: boolean;
@@ -190,6 +192,13 @@ export function ProfileOnboardingModal({
     }
   };
 
+  const handleFacultyChange = (nextFaculty: string) => {
+    setFaculty(nextFaculty);
+    if (degree && resolveFacultyFromDegree(degree) !== nextFaculty) {
+      setDegree('');
+    }
+  };
+
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (userProfile?.role === 'business') {
@@ -299,7 +308,13 @@ export function ProfileOnboardingModal({
       isOpen={isOpen}
       onClose={onClose}
       title={modalTitle}
-      maxWidthClass={effectiveStep === 'avatar' ? 'max-w-3xl' : 'max-w-xl'}
+      maxWidthClass={
+        effectiveStep === 'avatar'
+          ? 'max-w-3xl'
+          : effectiveStep === 'student'
+          ? 'max-w-2xl'
+          : 'max-w-xl'
+      }
       dismissible={false}
       dark={effectiveStep === 'avatar'}
     >
@@ -479,6 +494,20 @@ export function ProfileOnboardingModal({
             septiembre hasta que te des de baja al terminar el grado.
           </p>
 
+          <Suspense
+            fallback={
+              <div className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 h-[280px] flex items-center justify-center text-xs font-semibold text-[var(--text-secondary)]">
+                Preparando mapa 3D de Algeciras...
+              </div>
+            }
+          >
+            <LazyFacultyMap3DSelector
+              variant="full"
+              selectedFaculty={faculty}
+              onConfirmFaculty={handleFacultyChange}
+            />
+          </Suspense>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -526,11 +555,11 @@ export function ProfileOnboardingModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-1">
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Facultad en Algeciras
+                Facultad en Algeciras (respaldo)
               </label>
               <select
                 value={faculty}
-                onChange={(e) => setFaculty(e.target.value)}
+                onChange={(e) => handleFacultyChange(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#2563EB]"
               >
                 {FACULTY_OPTIONS.map((fac) => (
