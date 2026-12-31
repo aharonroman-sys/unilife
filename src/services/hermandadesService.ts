@@ -16,10 +16,11 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import {
   DEFAULT_HERMANDAD_MIN_POINTS,
   MAX_HERMANDAD_MIN_POINTS,
+  generateHermandadInviteToken,
   isSafeImageSrc,
   normalizeHermandadNameSlug,
   pickPresidencySuccessor,
@@ -28,9 +29,12 @@ import {
 import type {
   Hermandad,
   HermandadChatMessage,
+  HermandadInvite,
+  HermandadInviteLog,
   HermandadJoinRequest,
   HermandadMember,
   HermandadMembership,
+  HermandadPrivateInvitePointer,
   HermandadPrivateMeetup,
   HermandadRole,
   HermandadSelectionProcess,
@@ -448,12 +452,41 @@ export async function approveHermandadRequest(
     name: hermandad.creatorName,
     faculty: creatorFaculty.slice(0, 120) || 'ETSIA (Ingeniería)',
     role: 'presidente',
+    joinedVia: 'founder',
     joinedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   if (safePhoto) memberDoc.photo = safePhoto;
 
   batch.set(doc(db, 'hermandades', hermandad.id, 'members', hermandad.creatorUid), memberDoc);
+
+  // Auto-generate initial unique invite link for the newly approved hermandad
+  const actorUid = auth.currentUser?.uid || hermandad.creatorUid;
+  const initialToken = generateHermandadInviteToken();
+  const safeLogo = hermandad.logo && isSafeImageSrc(hermandad.logo) ? hermandad.logo : '';
+  batch.set(doc(db, 'hermandadInvites', initialToken), {
+    token: initialToken,
+    hermandadId: hermandad.id,
+    hermandadName: hermandad.name.slice(0, 60),
+    hermandadLogo: safeLogo,
+    hermandadMotto: hermandad.motto.slice(0, 120),
+    primaryColor: sanitizeHexColor(hermandad.primaryColor, '#1D4ED8'),
+    secondaryColor: sanitizeHexColor(hermandad.secondaryColor, '#0EA5E9'),
+    isActive: true,
+    createdByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'hermandades', hermandad.id, 'private', 'invite'), {
+    hermandadId: hermandad.id,
+    token: initialToken,
+    isActive: true,
+    status: 'active',
+    updatedByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
   await batch.commit();
 }
 
@@ -522,6 +555,20 @@ export async function approveHermandadNameChange(hermandad: Hermandad): Promise<
   }
 
   await batch.commit();
+
+  // Best-effort sync updated name onto active invite doc
+  try {
+    const ptrSnap = await getDoc(doc(db, 'hermandades', hermandad.id, 'private', 'invite'));
+    const token = ptrSnap.exists() ? (ptrSnap.data() as HermandadPrivateInvitePointer).token : '';
+    if (token) {
+      await updateDoc(doc(db, 'hermandadInvites', token), {
+        hermandadName: nextName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking sync
+  }
 }
 
 export async function rejectHermandadNameChange(
@@ -566,6 +613,35 @@ export async function suspendOrDissolveHermandad(
   }
 
   await batch.commit();
+
+  // Best-effort deactivate any active invite when a hermandad is suspended or dissolved
+  try {
+    const ptrRef = doc(db, 'hermandades', hermandad.id, 'private', 'invite');
+    const ptrSnap = await getDoc(ptrRef);
+    if (ptrSnap.exists()) {
+      const ptr = ptrSnap.data() as HermandadPrivateInvitePointer;
+      const actorUid = auth.currentUser?.uid || hermandad.creatorUid;
+      const cleanupBatch = writeBatch(db);
+      if (ptr.token) {
+        cleanupBatch.update(doc(db, 'hermandadInvites', ptr.token), {
+          isActive: false,
+          revokedAt: serverTimestamp(),
+          revokedByUid: actorUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      cleanupBatch.update(ptrRef, {
+        token: '',
+        isActive: false,
+        status: 'revoked',
+        updatedByUid: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+      await cleanupBatch.commit();
+    }
+  } catch {
+    // Non-blocking cleanup; Firestore rules also independently enforce isHermandadApproved()
+  }
 }
 
 // ============================================================================
@@ -630,6 +706,24 @@ export async function updateHermandadFicha(
   }
 
   await updateDoc(doc(db, 'hermandades', hermandad.id), updatePayload);
+
+  // Best-effort sync logo/motto/colors onto active invite doc so invite landing page stays fresh
+  try {
+    const ptrSnap = await getDoc(doc(db, 'hermandades', hermandad.id, 'private', 'invite'));
+    const token = ptrSnap.exists() ? (ptrSnap.data() as HermandadPrivateInvitePointer).token : '';
+    if (token) {
+      await updateDoc(doc(db, 'hermandadInvites', token), {
+        hermandadLogo: safeLogo,
+        hermandadMotto: cleanMotto,
+        primaryColor: sanitizeHexColor(patch.primaryColor, hermandad.primaryColor),
+        secondaryColor: sanitizeHexColor(patch.secondaryColor, hermandad.secondaryColor),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking sync
+  }
+
   return { nameChangeRequested };
 }
 
@@ -1150,4 +1244,300 @@ export async function deleteHermandadPrivateMeetup(
   meetupId: string
 ): Promise<void> {
   await deleteDoc(doc(db, 'hermandades', hermandadId, 'privateMeetups', meetupId));
+}
+
+// ============================================================================
+// DIRECT INVITE LINKS (CREATE, TOGGLE, REGENERATE, REVOKE, JOIN & LOGS)
+// ============================================================================
+export function subscribeHermandadPrivateInvite(
+  hermandadId: string,
+  onChange: (pointer: HermandadPrivateInvitePointer | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'hermandades', hermandadId, 'private', 'invite'),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(snap.data() as HermandadPrivateInvitePointer);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeHermandadInviteLogs(
+  hermandadId: string,
+  onChange: (logs: HermandadInviteLog[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'hermandades', hermandadId, 'inviteLogs'),
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        ...(d.data() as HermandadInviteLog),
+        id: d.id,
+      }));
+      items.sort((a, b) => {
+        const aTs = (a.joinedAt as { toMillis?: () => number; seconds?: number })?.toMillis?.()
+          ?? ((a.joinedAt as { seconds?: number })?.seconds ?? 0) * 1000;
+        const bTs = (b.joinedAt as { toMillis?: () => number; seconds?: number })?.toMillis?.()
+          ?? ((b.joinedAt as { seconds?: number })?.seconds ?? 0) * 1000;
+        return bTs - aTs;
+      });
+      onChange(items);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export type ResolvedHermandadInviteResult =
+  | { status: 'valid'; invite: HermandadInvite; hermandad: Hermandad }
+  | { status: 'disabled'; invite: HermandadInvite }
+  | { status: 'unavailable'; invite: HermandadInvite }
+  | { status: 'not_found' };
+
+export async function getHermandadInviteByToken(
+  token: string
+): Promise<ResolvedHermandadInviteResult> {
+  const cleanToken = (token || '').trim();
+  if (!cleanToken || cleanToken.length < 16 || cleanToken.length > 64) {
+    return { status: 'not_found' };
+  }
+  const invSnap = await getDoc(doc(db, 'hermandadInvites', cleanToken));
+  if (!invSnap.exists()) {
+    return { status: 'not_found' };
+  }
+  const invite = invSnap.data() as HermandadInvite;
+  if (!invite.isActive) {
+    return { status: 'disabled', invite };
+  }
+  try {
+    const hermSnap = await getDoc(doc(db, 'hermandades', invite.hermandadId));
+    if (!hermSnap.exists()) {
+      return { status: 'unavailable', invite };
+    }
+    const hermandad = { ...(hermSnap.data() as Hermandad), id: hermSnap.id };
+    if (hermandad.status !== 'approved') {
+      return { status: 'unavailable', invite };
+    }
+    return { status: 'valid', invite, hermandad };
+  } catch {
+    // Non-approved (suspended/dissolved) hermandades are not publicly readable -> unavailable
+    return { status: 'unavailable', invite };
+  }
+}
+
+export async function fetchHermandadWithMembers(
+  hermandadId: string
+): Promise<{ hermandad: Hermandad; members: HermandadMember[] } | null> {
+  try {
+    const [hSnap, mSnap] = await Promise.all([
+      getDoc(doc(db, 'hermandades', hermandadId)),
+      getDocs(collection(db, 'hermandades', hermandadId, 'members')),
+    ]);
+    if (!hSnap.exists()) return null;
+    return {
+      hermandad: { ...(hSnap.data() as Hermandad), id: hSnap.id },
+      members: mSnap.docs.map((d) => ({ ...(d.data() as HermandadMember), userId: d.id })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function createOrRegenerateHermandadInvite(
+  hermandad: Hermandad,
+  actorUid: string,
+  previousToken?: string
+): Promise<string> {
+  if (hermandad.status !== 'approved') {
+    throw new Error('Solo las hermandades aprobadas pueden generar enlaces de invitación.');
+  }
+  const newToken = generateHermandadInviteToken();
+  const safeLogo = hermandad.logo && isSafeImageSrc(hermandad.logo) ? hermandad.logo : '';
+  const batch = writeBatch(db);
+
+  if (previousToken && previousToken.length >= 16) {
+    batch.update(doc(db, 'hermandadInvites', previousToken), {
+      isActive: false,
+      revokedAt: serverTimestamp(),
+      revokedByUid: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'hermandadInvites', newToken), {
+    token: newToken,
+    hermandadId: hermandad.id,
+    hermandadName: hermandad.name.slice(0, 60),
+    hermandadLogo: safeLogo,
+    hermandadMotto: hermandad.motto.slice(0, 120),
+    primaryColor: sanitizeHexColor(hermandad.primaryColor, '#1D4ED8'),
+    secondaryColor: sanitizeHexColor(hermandad.secondaryColor, '#0EA5E9'),
+    isActive: true,
+    createdByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'hermandades', hermandad.id, 'private', 'invite'), {
+    hermandadId: hermandad.id,
+    token: newToken,
+    isActive: true,
+    status: 'active',
+    updatedByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  return newToken;
+}
+
+export async function toggleHermandadInviteActive(
+  hermandad: Hermandad,
+  pointer: HermandadPrivateInvitePointer | null,
+  nextActive: boolean,
+  actorUid: string
+): Promise<string> {
+  if (!pointer || !pointer.token) {
+    if (!nextActive) return '';
+    return createOrRegenerateHermandadInvite(hermandad, actorUid);
+  }
+  const safeLogo = hermandad.logo && isSafeImageSrc(hermandad.logo) ? hermandad.logo : '';
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'hermandadInvites', pointer.token), {
+    isActive: nextActive,
+    hermandadName: hermandad.name.slice(0, 60),
+    hermandadLogo: safeLogo,
+    hermandadMotto: hermandad.motto.slice(0, 120),
+    primaryColor: sanitizeHexColor(hermandad.primaryColor, '#1D4ED8'),
+    secondaryColor: sanitizeHexColor(hermandad.secondaryColor, '#0EA5E9'),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'hermandades', hermandad.id, 'private', 'invite'), {
+    hermandadId: hermandad.id,
+    token: pointer.token,
+    isActive: nextActive,
+    status: nextActive ? 'active' : 'disabled',
+    updatedByUid: actorUid,
+    createdAt: pointer.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  return pointer.token;
+}
+
+export async function revokeHermandadInvite(
+  hermandad: Hermandad,
+  pointer: HermandadPrivateInvitePointer | null,
+  actorUid: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  if (pointer?.token) {
+    batch.update(doc(db, 'hermandadInvites', pointer.token), {
+      isActive: false,
+      revokedAt: serverTimestamp(),
+      revokedByUid: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  batch.set(doc(db, 'hermandades', hermandad.id, 'private', 'invite'), {
+    hermandadId: hermandad.id,
+    token: '',
+    isActive: false,
+    status: 'revoked',
+    updatedByUid: actorUid,
+    createdAt: pointer?.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
+export async function joinHermandadByInvite(payload: {
+  token: string;
+  hermandad: Hermandad;
+  userId: string;
+  userName: string;
+  userFaculty: string;
+  userPhoto?: string;
+}): Promise<void> {
+  const { token, hermandad, userId, userName, userFaculty, userPhoto } = payload;
+  if (hermandad.status !== 'approved') {
+    throw new Error('Esta hermandad no está activa actualmente.');
+  }
+
+  const existingMembership = await getDoc(doc(db, 'hermandadMemberships', userId));
+  if (existingMembership.exists()) {
+    const data = existingMembership.data() as HermandadMembership;
+    if (data.hermandadId === hermandad.id && data.status === 'active') {
+      return;
+    }
+    throw new Error('ALREADY_IN_OTHER_HERMANDAD');
+  }
+
+  const cleanName = (userName || 'Estudiante UCA').trim().slice(0, 80) || 'Estudiante UCA';
+  const cleanFaculty = (userFaculty || 'ETSIA (Ingeniería)').trim().slice(0, 120) || 'ETSIA (Ingeniería)';
+  const safePhoto = userPhoto && isSafeImageSrc(userPhoto) ? userPhoto : '';
+  const logId = `invlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`.slice(0, 120);
+
+  const memberDoc: Record<string, unknown> = {
+    userId,
+    hermandadId: hermandad.id,
+    name: cleanName,
+    faculty: cleanFaculty,
+    role: 'miembro',
+    joinedVia: 'invite',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (safePhoto) memberDoc.photo = safePhoto;
+
+  const logDoc: Record<string, unknown> = {
+    id: logId,
+    hermandadId: hermandad.id,
+    userId,
+    userName: cleanName,
+    userFaculty: cleanFaculty,
+    joinedAt: serverTimestamp(),
+  };
+  if (safePhoto) logDoc.userPhoto = safePhoto;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'hermandadMemberships', userId), {
+    userId,
+    hermandadId: hermandad.id,
+    hermandadName: hermandad.name.slice(0, 60),
+    role: 'miembro',
+    status: 'active',
+    joinedVia: 'invite',
+    inviteToken: token,
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'hermandades', hermandad.id, 'members', userId), memberDoc);
+  batch.update(doc(db, 'hermandades', hermandad.id), {
+    memberCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'hermandades', hermandad.id, 'inviteLogs', logId), logDoc);
+
+  await batch.commit();
+
+  // Best-effort cleanup of any previous pending join request for this hermandad
+  try {
+    const reqRef = doc(db, 'hermandades', hermandad.id, 'joinRequests', userId);
+    const reqSnap = await getDoc(reqRef);
+    if (reqSnap.exists() && reqSnap.data()?.status === 'pending') {
+      await deleteDoc(reqRef);
+    }
+  } catch {
+    // Non-blocking cleanup
+  }
 }

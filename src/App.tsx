@@ -67,6 +67,7 @@ import {
 } from './lib/theme';
 import { computeUserActivityCreditsMap, resolveRealUserCredits } from './lib/ranks';
 import { getCarpoolSpotsMeta, getMeetupSpotsMeta } from './lib/meetupUtils';
+import { clearPendingHermandadInvite, getPendingHermandadInvite } from './lib/hermandadUtils';
 import { mergeWithOfficialCatalog } from './lib/officialSubjectsCatalog';
 import { buildItemSharePath, buildTabPath, parseAppRoute } from './lib/routing';
 import { subscribeForegroundPush } from './lib/pushNotifications';
@@ -750,6 +751,26 @@ function UniLifeMainApp() {
       setActiveTab('pisos');
     }
   }, [isBusinessUser, activeTab]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const pendingInvite = getPendingHermandadInvite();
+    if (!pendingInvite) return;
+    if (isBusinessUser) {
+      clearPendingHermandadInvite();
+      notify('Las invitaciones de hermandades son exclusivas para estudiantes verificados de la UCA.', 'info');
+      return;
+    }
+    if (user && activeTab !== 'hermandades') {
+      setFocusTarget({
+        tab: 'hermandades',
+        kind: 'hermandad-invite',
+        id: pendingInvite.token,
+        nonce: Date.now(),
+      });
+      setActiveTab('hermandades');
+    }
+  }, [authReady, user, isBusinessUser, activeTab, notify]);
 
   // Verify Stripe Checkout return for Fiestas Universitarias
   useEffect(() => {

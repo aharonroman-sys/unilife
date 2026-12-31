@@ -2135,27 +2135,82 @@ service cloud.firestore {
 
     function isValidHermandadMembership(data) {
       return data.keys().hasAll(['userId', 'hermandadId', 'hermandadName', 'role', 'status', 'joinedAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'hermandadId', 'hermandadName', 'role', 'status', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'hermandadId', 'hermandadName', 'role', 'status', 'joinedVia', 'inviteToken', 'joinedAt', 'updatedAt'])
         && isValidId(data.userId)
         && isValidId(data.hermandadId)
         && data.hermandadName is string && data.hermandadName.size() >= 3 && data.hermandadName.size() <= 60
         && isValidHermandadRole(data.role)
         && data.status in ['pending_creation', 'active']
+        && (!('joinedVia' in data) || data.joinedVia in ['founder', 'request', 'invite'])
+        && (!('inviteToken' in data) || (isValidId(data.inviteToken) && data.inviteToken.size() >= 16 && data.inviteToken.size() <= 64))
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidHermandadMember(data) {
       return data.keys().hasAll(['userId', 'hermandadId', 'name', 'faculty', 'role', 'joinedAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'hermandadId', 'name', 'faculty', 'photo', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'hermandadId', 'name', 'faculty', 'photo', 'role', 'joinedVia', 'joinedAt', 'updatedAt'])
         && isValidId(data.userId)
         && isValidId(data.hermandadId)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
         && (!('photo' in data) || isSafeImageDataOrHttps(data.photo))
         && isValidHermandadRole(data.role)
+        && (!('joinedVia' in data) || data.joinedVia in ['founder', 'request', 'invite'])
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadInvite(data) {
+      return data.keys().hasAll(['token', 'hermandadId', 'hermandadName', 'hermandadLogo', 'hermandadMotto', 'primaryColor', 'secondaryColor', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['token', 'hermandadId', 'hermandadName', 'hermandadLogo', 'hermandadMotto', 'primaryColor', 'secondaryColor', 'isActive', 'createdByUid', 'createdAt', 'updatedAt', 'revokedAt', 'revokedByUid'])
+        && isValidId(data.token) && data.token.size() >= 16 && data.token.size() <= 64
+        && isValidId(data.hermandadId)
+        && data.hermandadName is string && data.hermandadName.size() >= 3 && data.hermandadName.size() <= 60
+        && isSafeImageDataOrHttps(data.hermandadLogo)
+        && data.hermandadMotto is string && data.hermandadMotto.size() >= 3 && data.hermandadMotto.size() <= 120
+        && isValidHexColor(data.primaryColor)
+        && isValidHexColor(data.secondaryColor)
+        && data.isActive is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('revokedAt' in data) || data.revokedAt is timestamp)
+        && (!('revokedByUid' in data) || isValidId(data.revokedByUid));
+    }
+
+    function isValidHermandadPrivateInvitePointer(data) {
+      return data.keys().hasAll(['hermandadId', 'token', 'isActive', 'status', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['hermandadId', 'token', 'isActive', 'status', 'updatedByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.hermandadId)
+        && (data.token == '' || (isValidId(data.token) && data.token.size() >= 16 && data.token.size() <= 64))
+        && data.isActive is bool
+        && data.status in ['active', 'disabled', 'revoked']
+        && isValidId(data.updatedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadInviteLog(data) {
+      return data.keys().hasAll(['id', 'hermandadId', 'userId', 'userName', 'userFaculty', 'joinedAt'])
+        && data.keys().hasOnly(['id', 'hermandadId', 'userId', 'userName', 'userFaculty', 'userPhoto', 'joinedAt'])
+        && isValidId(data.id)
+        && isValidId(data.hermandadId)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 80
+        && data.userFaculty is string && data.userFaculty.size() >= 2 && data.userFaculty.size() <= 120
+        && (!('userPhoto' in data) || isSafeImageDataOrHttps(data.userPhoto))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidActiveInviteForHermandad(hid, token) {
+      let invPath = /databases/$(database)/documents/hermandadInvites/$(token);
+      return token is string
+        && isValidId(token)
+        && exists(invPath)
+        && get(invPath).data.hermandadId == hid
+        && get(invPath).data.isActive == true
+        && isHermandadApproved(hid);
     }
 
     function isValidHermandadJoinRequest(data) {
@@ -2243,6 +2298,28 @@ service cloud.firestore {
       allow update, delete: if isValidId(slug) && isModerator();
     }
 
+    // Direct Hermandad invite tokens (public get by exact unguessable token ONLY; never listable)
+    match /hermandadInvites/{token} {
+      allow get: if isValidId(token);
+      allow list: if false;
+      allow create: if isValidId(token)
+        && isValidHermandadInvite(incoming())
+        && incoming().token == token
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isModerator() || (isHermandadOfficer(incoming().hermandadId) && isHermandadApproved(incoming().hermandadId)));
+      allow update: if isValidId(token)
+        && isValidHermandadInvite(incoming())
+        && incoming().token == existing().token
+        && incoming().hermandadId == existing().hermandadId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isModerator() || isHermandadOfficer(existing().hermandadId));
+      allow delete: if isValidId(token) && (isModerator() || isHermandadOfficer(existing().hermandadId));
+    }
+
     // One-active-membership / one-pending-creation lock per student
     match /hermandadMemberships/{userId} {
       allow get: if isValidId(userId) && (
@@ -2271,6 +2348,15 @@ service cloud.firestore {
             && incoming().role == 'miembro'
             && exists(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)/joinRequests/$(userId))
             && getAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)/joinRequests/$(userId)).data.status == 'accepted')
+          // Verified student joining directly via a valid active invite link
+          || (isOwner(userId)
+            && isVerifiedStudent()
+            && incoming().status == 'active'
+            && incoming().role == 'miembro'
+            && incoming().get('joinedVia', '') == 'invite'
+            && ('inviteToken' in incoming())
+            && isValidActiveInviteForHermandad(incoming().hermandadId, incoming().inviteToken)
+            && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)/members/$(userId)))
           // Moderator approving creation
           || isModerator()
         );
@@ -2350,6 +2436,18 @@ service cloud.firestore {
             && incoming().status == 'approved'
             && incoming().memberCount == existing().memberCount + 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']))
+          // Verified student joining directly via active invite link (+1 memberCount)
+          || (isVerifiedStudent()
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && incoming().memberCount == existing().memberCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt'])
+            && !exists(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.hermandadId == hermandadId
+            && getAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.get('joinedVia', '') == 'invite'
+            && isValidActiveInviteForHermandad(hermandadId, getAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.get('inviteToken', '')))
           // President transferring presidency to another existing member
           || (isHermandadPresident(hermandadId)
             && existing().status == 'approved'
@@ -2403,6 +2501,14 @@ service cloud.firestore {
               && incoming().role == 'miembro'
               && exists(/databases/$(database)/documents/hermandades/$(hermandadId)/joinRequests/$(userId))
               && getAfter(/databases/$(database)/documents/hermandades/$(hermandadId)/joinRequests/$(userId)).data.status == 'accepted')
+            || (isOwner(userId)
+              && isVerifiedStudent()
+              && incoming().role == 'miembro'
+              && incoming().get('joinedVia', '') == 'invite'
+              && !exists(/databases/$(database)/documents/hermandadMemberships/$(userId))
+              && existsAfter(/databases/$(database)/documents/hermandadMemberships/$(userId))
+              && getAfter(/databases/$(database)/documents/hermandadMemberships/$(userId)).data.hermandadId == hermandadId
+              && isValidActiveInviteForHermandad(hermandadId, getAfter(/databases/$(database)/documents/hermandadMemberships/$(userId)).data.get('inviteToken', '')))
           );
         allow update: if isValidId(hermandadId)
           && isValidId(userId)
@@ -2483,6 +2589,33 @@ service cloud.firestore {
           (isOwner(userId) && existing().status == 'pending')
           || isModerator()
         );
+      }
+
+      // STRICTLY MEMBER-ONLY INVITE POINTER & INVITE JOIN AUDIT LOGS
+      match /private/invite {
+        allow get: if isValidId(hermandadId) && (isActiveHermandadMember(hermandadId) || isModerator());
+        allow create, update: if isValidId(hermandadId)
+          && (isModerator() || (isHermandadOfficer(hermandadId) && isHermandadApproved(hermandadId)))
+          && isValidHermandadPrivateInvitePointer(incoming())
+          && incoming().hermandadId == hermandadId
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(hermandadId) && isModerator();
+      }
+
+      match /inviteLogs/{logId} {
+        allow get, list: if isValidId(hermandadId) && (isActiveHermandadMember(hermandadId) || isModerator());
+        allow create: if isValidId(hermandadId)
+          && isValidId(logId)
+          && isVerifiedStudent()
+          && isValidHermandadInviteLog(incoming())
+          && incoming().id == logId
+          && incoming().hermandadId == hermandadId
+          && incoming().userId == request.auth.uid
+          && incoming().joinedAt == request.time
+          && existsAfter(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(request.auth.uid)).data.get('joinedVia', '') == 'invite';
+        allow update, delete: if false;
       }
 
       // STRICTLY PRIVATE CHAT — ONLY ACTIVE MEMBERS OF THIS APPROVED HERMANDAD
