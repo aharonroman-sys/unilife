@@ -491,7 +491,7 @@ service cloud.firestore {
 
     function isValidMeetup(data) {
       return data.keys().hasAll(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'authorFaculty', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'description', 'userId', 'creatorName', 'authorFaculty', 'hermandadId', 'hermandadName', 'hermandadLogo', 'hermandadColor', 'status', 'createdAt'])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
         && data.category in ['Deporte', 'Grupo de estudio', 'Tardeo / Cañas', 'Gaming / Juegos de mesa', 'Playa / Escapada']
@@ -503,6 +503,10 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 80
         && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
+        && (!('hermandadId' in data) || isValidId(data.hermandadId))
+        && (!('hermandadName' in data) || (data.hermandadName is string && data.hermandadName.size() <= 80))
+        && (!('hermandadLogo' in data) || isSafeImageDataOrHttps(data.hermandadLogo))
+        && (!('hermandadColor' in data) || (data.hermandadColor is string && data.hermandadColor.size() == 7))
         && data.status in ['active', 'flagged', 'cancelled']
         && data.createdAt is timestamp;
     }
@@ -542,7 +546,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'targetCollection', 'targetId', 'targetTitle', 'reason', 'details', 'userId', 'reporterName', 'status', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
-        && data.targetCollection in ['housing', 'reviews', 'notes', 'meetups', 'spots', 'tutors', 'carpools']
+        && data.targetCollection in ['housing', 'reviews', 'notes', 'meetups', 'spots', 'tutors', 'carpools', 'hermandades']
         && isValidId(data.targetId)
         && data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160
         && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 80
@@ -1113,6 +1117,7 @@ service cloud.firestore {
         && incoming().attendeesCount == 1
         && incoming().status == 'active'
         && incoming().createdAt == request.time
+        && (!('hermandadId' in incoming()) || (isActiveHermandadMember(incoming().hermandadId) && isHermandadApproved(incoming().hermandadId)))
         && existsAfter(/databases/$(database)/documents/meetups/$(meetupId)/attendees/$(request.auth.uid));
       allow update: if isValidId(meetupId)
         && isValidMeetup(incoming())
@@ -1494,18 +1499,20 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // GLOBAL PUBLICATION FEES SETTINGS (MODERATOR CONFIGURABLE)
+    // GLOBAL SETTINGS (PUBLICATION FEES & HERMANDADES CONFIG)
     // =========================================================================
     match /appSettings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'publicationFees';
+      allow get: if isValidId(settingId) && settingId in ['publicationFees', 'hermandadesConfig'];
       allow list: if isBootstrappedModerator();
       allow create, update: if isValidId(settingId)
-        && settingId == 'publicationFees'
         && isModerator()
-        && isValidPublicationFees(incoming())
         && incoming().id == settingId
         && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (settingId == 'publicationFees' && isValidPublicationFees(incoming()))
+          || (settingId == 'hermandadesConfig' && isValidHermandadesConfig(incoming()))
+        );
       allow delete: if false;
     }
 
@@ -1874,6 +1881,574 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['venue', 'title', 'zone', 'priceLabel', 'dateLabel', 'statusTag', 'description', 'imageUrl', 'ticketUrl', 'isActive', 'updatedAt']);
       allow delete: if isValidId(eventId) && isModerator();
+    }
+
+    // =========================================================================
+    // HERMANDADES (CAMPUS > HERMANDADES) — HELPERS, VALIDATORS & RULES
+    // =========================================================================
+    function isSafeImageDataOrHttps(val) {
+      return val is string && (
+        val == ''
+        || (val.size() <= 160000 && val.matches('^data:image/(jpeg|jpg|png|webp|avif);base64,.*'))
+        || (val.size() <= 1000 && val.matches('^https://.*') && !val.lower().matches('.*\\.svg(\\?.*)?$'))
+      );
+    }
+
+    function isValidHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidHermandadRole(r) {
+      return r in ['presidente', 'vicepresidente', 'tesorero', 'vocal_fiestas', 'vocal_deportes', 'miembro'];
+    }
+
+    function isVerifiedStudent() {
+      return isVerifiedUser()
+        && isNotBanned()
+        && !isBusinessAccount()
+        && (getUserRole() == 'student' || isInstitutionalStudentEmail() || isModerator());
+    }
+
+    function getHermandadMinPoints() {
+      return exists(/databases/$(database)/documents/appSettings/hermandadesConfig)
+        ? get(/databases/$(database)/documents/appSettings/hermandadesConfig).data.minPointsToCreate
+        : 150;
+    }
+
+    function getCallerUnilifePoints() {
+      let userPts = exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('credits', 0)
+        : 0;
+      let lbPts = exists(/databases/$(database)/documents/leaderboard/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/leaderboard/$(request.auth.uid)).data.get('credits', 0)
+        : 0;
+      return userPts >= lbPts ? userPts : lbPts;
+    }
+
+    function isHermandadApproved(hid) {
+      return exists(/databases/$(database)/documents/hermandades/$(hid))
+        && get(/databases/$(database)/documents/hermandades/$(hid)).data.status == 'approved';
+    }
+
+    function isActiveHermandadMember(hid) {
+      return isSignedIn()
+        && isNotBanned()
+        && exists(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+        && get(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.hermandadId == hid
+        && get(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function getCallerHermandadRole(hid) {
+      return isActiveHermandadMember(hid)
+        ? get(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid)).data.role
+        : '';
+    }
+
+    function isHermandadPresident(hid) {
+      return getCallerHermandadRole(hid) == 'presidente';
+    }
+
+    function isHermandadOfficer(hid) {
+      return getCallerHermandadRole(hid) in ['presidente', 'vicepresidente'];
+    }
+
+    function isValidHermandadesConfig(data) {
+      return data.keys().hasAll(['id', 'minPointsToCreate', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'minPointsToCreate', 'updatedBy', 'updatedAt'])
+        && data.id == 'hermandadesConfig'
+        && data.minPointsToCreate is number
+        && data.minPointsToCreate >= 0
+        && data.minPointsToCreate <= 100000
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandad(data) {
+      return data.keys().hasAll(['id', 'name', 'nameNormalized', 'logo', 'motto', 'primaryColor', 'secondaryColor', 'description', 'rules', 'selectionProcess', 'acceptingRequests', 'status', 'creatorUid', 'creatorName', 'creatorPointsAtCreation', 'presidentUid', 'presidentName', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'nameNormalized', 'pendingName', 'pendingNameNormalized', 'pendingNameStatus', 'pendingNameRejectionReason', 'logo', 'motto', 'primaryColor', 'secondaryColor', 'description', 'rules', 'selectionProcess', 'selectionDetails', 'acceptingRequests', 'status', 'rejectionReason', 'creatorUid', 'creatorName', 'creatorPointsAtCreation', 'presidentUid', 'presidentName', 'memberCount', 'eventGroupRegistrations', 'foundedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 60
+        && data.nameNormalized is string && data.nameNormalized.size() >= 3 && data.nameNormalized.size() <= 64 && data.nameNormalized.matches('^[a-z0-9-]+$')
+        && (!('pendingName' in data) || (data.pendingName is string && data.pendingName.size() <= 60))
+        && (!('pendingNameNormalized' in data) || (data.pendingNameNormalized is string && data.pendingNameNormalized.size() <= 64))
+        && (!('pendingNameStatus' in data) || data.pendingNameStatus in ['none', 'pending', 'rejected'])
+        && (!('pendingNameRejectionReason' in data) || (data.pendingNameRejectionReason is string && data.pendingNameRejectionReason.size() <= 300))
+        && isSafeImageDataOrHttps(data.logo)
+        && data.motto is string && data.motto.size() >= 3 && data.motto.size() <= 120
+        && isValidHexColor(data.primaryColor)
+        && isValidHexColor(data.secondaryColor)
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 800
+        && data.rules is string && data.rules.size() >= 5 && data.rules.size() <= 1200
+        && data.selectionProcess in ['abierta', 'solicitud_preguntas', 'invitacion', 'mixto']
+        && (!('selectionDetails' in data) || (data.selectionDetails is string && data.selectionDetails.size() <= 500))
+        && data.acceptingRequests is bool
+        && data.status in ['pending', 'approved', 'rejected', 'suspended', 'dissolved']
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300))
+        && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 80
+        && data.creatorPointsAtCreation is number && data.creatorPointsAtCreation >= 0 && data.creatorPointsAtCreation <= 100000
+        && isValidId(data.presidentUid)
+        && data.presidentName is string && data.presidentName.size() >= 2 && data.presidentName.size() <= 80
+        && data.memberCount is number && data.memberCount >= 0 && data.memberCount <= 5000
+        && (!('eventGroupRegistrations' in data) || (data.eventGroupRegistrations is list && data.eventGroupRegistrations.size() <= 100))
+        && (!('foundedAt' in data) || data.foundedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadNameLock(data) {
+      return data.keys().hasAll(['slug', 'hermandadId', 'creatorUid', 'status', 'createdAt'])
+        && data.keys().hasOnly(['slug', 'hermandadId', 'creatorUid', 'status', 'createdAt'])
+        && data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 64 && data.slug.matches('^[a-z0-9-]+$')
+        && isValidId(data.hermandadId)
+        && isValidId(data.creatorUid)
+        && data.status in ['pending', 'approved']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHermandadMembership(data) {
+      return data.keys().hasAll(['userId', 'hermandadId', 'hermandadName', 'role', 'status', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'hermandadId', 'hermandadName', 'role', 'status', 'joinedAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.hermandadId)
+        && data.hermandadName is string && data.hermandadName.size() >= 3 && data.hermandadName.size() <= 60
+        && isValidHermandadRole(data.role)
+        && data.status in ['pending_creation', 'active']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadMember(data) {
+      return data.keys().hasAll(['userId', 'hermandadId', 'name', 'faculty', 'role', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'hermandadId', 'name', 'faculty', 'photo', 'role', 'joinedAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isValidId(data.hermandadId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
+        && (!('photo' in data) || isSafeImageDataOrHttps(data.photo))
+        && isValidHermandadRole(data.role)
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadJoinRequest(data) {
+      return data.keys().hasAll(['id', 'hermandadId', 'userId', 'userName', 'userFaculty', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'hermandadId', 'userId', 'userName', 'userFaculty', 'userPhoto', 'message', 'status', 'reviewedByUid', 'reviewNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.hermandadId)
+        && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 80
+        && data.userFaculty is string && data.userFaculty.size() >= 2 && data.userFaculty.size() <= 120
+        && (!('userPhoto' in data) || isSafeImageDataOrHttps(data.userPhoto))
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 500
+        && data.status in ['pending', 'accepted', 'rejected']
+        && (!('reviewedByUid' in data) || isValidId(data.reviewedByUid))
+        && (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHermandadChatMessage(data) {
+      return data.keys().hasAll(['id', 'hermandadId', 'userId', 'authorName', 'authorRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'hermandadId', 'userId', 'authorName', 'authorRole', 'authorPhoto', 'authorFaculty', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.hermandadId)
+        && isValidId(data.userId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHermandadRole(data.authorRole)
+        && (!('authorPhoto' in data) || isSafeImageDataOrHttps(data.authorPhoto))
+        && (!('authorFaculty' in data) || (data.authorFaculty is string && data.authorFaculty.size() <= 120))
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHermandadWallPost(data) {
+      return data.keys().hasAll(['id', 'hermandadId', 'userId', 'authorName', 'authorRole', 'visibility', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'hermandadId', 'userId', 'authorName', 'authorRole', 'authorPhoto', 'visibility', 'title', 'text', 'photo', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.hermandadId)
+        && isValidId(data.userId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHermandadRole(data.authorRole)
+        && (!('authorPhoto' in data) || isSafeImageDataOrHttps(data.authorPhoto))
+        && data.visibility in ['members', 'public']
+        && (!('title' in data) || (data.title is string && data.title.size() <= 120))
+        && data.text is string && data.text.size() >= 2 && data.text.size() <= 800
+        && (!('photo' in data) || isSafeImageDataOrHttps(data.photo))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHermandadPrivateMeetup(data) {
+      return data.keys().hasAll(['id', 'hermandadId', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'attendeeUids', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'hermandadId', 'title', 'category', 'datetime', 'location', 'maxSpots', 'attendeesCount', 'attendeeUids', 'description', 'userId', 'creatorName', 'status', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.hermandadId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.category in ['Deporte', 'Grupo de estudio', 'Tardeo / Cañas', 'Gaming / Juegos de mesa', 'Playa / Escapada']
+        && data.datetime is string && data.datetime.size() >= 3 && data.datetime.size() <= 80
+        && data.location is string && data.location.size() >= 3 && data.location.size() <= 120
+        && data.maxSpots is number && data.maxSpots >= 2 && data.maxSpots <= 100
+        && data.attendeesCount is number && data.attendeesCount >= 0 && data.attendeesCount <= data.maxSpots
+        && data.attendeeUids is list && data.attendeeUids.size() == data.attendeesCount
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
+        && isValidId(data.userId)
+        && data.creatorName is string && data.creatorName.size() >= 2 && data.creatorName.size() <= 80
+        && data.status in ['active', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    // Unique Hermandad name lock registry
+    match /hermandadNames/{slug} {
+      allow get: if isValidId(slug);
+      allow list: if isModerator();
+      allow create: if isValidId(slug)
+        && isVerifiedStudent()
+        && isValidHermandadNameLock(incoming())
+        && incoming().slug == slug
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/hermandadNames/$(slug))
+        && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId));
+      allow update, delete: if isValidId(slug) && isModerator();
+    }
+
+    // One-active-membership / one-pending-creation lock per student
+    match /hermandadMemberships/{userId} {
+      allow get: if isValidId(userId) && (
+        isOwner(userId)
+        || isModerator()
+        || (isSignedIn() && exists(/databases/$(database)/documents/hermandadMemberships/$(userId)) && isHermandadOfficer(existing().hermandadId))
+      );
+      allow list: if isModerator() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isValidHermandadMembership(incoming())
+        && incoming().userId == userId
+        && incoming().joinedAt == request.time
+        && incoming().updatedAt == request.time
+        && !exists(/databases/$(database)/documents/hermandadMemberships/$(userId))
+        && (
+          // Self pending creation (atomic with hermandades create)
+          (isOwner(userId)
+            && isVerifiedStudent()
+            && incoming().status == 'pending_creation'
+            && incoming().role == 'presidente'
+            && existsAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)))
+          // Officer accepting a join request into an approved hermandad
+          || (isHermandadOfficer(incoming().hermandadId)
+            && isHermandadApproved(incoming().hermandadId)
+            && incoming().status == 'active'
+            && incoming().role == 'miembro'
+            && exists(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)/joinRequests/$(userId))
+            && getAfter(/databases/$(database)/documents/hermandades/$(incoming().hermandadId)/joinRequests/$(userId)).data.status == 'accepted')
+          // Moderator approving creation
+          || isModerator()
+        );
+      allow update: if isValidId(userId)
+        && isValidHermandadMembership(incoming())
+        && incoming().userId == existing().userId
+        && incoming().hermandadId == existing().hermandadId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().updatedAt == request.time
+        && (
+          isModerator()
+          // President changing another member's role (cannot change own role unless transferring presidency)
+          || (isHermandadPresident(existing().hermandadId)
+            && !isOwner(userId)
+            && existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          // President demoting self to miembro during presidency transfer
+          || (isHermandadPresident(existing().hermandadId)
+            && isOwner(userId)
+            && existing().role == 'presidente'
+            && incoming().role == 'miembro'
+            && incoming().status == 'active'
+            && getAfter(/databases/$(database)/documents/hermandades/$(existing().hermandadId)).data.presidentUid != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && (
+        isModerator()
+        || (isOwner(userId) && existing().status == 'active')
+        || (isHermandadPresident(existing().hermandadId) && !isOwner(userId) && existing().role != 'presidente')
+      );
+    }
+
+    // Hermandades main collection + subcollections
+    match /hermandades/{hermandadId} {
+      allow get: if isValidId(hermandadId) && (
+        existing().status == 'approved'
+        || isOwner(existing().creatorUid)
+        || isModerator()
+      );
+      allow list: if resource.data.status == 'approved'
+        || (isSignedIn() && resource.data.creatorUid == request.auth.uid)
+        || isModerator();
+      allow create: if isValidId(hermandadId)
+        && isVerifiedStudent()
+        && getCallerUnilifePoints() >= getHermandadMinPoints()
+        && !exists(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+        && isValidHermandad(incoming())
+        && incoming().id == hermandadId
+        && incoming().status == 'pending'
+        && incoming().creatorUid == request.auth.uid
+        && incoming().presidentUid == request.auth.uid
+        && incoming().memberCount == 0
+        && !('foundedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/hermandadMemberships/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/hermandadNames/$(incoming().nameNormalized));
+      allow update: if isValidId(hermandadId)
+        && isValidHermandad(incoming())
+        && incoming().id == existing().id
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().creatorPointsAtCreation == existing().creatorPointsAtCreation
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Moderator: approve/reject/suspend/dissolve/name-change review
+          isModerator()
+          // President or Vicepresident: edit ficha or request name change (cannot change name/status/memberCount/presidentUid directly)
+          || (isHermandadOfficer(hermandadId)
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && incoming().name == existing().name
+            && incoming().nameNormalized == existing().nameNormalized
+            && incoming().presidentUid == existing().presidentUid
+            && incoming().memberCount == existing().memberCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['logo', 'motto', 'primaryColor', 'secondaryColor', 'description', 'rules', 'selectionProcess', 'selectionDetails', 'acceptingRequests', 'pendingName', 'pendingNameNormalized', 'pendingNameStatus', 'pendingNameRejectionReason', 'eventGroupRegistrations', 'updatedAt']))
+          // Officer accepting join request (+1 memberCount)
+          || (isHermandadOfficer(hermandadId)
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && incoming().memberCount == existing().memberCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']))
+          // President transferring presidency to another existing member
+          || (isHermandadPresident(hermandadId)
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && incoming().presidentUid != existing().presidentUid
+            && exists(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(incoming().presidentUid))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['presidentUid', 'presidentName', 'updatedAt']))
+          // President kicking a member OR active non-president member leaving (-1 memberCount)
+          || (isActiveHermandadMember(hermandadId)
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && existing().memberCount >= 1
+            && incoming().memberCount == existing().memberCount - 1
+            && (
+              (incoming().presidentUid == existing().presidentUid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'updatedAt']))
+              || (isHermandadPresident(hermandadId)
+                && incoming().presidentUid != existing().presidentUid
+                && exists(/databases/$(database)/documents/hermandades/$(hermandadId)/members/$(incoming().presidentUid))
+                && incoming().diff(existing()).affectedKeys().hasOnly(['memberCount', 'presidentUid', 'presidentName', 'updatedAt']))
+            ))
+          // Last remaining member (president) leaving dissolves the hermandad cleanly
+          || (isHermandadPresident(hermandadId)
+            && existing().status == 'approved'
+            && existing().memberCount <= 1
+            && incoming().status == 'dissolved'
+            && incoming().memberCount == 0
+            && incoming().acceptingRequests == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'memberCount', 'acceptingRequests', 'updatedAt']))
+        );
+      allow delete: if isValidId(hermandadId) && isModerator();
+
+      // Public roster of approved hermandad
+      match /members/{userId} {
+        allow get, list: if isValidId(hermandadId) && (
+          isHermandadApproved(hermandadId)
+          || isActiveHermandadMember(hermandadId)
+          || isModerator()
+        );
+        allow create: if isValidId(hermandadId)
+          && isValidId(userId)
+          && isValidHermandadMember(incoming())
+          && incoming().userId == userId
+          && incoming().hermandadId == hermandadId
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isModerator()
+            || (isHermandadOfficer(hermandadId)
+              && isHermandadApproved(hermandadId)
+              && incoming().role == 'miembro'
+              && exists(/databases/$(database)/documents/hermandades/$(hermandadId)/joinRequests/$(userId))
+              && getAfter(/databases/$(database)/documents/hermandades/$(hermandadId)/joinRequests/$(userId)).data.status == 'accepted')
+          );
+        allow update: if isValidId(hermandadId)
+          && isValidId(userId)
+          && isValidHermandadMember(incoming())
+          && incoming().userId == existing().userId
+          && incoming().hermandadId == existing().hermandadId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            isModerator()
+            // President changing another member's role (cannot change own role directly)
+            || (isHermandadPresident(hermandadId)
+              && !isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+            // President demoting self to miembro during presidency transfer
+            || (isHermandadPresident(hermandadId)
+              && isOwner(userId)
+              && existing().role == 'presidente'
+              && incoming().role == 'miembro'
+              && getAfter(/databases/$(database)/documents/hermandades/$(hermandadId)).data.presidentUid != request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']))
+          );
+        allow delete: if isValidId(hermandadId) && isValidId(userId) && (
+          isModerator()
+          || (isOwner(userId) && isActiveHermandadMember(hermandadId))
+          || (isHermandadPresident(hermandadId) && !isOwner(userId) && existing().role != 'presidente')
+        );
+      }
+
+      // Join requests (private to applicant, officers, and moderator)
+      match /joinRequests/{userId} {
+        allow get: if isValidId(hermandadId) && isValidId(userId) && (
+          isOwner(userId)
+          || isHermandadOfficer(hermandadId)
+          || isModerator()
+        );
+        allow list: if isValidId(hermandadId) && (
+          isHermandadOfficer(hermandadId)
+          || isModerator()
+          || (isSignedIn() && resource.data.userId == request.auth.uid)
+        );
+        allow create: if isValidId(hermandadId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isVerifiedStudent()
+          && !exists(/databases/$(database)/documents/hermandadMemberships/$(userId))
+          && isHermandadApproved(hermandadId)
+          && get(/databases/$(database)/documents/hermandades/$(hermandadId)).data.acceptingRequests == true
+          && isValidHermandadJoinRequest(incoming())
+          && incoming().id == userId
+          && incoming().hermandadId == hermandadId
+          && incoming().userId == userId
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(hermandadId)
+          && isValidId(userId)
+          && isValidHermandadJoinRequest(incoming())
+          && incoming().id == existing().id
+          && incoming().hermandadId == existing().hermandadId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            ((isHermandadOfficer(hermandadId) || isModerator())
+              && incoming().status in ['accepted', 'rejected']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewNote', 'updatedAt']))
+            || (isOwner(userId)
+              && isVerifiedStudent()
+              && !exists(/databases/$(database)/documents/hermandadMemberships/$(userId))
+              && existing().status == 'rejected'
+              && incoming().status == 'pending'
+              && isHermandadApproved(hermandadId)
+              && get(/databases/$(database)/documents/hermandades/$(hermandadId)).data.acceptingRequests == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'status', 'userName', 'userFaculty', 'userPhoto', 'updatedAt']))
+          );
+        allow delete: if isValidId(hermandadId) && isValidId(userId) && (
+          (isOwner(userId) && existing().status == 'pending')
+          || isModerator()
+        );
+      }
+
+      // STRICTLY PRIVATE CHAT — ONLY ACTIVE MEMBERS OF THIS APPROVED HERMANDAD
+      match /chatMessages/{messageId} {
+        allow get, list: if isValidId(hermandadId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId);
+        allow create: if isValidId(hermandadId)
+          && isValidId(messageId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId)
+          && isNotBanned()
+          && isValidHermandadChatMessage(incoming())
+          && incoming().id == messageId
+          && incoming().hermandadId == hermandadId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(hermandadId) && isValidId(messageId) && (
+          isModerator()
+          || (isActiveHermandadMember(hermandadId) && (isOwner(existing().userId) || isHermandadPresident(hermandadId)))
+        );
+      }
+
+      // WALL POSTS (public photos/announcements OR strictly member-only internal wall)
+      match /wallPosts/{postId} {
+        allow get: if isValidId(hermandadId) && isValidId(postId) && (
+          (existing().visibility == 'public' && isHermandadApproved(hermandadId))
+          || (isActiveHermandadMember(hermandadId) && isHermandadApproved(hermandadId))
+          || isModerator()
+        );
+        allow list: if isValidId(hermandadId) && (
+          (resource.data.visibility == 'public' && isHermandadApproved(hermandadId))
+          || (isActiveHermandadMember(hermandadId) && isHermandadApproved(hermandadId))
+          || isModerator()
+        );
+        allow create: if isValidId(hermandadId)
+          && isValidId(postId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId)
+          && isNotBanned()
+          && isValidHermandadWallPost(incoming())
+          && incoming().id == postId
+          && incoming().hermandadId == hermandadId
+          && incoming().userId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(hermandadId) && isValidId(postId) && (
+          isModerator()
+          || (isActiveHermandadMember(hermandadId) && (isOwner(existing().userId) || isHermandadOfficer(hermandadId)))
+        );
+      }
+
+      // MEMBERS-ONLY PRIVATE MEETUPS (strictly active members of this approved hermandad)
+      match /privateMeetups/{meetupId} {
+        allow get, list: if isValidId(hermandadId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId);
+        allow create: if isValidId(hermandadId)
+          && isValidId(meetupId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId)
+          && isNotBanned()
+          && isValidHermandadPrivateMeetup(incoming())
+          && incoming().id == meetupId
+          && incoming().hermandadId == hermandadId
+          && incoming().userId == request.auth.uid
+          && incoming().attendeesCount == 1
+          && incoming().attendeeUids.size() == 1
+          && incoming().attendeeUids[0] == request.auth.uid
+          && incoming().status == 'active'
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(hermandadId)
+          && isValidId(meetupId)
+          && isActiveHermandadMember(hermandadId)
+          && isHermandadApproved(hermandadId)
+          && isNotBanned()
+          && isValidHermandadPrivateMeetup(incoming())
+          && incoming().id == existing().id
+          && incoming().hermandadId == existing().hermandadId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['attendeesCount', 'attendeeUids'])
+            || ((isOwner(existing().userId) || isHermandadOfficer(hermandadId))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          );
+        allow delete: if isValidId(hermandadId) && isValidId(meetupId) && (
+          isModerator()
+          || (isActiveHermandadMember(hermandadId) && (isOwner(existing().userId) || isHermandadOfficer(hermandadId)))
+        );
+      }
     }
   }
 }

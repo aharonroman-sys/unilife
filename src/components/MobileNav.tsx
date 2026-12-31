@@ -9,6 +9,7 @@ import {
   MapPin,
   Moon,
   PartyPopper,
+  Shield,
   ShieldCheck,
   Sun,
   User,
@@ -27,7 +28,7 @@ interface MobileNavProps {
   pendingReportsCount?: number;
 }
 
-const EXPLORE_TABS: NavTab[] = ['guia', 'academia', 'trayectos', 'clases', 'moderacion'];
+const EXPLORE_TABS: NavTab[] = ['guia', 'academia', 'hermandades', 'trayectos', 'clases', 'moderacion'];
 
 export function MobileNav({
   activeTab,
@@ -156,6 +157,12 @@ export function MobileNav({
       label: 'Academia y apuntes',
       description: 'Asignaturas, apuntes y opiniones por carrera',
       icon: BookOpen,
+    },
+    {
+      id: 'hermandades',
+      label: 'Hermandades',
+      description: 'Grupos mixtos, chat privado, muro y ranking',
+      icon: Shield,
     },
     {
       id: 'trayectos',

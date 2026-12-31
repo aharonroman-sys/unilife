@@ -15,6 +15,7 @@ export type NavTab =
   | 'inicio'
   | 'pisos'
   | 'academia'
+  | 'hermandades'
   | 'trayectos'
   | 'clases'
   | 'quedadas'
@@ -226,6 +227,10 @@ export interface Meetup {
   userId: string;
   creatorName: string;
   authorFaculty?: string;
+  hermandadId?: string;
+  hermandadName?: string;
+  hermandadLogo?: string;
+  hermandadColor?: string;
   status: 'active' | 'flagged' | 'cancelled';
   createdAt?: unknown;
   previewAttendees?: string[];
@@ -358,7 +363,8 @@ export type ReportTargetCollection =
   | 'meetups'
   | 'spots'
   | 'tutors'
-  | 'carpools';
+  | 'carpools'
+  | 'hermandades';
 
 export interface ModerationReport {
   id: string;
@@ -416,7 +422,7 @@ export interface AnonymousSuggestion {
 
 export interface DeepLinkFocusTarget {
   tab: NavTab;
-  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject' | 'fiesta';
+  kind: 'housing' | 'note' | 'review' | 'meetup' | 'spot' | 'carpool' | 'subject' | 'fiesta' | 'hermandad';
   id: string;
   subjectId?: string;
   nonce: number;
@@ -777,6 +783,157 @@ export interface ModeratorNotification {
   message: string;
   read: boolean;
   readAt?: unknown;
+  createdAt?: unknown;
+}
+
+// ============================================================================
+// HERMANDADES (CAMPUS > HERMANDADES)
+// ============================================================================
+
+export type HermandadStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'suspended'
+  | 'dissolved';
+
+export type HermandadRole =
+  | 'presidente'
+  | 'vicepresidente'
+  | 'tesorero'
+  | 'vocal_fiestas'
+  | 'vocal_deportes'
+  | 'miembro';
+
+export type HermandadSelectionProcess =
+  | 'abierta'
+  | 'solicitud_preguntas'
+  | 'invitacion'
+  | 'mixto';
+
+export interface HermandadesConfig {
+  id: 'hermandadesConfig';
+  minPointsToCreate: number;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+/** Prepared schema for future group registration to bar events / fiestas with the hermandad's logo */
+export interface HermandadEventGroupRegistration {
+  eventId: string;
+  eventTitle: string;
+  registeredByUid: string;
+  registeredAt?: unknown;
+}
+
+export interface Hermandad {
+  id: string;
+  name: string;
+  nameNormalized: string;
+  pendingName?: string;
+  pendingNameNormalized?: string;
+  pendingNameStatus?: 'none' | 'pending' | 'rejected';
+  pendingNameRejectionReason?: string;
+  logo: string;
+  motto: string;
+  primaryColor: string;
+  secondaryColor: string;
+  description: string;
+  rules: string;
+  selectionProcess: HermandadSelectionProcess;
+  selectionDetails?: string;
+  acceptingRequests: boolean;
+  status: HermandadStatus;
+  rejectionReason?: string;
+  creatorUid: string;
+  creatorName: string;
+  creatorPointsAtCreation: number;
+  presidentUid: string;
+  presidentName: string;
+  memberCount: number;
+  /** Prepared data field for future group registration to bar/fiesta events */
+  eventGroupRegistrations?: string[];
+  foundedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HermandadMembership {
+  userId: string;
+  hermandadId: string;
+  hermandadName: string;
+  role: HermandadRole;
+  status: 'pending_creation' | 'active';
+  joinedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HermandadMember {
+  userId: string;
+  hermandadId: string;
+  name: string;
+  faculty: string;
+  photo?: string;
+  role: HermandadRole;
+  joinedAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HermandadJoinRequest {
+  id: string;
+  hermandadId: string;
+  userId: string;
+  userName: string;
+  userFaculty: string;
+  userPhoto?: string;
+  message: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  reviewedByUid?: string;
+  reviewNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HermandadChatMessage {
+  id: string;
+  hermandadId: string;
+  userId: string;
+  authorName: string;
+  authorRole: HermandadRole;
+  authorPhoto?: string;
+  authorFaculty?: string;
+  text: string;
+  createdAt?: unknown;
+}
+
+export interface HermandadWallPost {
+  id: string;
+  hermandadId: string;
+  userId: string;
+  authorName: string;
+  authorRole: HermandadRole;
+  authorPhoto?: string;
+  visibility: 'members' | 'public';
+  title?: string;
+  text: string;
+  photo?: string;
+  createdAt?: unknown;
+}
+
+export interface HermandadPrivateMeetup {
+  id: string;
+  hermandadId: string;
+  title: string;
+  category: MeetupCategory;
+  datetime: string;
+  location: string;
+  maxSpots: number;
+  attendeesCount: number;
+  attendeeUids: string[];
+  description: string;
+  userId: string;
+  creatorName: string;
+  status: 'active' | 'cancelled';
   createdAt?: unknown;
 }
 

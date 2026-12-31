@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Scale,
   Search,
+  Shield,
   ThumbsUp,
   Trash2,
   UploadCloud,
@@ -77,6 +78,7 @@ interface AcademiaSectionProps {
   focusTarget?: DeepLinkFocusTarget | null;
   onConsumeFocusTarget?: () => void;
   onToggleFavorite: (itemKey: string) => void;
+  onNavigateHermandades?: () => void;
   onRequireAuth: () => void;
   onReport: (col: ReportTargetCollection, id: string, title: string) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -419,6 +421,7 @@ export function AcademiaSection({
   focusTarget,
   onConsumeFocusTarget,
   onToggleFavorite,
+  onNavigateHermandades,
   onRequireAuth,
   onReport,
   onNotify,
@@ -1499,6 +1502,27 @@ export function AcademiaSection({
         })()
       ) : (
         <>
+          {onNavigateHermandades && (
+            <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] mb-4">
+              <button
+                type="button"
+                aria-current="page"
+                className="min-h-[44px] px-3.5 py-2 rounded-[10px] bg-[var(--bg-card)] text-[var(--accent)] shadow-[var(--shadow-card)] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" aria-hidden="true" />
+                <span>Academia y apuntes</span>
+              </button>
+              <button
+                type="button"
+                onClick={onNavigateHermandades}
+                className="min-h-[44px] px-3.5 py-2 rounded-[10px] text-xs sm:text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Shield className="w-4 h-4" aria-hidden="true" />
+                <span>Hermandades</span>
+              </button>
+            </div>
+          )}
+
           {/* SUBJECT CATALOG HEADER */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 sm:gap-4 mb-4 sm:mb-6">
             <div>

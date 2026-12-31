@@ -30,9 +30,12 @@ import { TrayectosSection } from './components/TrayectosSection';
 import { UniLifeLogo } from './components/UniLifeLogo';
 import { PageBootSkeleton } from './components/ui';
 
-// Lazy-loaded heavy routes (Moderation + Recharts, Legal pages, 404)
+// Lazy-loaded heavy routes (Moderation + Recharts, Hermandades, Legal pages, 404)
 const ModerationSection = lazy(() =>
   import('./components/ModerationSection').then((m) => ({ default: m.ModerationSection }))
+);
+const HermandadesSection = lazy(() =>
+  import('./components/HermandadesSection').then((m) => ({ default: m.HermandadesSection }))
 );
 const NotFoundPage = lazy(() =>
   import('./components/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
@@ -1532,10 +1535,35 @@ function UniLifeMainApp() {
               focusTarget={focusTarget}
               onConsumeFocusTarget={handleConsumeFocusTarget}
               onToggleFavorite={handleToggleFavorite}
+              onNavigateHermandades={() => handleNavigate('hermandades')}
               onRequireAuth={() => setAuthModalOpen(true)}
               onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
               onNotify={notify}
             />
+          )}
+
+          {!isBusinessUser && activeTab === 'hermandades' && (
+            <Suspense fallback={<PageBootSkeleton />}>
+              <HermandadesSection
+                user={user}
+                userProfile={userProfile}
+                displayCredits={displayCredits}
+                isModerator={isModerator}
+                isBusinessUser={isBusinessUser}
+                focusMode={focusMode}
+                leaderboard={liveLeaderboard}
+                users={allUsers}
+                meetups={meetups}
+                focusTarget={focusTarget}
+                onConsumeFocusTarget={handleConsumeFocusTarget}
+                onToggleMeetupJoin={handleToggleMeetupJoin}
+                onNavigateAcademia={() => handleNavigate('academia')}
+                onNavigateProfile={() => handleNavigate('perfil')}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onReport={(collection, id, title) => setReportTarget({ collection, id, title })}
+                onNotify={notify}
+              />
+            </Suspense>
           )}
 
           {!isBusinessUser && activeTab === 'trayectos' && (
