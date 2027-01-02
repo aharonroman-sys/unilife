@@ -7,7 +7,11 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
+import {
+  DEFAULT_AVATAR_CONFIG,
+  normalizeAvatarConfig,
+  sanitizeAvatarConfigForCredits,
+} from '../data/avatarCatalog';
 import { saveUserAvatarConfig } from '../services/firestoreService';
 import type {
   AvatarConfig,
@@ -133,9 +137,10 @@ export function AvatarProvider({
 
   const saveAvatar = useCallback(
     async (nextConfig: AvatarConfig): Promise<AvatarConfig> => {
-      const clean = applyAvatarLocally(nextConfig);
+      const previous = localAvatarConfig;
+      const clean = sanitizeAvatarConfigForCredits(nextConfig, displayCredits);
       if (!uid) {
-        return clean;
+        return applyAvatarLocally(clean);
       }
       setSavingAvatar(true);
       try {
@@ -145,11 +150,16 @@ export function AvatarProvider({
         writeStoredAvatar(uid, persisted);
         onSyncAppAvatarState?.(persisted);
         return persisted;
+      } catch (err) {
+        // Revert optimistic state if server/Firestore rejected the avatar
+        setLocalAvatarConfig(previous);
+        writeStoredAvatar(uid, previous);
+        throw err;
       } finally {
         setSavingAvatar(false);
       }
     },
-    [uid, displayCredits, applyAvatarLocally, onSyncAppAvatarState]
+    [uid, displayCredits, localAvatarConfig, applyAvatarLocally, onSyncAppAvatarState]
   );
 
   const mergedAvatarsByUid = useMemo(() => {

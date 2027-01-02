@@ -68,6 +68,8 @@ export interface LeaderboardEntry {
   faculty: string;
   credits: number;
   careerStartAcademicYear?: number;
+  avatarCharacterId?: AvatarCharacterId;
+  coronaDorada?: boolean;
   status: 'active' | 'archived';
   updatedAt?: unknown;
 }
@@ -620,6 +622,46 @@ export interface PaymentTransaction {
   createdAt?: unknown;
 }
 
+export type AvatarCharacterId =
+  | 'character-male-a'
+  | 'character-male-b'
+  | 'character-male-c'
+  | 'character-male-d'
+  | 'character-male-e'
+  | 'character-male-f'
+  | 'character-male-g'
+  | 'character-female-a'
+  | 'character-female-b'
+  | 'character-female-c'
+  | 'character-female-d'
+  | 'character-female-e'
+  | 'character-female-f'
+  | 'character-robot'
+  | 'character-alien'
+  | 'character-knight'
+  | 'character-zombie';
+
+export type ReputationLevelId =
+  | 'novato'
+  | 'veterano'
+  | 'jefe_facultad'
+  | 'leyenda'
+  | 'mito_algeciras';
+
+export interface KenneyAvatarCharacter {
+  id: AvatarCharacterId;
+  name: string;
+  shortLabel: string;
+  category: 'normal' | 'especial';
+  modelUrl: string;
+  previewUrl: string;
+  requiredPoints: number;
+  requiredLevelName: string;
+  requiredLevelId: ReputationLevelId;
+  accentColor: string;
+  tagline: string;
+}
+
 export type AvatarBodyBase = 'chico' | 'chica' | 'neutro';
 
 export type AvatarHeadType = 'oval' | 'round' | 'square' | 'chubby';
@@ -700,6 +742,9 @@ export interface AvatarSelectedColors {
 }
 
 export interface AvatarConfig {
+  characterId?: AvatarCharacterId;
+  coronaDorada?: boolean;
+  peanaDorada?: boolean;
   genero: AvatarBodyBase;
   cabezaTipo: AvatarHeadType;
   pielColor: string;

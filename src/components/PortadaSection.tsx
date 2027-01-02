@@ -62,6 +62,7 @@ import {
 import type {
   AcademicAlert,
   AppFocusMode,
+  AvatarCharacterId,
   AvatarConfig,
   AvatarUsuario,
   CarpoolPassenger,
@@ -82,6 +83,13 @@ import type {
   TutorOffer,
   UserProfile,
 } from '../types/unilife';
+import {
+  isGoldenCrownUnlocked,
+  resolveFallbackCharacterForUid,
+} from '../data/avatarCatalog';
+import { useOptionalAvatar } from '../context/AvatarContext';
+import { Avatar3DViewerModal } from './avatar3d/Avatar3DViewerModal';
+import { AvatarPortraitSvg } from './avatar3d/AvatarPortraitSvg';
 import { FacultyBadge } from './FacultyBadge';
 import { FiestaCommentsPanel } from './FiestaCommentsPanel';
 import { LivePollsFeed } from './LivePollsFeed';
@@ -175,39 +183,45 @@ function SectionHeader({
   );
 }
 
-const RANK_AVATAR_TONES = [
-  'bg-[#2563EB] text-white',
-  'bg-[#C81E5A] text-white',
-  'bg-[#047857] text-white',
-  'bg-[#7C3AED] text-white',
-  'bg-[#D97706] text-white',
-];
-
-function StudentInitialAvatar({
+function StudentRankingAvatar({
   name,
-  index,
+  characterId,
+  reputationPoints,
+  goldenEdition,
   size = 'md',
+  onClick,
 }: {
   name: string;
-  index: number;
+  characterId: AvatarCharacterId;
+  reputationPoints: number;
+  goldenEdition?: boolean;
   size?: 'sm' | 'md' | 'lg';
+  onClick?: () => void;
 }) {
-  const initial = (name || 'U').trim().charAt(0).toUpperCase();
   const dims =
     size === 'lg'
-      ? 'w-14 h-14 text-lg'
+      ? 'w-14 h-14'
       : size === 'md'
-      ? 'w-11 h-11 text-base'
-      : 'w-9 h-9 text-xs';
+      ? 'w-12 h-12'
+      : 'w-9 h-9';
+  const hasGold = Boolean(goldenEdition && isGoldenCrownUnlocked(reputationPoints));
   return (
-    <span
-      aria-hidden="true"
-      className={`${dims} rounded-[999px] font-display font-extrabold flex items-center justify-center shrink-0 ${
-        RANK_AVATAR_TONES[index % RANK_AVATAR_TONES.length]
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Ver Avatar 3D de ${name}`}
+      className={`${dims} rounded-[999px] overflow-hidden shrink-0 border-2 transition-transform hover:scale-105 cursor-pointer ${
+        hasGold
+          ? 'border-amber-400 ring-2 ring-amber-400/35 shadow-[0_0_12px_rgba(245,158,11,0.45)]'
+          : 'border-purple-400/60 shadow-sm'
       }`}
     >
-      {initial}
-    </span>
+      <AvatarPortraitSvg
+        characterId={characterId}
+        reputationPoints={reputationPoints}
+        goldenEdition={hasGold}
+      />
+    </button>
   );
 }
 
@@ -351,6 +365,17 @@ export function PortadaSection({
   const findSubjectName = (subjectId: string) =>
     findSubjectByIdOrLegacy(subjects, subjectId)?.name || 'Asignatura UCA';
 
+  const avatarCtx = useOptionalAvatar();
+  const mergedAvatarsByUid = avatarCtx?.avatarsByUid || avatarsByUid;
+  const effectiveSelfAvatar = avatarCtx?.avatarConfig || userAvatarConfig;
+  const [inspectedRankAvatar, setInspectedRankAvatar] = useState<{
+    studentName: string;
+    faculty?: string;
+    reputationPoints: number;
+    characterId: AvatarCharacterId;
+    avatarConfig?: Partial<AvatarConfig>;
+  } | null>(null);
+
   // === RANKING DATA (unchanged business logic — renders existing data cleanly) ===
   type RankedStudent = {
     key: string;
@@ -359,6 +384,24 @@ export function PortadaSection({
     faculty: string;
     credits: number;
     isRealAccount: boolean;
+    avatarCharacterId?: AvatarCharacterId;
+    coronaDorada?: boolean;
+  };
+
+  const resolveStudentAvatar = (student: RankedStudent) => {
+    const isSelf = Boolean(user && student.uid === user.uid);
+    const liveAvatar = student.uid ? mergedAvatarsByUid[student.uid]?.avatarConfig : undefined;
+    const configSource = isSelf ? effectiveSelfAvatar || liveAvatar : liveAvatar;
+    const charId: AvatarCharacterId =
+      configSource?.characterId ||
+      student.avatarCharacterId ||
+      resolveFallbackCharacterForUid(student.uid || student.key);
+    const hasGold =
+      isGoldenCrownUnlocked(student.credits) &&
+      (configSource
+        ? Boolean(configSource.coronaDorada || configSource.peanaDorada)
+        : student.coronaDorada !== false);
+    return { charId, hasGold, configSource };
   };
 
   const rankingMap = new Map<string, RankedStudent>();
@@ -375,6 +418,8 @@ export function PortadaSection({
       faculty: entry.faculty || 'ETSIA (Ingeniería)',
       credits: Math.max(0, Math.round(Number(entry.credits) || 0)),
       isRealAccount: true,
+      avatarCharacterId: entry.avatarCharacterId,
+      coronaDorada: entry.coronaDorada,
     });
   }
 
@@ -388,6 +433,10 @@ export function PortadaSection({
       faculty: userProfile.faculty || existingSelf?.faculty || 'ETSIA (Ingeniería)',
       credits: Math.max(0, Math.round(displayCredits)),
       isRealAccount: true,
+      avatarCharacterId:
+        effectiveSelfAvatar?.characterId || existingSelf?.avatarCharacterId,
+      coronaDorada:
+        Boolean(effectiveSelfAvatar?.coronaDorada || effectiveSelfAvatar?.peanaDorada),
     });
   }
 
@@ -909,11 +958,27 @@ export function PortadaSection({
                       <span>#{place}</span>
                     </span>
 
-                    <StudentInitialAvatar
-                      name={entry.name}
-                      index={place - 1}
-                      size={isFirst ? 'lg' : 'md'}
-                    />
+                    {(() => {
+                      const av = resolveStudentAvatar(entry);
+                      return (
+                        <StudentRankingAvatar
+                          name={entry.name}
+                          characterId={av.charId}
+                          reputationPoints={entry.credits}
+                          goldenEdition={av.hasGold}
+                          size={isFirst ? 'lg' : 'md'}
+                          onClick={() =>
+                            setInspectedRankAvatar({
+                              studentName: entry.name,
+                              faculty: entry.faculty,
+                              reputationPoints: entry.credits,
+                              characterId: av.charId,
+                              avatarConfig: av.configSource,
+                            })
+                          }
+                        />
+                      );
+                    })()}
 
                     <div className="w-full min-w-0">
                       <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
@@ -971,7 +1036,27 @@ export function PortadaSection({
                         <span className="w-7 text-center text-xs font-extrabold text-[var(--text-secondary)] tabular-nums shrink-0">
                           #{rankPos}
                         </span>
-                        <StudentInitialAvatar name={student.name} index={rankPos} size="sm" />
+                        {(() => {
+                          const av = resolveStudentAvatar(student);
+                          return (
+                            <StudentRankingAvatar
+                              name={student.name}
+                              characterId={av.charId}
+                              reputationPoints={student.credits}
+                              goldenEdition={av.hasGold}
+                              size="sm"
+                              onClick={() =>
+                                setInspectedRankAvatar({
+                                  studentName: student.name,
+                                  faculty: student.faculty,
+                                  reputationPoints: student.credits,
+                                  characterId: av.charId,
+                                  avatarConfig: av.configSource,
+                                })
+                              }
+                            />
+                          );
+                        })()}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-sm font-bold text-[var(--text-primary)] truncate">
@@ -1021,7 +1106,27 @@ export function PortadaSection({
                   <span className="w-7 text-center text-xs font-extrabold text-[var(--accent)] tabular-nums">
                     #{selfRankIndex + 1}
                   </span>
-                  <StudentInitialAvatar name={selfRankEntry.name} index={selfRankIndex} size="sm" />
+                  {(() => {
+                    const av = resolveStudentAvatar(selfRankEntry);
+                    return (
+                      <StudentRankingAvatar
+                        name={selfRankEntry.name}
+                        characterId={av.charId}
+                        reputationPoints={selfRankEntry.credits}
+                        goldenEdition={av.hasGold}
+                        size="sm"
+                        onClick={() =>
+                          setInspectedRankAvatar({
+                            studentName: selfRankEntry.name,
+                            faculty: selfRankEntry.faculty,
+                            reputationPoints: selfRankEntry.credits,
+                            characterId: av.charId,
+                            avatarConfig: av.configSource,
+                          })
+                        }
+                      />
+                    );
+                  })()}
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[var(--text-primary)] truncate">
                       {selfRankEntry.name} · Tu posición
@@ -1053,6 +1158,18 @@ export function PortadaSection({
           </div>
         )}
       </Card>
+
+      {inspectedRankAvatar && (
+        <Avatar3DViewerModal
+          isOpen={Boolean(inspectedRankAvatar)}
+          onClose={() => setInspectedRankAvatar(null)}
+          studentName={inspectedRankAvatar.studentName}
+          faculty={inspectedRankAvatar.faculty}
+          reputationPoints={inspectedRankAvatar.reputationPoints}
+          characterId={inspectedRankAvatar.characterId}
+          avatarConfig={inspectedRankAvatar.avatarConfig}
+        />
+      )}
 
       {/* Degree Personalization Hint */}
       {user && !hasSelectedDegree && (

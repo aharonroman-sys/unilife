@@ -1276,6 +1276,17 @@ function UniLifeMainApp() {
         [user.uid]: nextEntry,
       }));
       setUserProfile((prev) => (prev ? { ...prev, avatarConfig: cleanConfig } : prev));
+      setLiveLeaderboard((prev) =>
+        prev.map((row) =>
+          row.uid === user.uid
+            ? {
+                ...row,
+                avatarCharacterId: cleanConfig.characterId,
+                coronaDorada: Boolean(cleanConfig.coronaDorada && safePoints >= 10000),
+              }
+            : row
+        )
+      );
     },
     [user, displayCredits]
   );

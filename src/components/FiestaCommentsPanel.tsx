@@ -57,6 +57,7 @@ export function FiestaCommentsPanel({
   const [inspectedAvatar, setInspectedAvatar] = useState<{
     studentName: string;
     faculty?: string;
+    reputationPoints?: number;
     avatarConfig: AvatarConfig;
     gestureId: AvatarGestureId;
   } | null>(null);
@@ -200,6 +201,7 @@ export function FiestaCommentsPanel({
                         setInspectedAvatar({
                           studentName: comment.authorName,
                           faculty: comment.authorFaculty,
+                          reputationPoints: liveAuthor?.puntosUnilife,
                           avatarConfig: resolvedConfig,
                           gestureId: resolvedGesture,
                         })
@@ -209,6 +211,7 @@ export function FiestaCommentsPanel({
                     >
                       <AvatarPortraitSvg
                         config={resolvedConfig}
+                        reputationPoints={liveAuthor?.puntosUnilife}
                         gestureId={resolvedGesture}
                         showGestureBadge
                       />
@@ -260,6 +263,7 @@ export function FiestaCommentsPanel({
           onClose={() => setInspectedAvatar(null)}
           studentName={inspectedAvatar.studentName}
           faculty={inspectedAvatar.faculty}
+          reputationPoints={inspectedAvatar.reputationPoints}
           avatarConfig={inspectedAvatar.avatarConfig}
           gestureId={inspectedAvatar.gestureId}
         />

@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Crown,
   ExternalLink,
   FileText,
   GraduationCap,
@@ -36,10 +37,17 @@ import {
 } from 'lucide-react';
 import { Button, Card } from './ui';
 import {
+  DEFAULT_AVATAR_CHARACTER_ID,
   DEFAULT_AVATAR_CONFIG,
-  FREE_AVATAR_GESTURE_IDS,
-  getGestureCatalogItem,
+  getAvatarCharacterById,
+  GOLDEN_CROWN_LEVEL_NAME,
+  GOLDEN_CROWN_REQUIRED_POINTS,
+  isAvatarCharacterUnlocked,
+  isGoldenCrownUnlocked,
+  KENNEY_AVATAR_CHARACTERS,
   normalizeAvatarConfig,
+  sanitizeAvatarConfigForCredits,
+  syncAvatarConfigFields,
 } from '../data/avatarCatalog';
 import { BARRIOS, HABITS_OPTIONS } from '../data/campusData';
 import {
@@ -63,6 +71,7 @@ import {
   getCareerYearFromStart,
   getCurrentAcademicYear,
   RANK_LADDER,
+  REPUTATION_LEVELS,
 } from '../lib/ranks';
 import {
   deleteContentItem,
@@ -194,6 +203,11 @@ export function PerfilSection({
     )
   );
   const effectiveAvatar = avatarCtx?.avatarConfig || avatarConfig;
+  const [inlinePreviewCharId, setInlinePreviewCharId] = useState(
+    () => effectiveAvatar.characterId || DEFAULT_AVATAR_CHARACTER_ID
+  );
+  const [savingInlineAvatar, setSavingInlineAvatar] = useState(false);
+  const [inlineReactionNonce, setInlineReactionNonce] = useState(0);
 
   const [name, setName] = useState('');
   const [age, setAge] = useState(20);
@@ -279,12 +293,15 @@ export function PerfilSection({
   useEffect(() => {
     if (avatarCtx?.avatarConfig) {
       setAvatarConfig(avatarCtx.avatarConfig);
+      setInlinePreviewCharId(avatarCtx.avatarConfig.characterId || DEFAULT_AVATAR_CHARACTER_ID);
       return;
     }
     if (userAvatarConfig || userProfile?.avatarConfig) {
-      setAvatarConfig(
-        normalizeAvatarConfig(userAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG)
+      const clean = normalizeAvatarConfig(
+        userAvatarConfig || userProfile?.avatarConfig || DEFAULT_AVATAR_CONFIG
       );
+      setAvatarConfig(clean);
+      setInlinePreviewCharId(clean.characterId || DEFAULT_AVATAR_CHARACTER_ID);
     }
   }, [avatarCtx?.avatarConfig, userAvatarConfig, userProfile?.avatarConfig]);
 
@@ -858,13 +875,36 @@ export function PerfilSection({
     : careerYear;
   const rankInfo = getCareerRankInfo(effectiveCareerYear);
   const activityRank = getActivityRankInfo(displayCredits);
+  const activityProgressPct = activityRank.progressPct;
+  const hasGoldenCrown = isGoldenCrownUnlocked(displayCredits);
+  const effectiveGoldenActive =
+    hasGoldenCrown && (effectiveAvatar.coronaDorada !== false || effectiveAvatar.peanaDorada !== false);
+  const inlinePreviewMeta = getAvatarCharacterById(inlinePreviewCharId);
+  const inlinePreviewUnlocked = isAvatarCharacterUnlocked(inlinePreviewCharId, displayCredits);
+  const equippedCharId = effectiveAvatar.characterId || DEFAULT_AVATAR_CHARACTER_ID;
+  const hasUnsavedInlineChar = inlinePreviewUnlocked && inlinePreviewCharId !== equippedCharId;
 
-  const activityProgressPct = (() => {
-    if (!activityRank.nextThreshold) return 100;
-    const prevFloor = activityRank.nextThreshold === 140 ? 50 : 0;
-    const span = activityRank.nextThreshold - prevFloor;
-    return Math.min(100, Math.max(4, Math.round(((activityRank.credits - prevFloor) / span) * 100)));
-  })();
+  const handleSaveAvatarSelection = async (nextCfg: AvatarConfig) => {
+    const safeCfg = sanitizeAvatarConfigForCredits(nextCfg, displayCredits);
+    setSavingInlineAvatar(true);
+    try {
+      const saved = avatarCtx
+        ? await avatarCtx.saveAvatar(safeCfg)
+        : await saveUserAvatarConfig(user.uid, safeCfg, displayCredits);
+      setAvatarConfig(saved);
+      setInlinePreviewCharId(saved.characterId || DEFAULT_AVATAR_CHARACTER_ID);
+      onProfileSaved();
+      onNotify('Avatar 3D guardado y sincronizado en tu perfil y ranking', 'success');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'No se pudo guardar el Avatar 3D',
+        'error'
+      );
+      throw err;
+    } finally {
+      setSavingInlineAvatar(false);
+    }
+  };
 
   const careerProgressPct = Math.min(100, Math.round((rankInfo.tier / 5) * 100));
   const totalNoteLikes = myNotes.reduce((sum, n) => sum + (Number(n.likesCount) || 0), 0);
@@ -918,18 +958,44 @@ export function PerfilSection({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             {photo ? (
-              <img
-                src={photo}
-                alt={name || 'Avatar'}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] object-cover border-2 border-[var(--accent-border)] shrink-0"
-              />
-            ) : (
-              <div
-                aria-hidden="true"
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] ds-btn-primary text-white font-display font-extrabold text-2xl sm:text-3xl flex items-center justify-center shrink-0"
-              >
-                {(name || user.displayName || 'U').trim().charAt(0).toUpperCase()}
+              <div className="relative shrink-0">
+                <img
+                  src={photo}
+                  alt={name || 'Avatar'}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] object-cover border-2 border-[var(--accent-border)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => isOwnProfile && setAvatarStudioOpen(true)}
+                  title={`Avatar 3D: ${getAvatarCharacterById(equippedCharId).name}`}
+                  className={`absolute -bottom-1 -right-1 w-8 h-8 rounded-full overflow-hidden border-2 shadow cursor-pointer ${
+                    effectiveGoldenActive ? 'border-amber-400' : 'border-pink-500'
+                  }`}
+                >
+                  <AvatarPortraitSvg
+                    config={effectiveAvatar}
+                    reputationPoints={displayCredits}
+                    goldenEdition={effectiveGoldenActive}
+                  />
+                </button>
               </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => isOwnProfile && setAvatarStudioOpen(true)}
+                title={`Avatar 3D: ${getAvatarCharacterById(equippedCharId).name}`}
+                className={`w-16 h-16 sm:w-20 sm:h-20 rounded-[999px] overflow-hidden border-2 shrink-0 shadow cursor-pointer ${
+                  effectiveGoldenActive
+                    ? 'border-amber-400 ring-2 ring-amber-400/35'
+                    : 'border-pink-500/70'
+                }`}
+              >
+                <AvatarPortraitSvg
+                  config={effectiveAvatar}
+                  reputationPoints={displayCredits}
+                  goldenEdition={effectiveGoldenActive}
+                />
+              </button>
             )}
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1140,64 +1206,268 @@ export function PerfilSection({
       {/* SUBSECTION 1: HÁBITOS Y CONTACTO */}
       {activeSubTab === 'habitos' && (
         <div className="space-y-5 sm:space-y-6 animate-fade-in">
-          {/* Interactive 3D Avatar Showcase */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-            <div className="md:col-span-5 w-full h-[275px] sm:h-[310px] min-h-[250px] overflow-hidden rounded-2xl">
-              {avatarStudioOpen ? (
-                <div className="w-full h-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 flex items-center justify-center">
-                  <AvatarPortraitSvg
+          {/* Interactive 3D Avatar Showcase — Kenney Mini Characters */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+              <div className="md:col-span-5 w-full h-[290px] sm:h-[325px] min-h-[260px] overflow-hidden rounded-2xl border border-purple-500/20">
+                {avatarStudioOpen ? (
+                  <div className="w-full h-full rounded-2xl overflow-hidden bg-[#120E24] flex items-center justify-center p-4">
+                    <AvatarPortraitSvg
+                      config={effectiveAvatar}
+                      characterId={inlinePreviewCharId}
+                      reputationPoints={displayCredits}
+                      goldenEdition={effectiveGoldenActive && inlinePreviewUnlocked}
+                      className="w-44 h-44 rounded-2xl"
+                    />
+                  </div>
+                ) : (
+                  <Avatar3DCanvas
                     config={effectiveAvatar}
-                    gestureId={effectiveAvatar.gestoEquipadoId}
-                    className="w-56 h-56"
+                    characterId={inlinePreviewCharId}
+                    goldenEdition={effectiveGoldenActive && inlinePreviewUnlocked}
+                    lockedPreview={!inlinePreviewUnlocked}
+                    lockedLabel={`Se desbloquea en el nivel ${inlinePreviewMeta.requiredLevelName}`}
+                    reactionNonce={inlineReactionNonce}
+                    heightClass="w-full h-full min-h-[260px]"
+                    compact
                   />
-                </div>
-              ) : (
-                <Avatar3DCanvas
-                  config={effectiveAvatar}
-                  activeGesture={effectiveAvatar.gestoEquipadoId}
-                  heightClass="w-full h-full min-h-[250px]"
-                  autoFitMargin={1.16}
-                  compact
-                />
-              )}
-            </div>
-            <div className="md:col-span-7 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-pink-500" />
-                  <h2 className="font-display font-bold text-lg text-slate-900">
-                    Mi Avatar 3D Interactivo
-                  </h2>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-800 dark:text-amber-300 text-xs font-extrabold tabular-nums">
-                  {displayCredits} pts UniLife
-                </span>
+                )}
               </div>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                Tu personaje 3D animado aparece en tus comentarios de Fiestas Universitarias y reacciona con tu gesto equipado en vivo.
-              </p>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold">
-                  {getGestureCatalogItem(effectiveAvatar.gestoEquipadoId).emoji}{' '}
-                  Gesto: {getGestureCatalogItem(effectiveAvatar.gestoEquipadoId).nombre}
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold tabular-nums">
-                  Gestos desbloqueados: {new Set([...FREE_AVATAR_GESTURE_IDS, ...unlockedGestures.map((g) => g.gestoId)]).size}/8
-                </span>
-              </div>
-              {isOwnProfile && (
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setAvatarStudioOpen(true)}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-indigo-600 to-pink-600 hover:brightness-105 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Personalizar Avatar y Gestos 3D</span>
-                  </button>
+
+              <div className="md:col-span-7 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-pink-500" />
+                    <h2 className="font-display font-extrabold text-lg text-slate-900 dark:text-white">
+                      Mi Avatar 3D Interactivo
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full border text-xs font-extrabold inline-flex items-center gap-1 ${activityRank.badgeBgClass}`}
+                    >
+                      {hasGoldenCrown ? (
+                        <Crown className="w-3.5 h-3.5 text-amber-500" />
+                      ) : (
+                        <Award className="w-3.5 h-3.5" />
+                      )}
+                      <span>{activityRank.title}</span>
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-pink-500/15 border border-pink-400/35 text-pink-700 dark:text-pink-300 text-xs font-extrabold tabular-nums">
+                      {displayCredits.toLocaleString('es-ES')} pts
+                    </span>
+                  </div>
                 </div>
-              )}
+
+                {/* Level & Progress Bar to Next Unlock */}
+                <div className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/90 dark:bg-slate-800/60 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                      {activityRank.nextTitle ? (
+                        <>
+                          Próximo nivel:{' '}
+                          <span className="text-pink-600 dark:text-pink-400">
+                            {activityRank.nextTitle}
+                          </span>{' '}
+                          ({activityRank.nextThreshold?.toLocaleString('es-ES')} pts)
+                        </>
+                      ) : (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          ¡Mito de Algeciras! Corona dorada y peana dorada desbloqueadas.
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-extrabold text-purple-600 dark:text-purple-300 tabular-nums">
+                      {activityRank.nextThreshold
+                        ? `${activityProgressPct}%`
+                        : 'Máximo'}
+                    </span>
+                  </div>
+                  <div className="h-2.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-pink-500 via-purple-500 to-amber-400 transition-all duration-500"
+                      style={{ width: `${Math.max(4, activityProgressPct)}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    {activityRank.nextUnlockSummary
+                      ? `Desbloquea: ${activityRank.nextUnlockSummary}. Te faltan ${activityRank.pointsToNext.toLocaleString(
+                          'es-ES'
+                        )} pts · Los puntos son reputación y nunca se gastan.`
+                      : 'Todos los personajes especiales y la corona + peana dorada están desbloqueados permanentemente.'}
+                  </p>
+                </div>
+
+                {/* Selected Character Info */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold">
+                      {inlinePreviewMeta.name}
+                    </span>
+                    {!inlinePreviewUnlocked ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold inline-flex items-center gap-1">
+                        <Lock className="w-3 h-3" />
+                        <span>Se desbloquea en el nivel {inlinePreviewMeta.requiredLevelName}</span>
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                        Toca el avatar para saludar · Gira 360°
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {isOwnProfile && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {hasUnsavedInlineChar && (
+                      <button
+                        type="button"
+                        disabled={savingInlineAvatar}
+                        onClick={() =>
+                          void handleSaveAvatarSelection(
+                            syncAvatarConfigFields({
+                              ...effectiveAvatar,
+                              characterId: inlinePreviewCharId,
+                              coronaDorada: hasGoldenCrown ? effectiveGoldenActive : false,
+                              peanaDorada: hasGoldenCrown ? effectiveGoldenActive : false,
+                            })
+                          )
+                        }
+                        className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-105 disabled:opacity-60 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>
+                          {savingInlineAvatar
+                            ? 'Guardando...'
+                            : `Guardar ${inlinePreviewMeta.shortLabel}`}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setAvatarStudioOpen(true)}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#6366F1] via-purple-600 to-pink-600 hover:brightness-105 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      <span>Elegir Personaje 3D</span>
+                    </button>
+
+                    {hasGoldenCrown ? (
+                      <button
+                        type="button"
+                        disabled={savingInlineAvatar}
+                        onClick={() =>
+                          void handleSaveAvatarSelection(
+                            syncAvatarConfigFields({
+                              ...effectiveAvatar,
+                              coronaDorada: !effectiveGoldenActive,
+                              peanaDorada: !effectiveGoldenActive,
+                            })
+                          )
+                        }
+                        className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                          effectiveGoldenActive
+                            ? 'bg-amber-400/20 border-amber-400 text-amber-800 dark:text-amber-300'
+                            : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <Crown className="w-3.5 h-3.5 text-amber-500" />
+                        <span>{effectiveGoldenActive ? 'Corona dorada ON' : 'Activar corona dorada'}</span>
+                      </button>
+                    ) : (
+                      <span
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[11px] font-semibold inline-flex items-center gap-1.5"
+                        title={`Corona dorada y peana dorada · ${GOLDEN_CROWN_REQUIRED_POINTS.toLocaleString('es-ES')} pts`}
+                      >
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>Corona dorada: Se desbloquea en el nivel {GOLDEN_CROWN_LEVEL_NAME}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
+
+            {/* Inline Quick Character Strip (lazy 2 KB PNG previews — never loads 17 GLBs at once) */}
+            {isOwnProfile && (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    Selector rápido de personajes (13 base + 4 especiales)
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Desliza para previsualizar en 3D
+                  </span>
+                </div>
+                <div className="flex items-stretch gap-2 overflow-x-auto pb-1.5 scroll-smooth">
+                  {KENNEY_AVATAR_CHARACTERS.map((char) => {
+                    const unlocked = isAvatarCharacterUnlocked(char.id, displayCredits);
+                    const isPreviewing = inlinePreviewCharId === char.id;
+                    const isEquipped = equippedCharId === char.id;
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        onClick={() => {
+                          setInlinePreviewCharId(char.id);
+                          if (unlocked) {
+                            setInlineReactionNonce((n) => n + 1);
+                          } else {
+                            onNotify(
+                              `${char.name}: Se desbloquea en el nivel ${char.requiredLevelName} (${char.requiredPoints.toLocaleString(
+                                'es-ES'
+                              )} pts).`,
+                              'info'
+                            );
+                          }
+                        }}
+                        className={`relative w-[88px] shrink-0 rounded-xl p-1.5 border flex flex-col items-center justify-between gap-1 text-center transition-all cursor-pointer ${
+                          !unlocked
+                            ? isPreviewing
+                              ? 'bg-slate-200/80 dark:bg-slate-800 border-slate-400 opacity-90'
+                              : 'bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-70'
+                            : isPreviewing
+                            ? 'bg-purple-50 dark:bg-purple-950/60 border-2 border-pink-500 shadow-sm'
+                            : isEquipped
+                            ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-purple-400'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-purple-400'
+                        }`}
+                      >
+                        {!unlocked ? (
+                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-slate-700 text-white flex items-center justify-center">
+                            <Lock className="w-2.5 h-2.5" />
+                          </span>
+                        ) : isEquipped ? (
+                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-pink-500 text-white flex items-center justify-center">
+                            <CheckCircle2 className="w-3 h-3" />
+                          </span>
+                        ) : null}
+
+                        <img
+                          src={char.previewUrl}
+                          alt={char.name}
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          className={`w-11 h-11 object-contain ${
+                            unlocked ? '' : 'grayscale opacity-55'
+                          }`}
+                        />
+                        <span className="text-[10px] font-bold text-slate-800 dark:text-slate-100 truncate w-full">
+                          {char.shortLabel}
+                        </span>
+                        {!unlocked && (
+                          <span className="text-[8.5px] leading-tight text-slate-500 dark:text-slate-400 line-clamp-2">
+                            Se desbloquea en el nivel {char.requiredLevelName}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <form
@@ -1952,30 +2222,78 @@ export function PerfilSection({
             </div>
           </div>
 
-          {/* Unlockable 3D Gestures Quick Card */}
+          {/* Reputation Avatar Unlocks Ladder (points are NEVER spent) */}
           {isOwnProfile && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 shrink-0">
-                  <AvatarPortraitSvg config={effectiveAvatar} gestureId={effectiveAvatar.gestoEquipadoId} />
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-14 h-14 rounded-2xl overflow-hidden border border-slate-200 bg-slate-950 shrink-0">
+                    <AvatarPortraitSvg
+                      config={effectiveAvatar}
+                      reputationPoints={displayCredits}
+                      goldenEdition={effectiveGoldenActive}
+                    />
+                  </div>
+                  <div className="space-y-0.5">
+                    <h2 className="font-display font-bold text-base text-slate-900">
+                      Desbloqueos de Avatar 3D por Reputación
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Reputación actual:{' '}
+                      <strong className="tabular-nums text-slate-900">
+                        {displayCredits.toLocaleString('es-ES')} pts UniLife
+                      </strong>{' '}
+                      · Tus puntos nunca se gastan: desbloquean personajes especiales de forma permanente.
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-0.5">
-                  <h2 className="font-display font-bold text-base text-slate-900">
-                    Canjea tus pts UniLife por Gestos 3D
-                  </h2>
-                  <p className="text-xs text-slate-600">
-                    Saldo actual: <strong className="tabular-nums text-slate-900">{displayCredits} pts UniLife</strong> · Desbloquea Brindis, Selfie, Perreo, DJ Drop o Confeti para tu Avatar 3D.
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setAvatarStudioOpen(true)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:brightness-105 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                  <span>Abrir Mi Avatar 3D</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setAvatarStudioOpen(true)}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Abrir Tienda de Gestos 3D</span>
-              </button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                {REPUTATION_LEVELS.map((lvl) => {
+                  const reached = displayCredits >= lvl.minCredits;
+                  const isCurrent = activityRank.id === lvl.id;
+                  return (
+                    <div
+                      key={lvl.id}
+                      className={`rounded-xl border p-2.5 space-y-1 transition-all ${
+                        isCurrent
+                          ? 'border-pink-500 bg-pink-50/60 ring-2 ring-pink-500/20'
+                          : reached
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : 'border-slate-200 bg-slate-100/80 opacity-75 grayscale'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-extrabold text-slate-900 truncate">
+                          {lvl.title}
+                        </span>
+                        {reached ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        ) : (
+                          <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[11px] font-bold text-slate-700 tabular-nums">
+                        {lvl.minCredits.toLocaleString('es-ES')} pts
+                      </p>
+                      <p className="text-[10px] text-slate-600 leading-snug">
+                        {reached
+                          ? lvl.unlockSummary
+                          : `Se desbloquea en el nivel ${lvl.title}: ${lvl.unlockSummary}`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -2133,19 +2451,7 @@ export function PerfilSection({
           puntosUnilife={displayCredits}
           unlockedGestures={unlockedGestures}
           userId={user.uid}
-          onSave={async (nextCfg) => {
-            try {
-              const saved = avatarCtx
-                ? await avatarCtx.saveAvatar(nextCfg)
-                : await saveUserAvatarConfig(user.uid, nextCfg, displayCredits);
-              setAvatarConfig(saved);
-              onProfileSaved();
-              onNotify('Avatar 3D guardado y sincronizado en todo UniLife', 'success');
-            } catch {
-              onNotify('No se pudo guardar la configuración del Avatar 3D', 'error');
-              throw new Error('SAVE_AVATAR_FAILED');
-            }
-          }}
+          onSave={handleSaveAvatarSelection}
           onPointsUpdated={onAvatarPointsUpdated}
           onNotify={onNotify}
         />

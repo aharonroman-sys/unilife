@@ -103,10 +103,55 @@ service cloud.firestore {
         && (!('zapatillas' in m) || (m.zapatillas is string && m.zapatillas.size() == 7));
     }
 
+    function isValidKenneyCharacterId(charId) {
+      return charId is string && charId in [
+        'character-male-a',
+        'character-male-b',
+        'character-male-c',
+        'character-male-d',
+        'character-male-e',
+        'character-male-f',
+        'character-male-g',
+        'character-female-a',
+        'character-female-b',
+        'character-female-c',
+        'character-female-d',
+        'character-female-e',
+        'character-female-f',
+        'character-robot',
+        'character-alien',
+        'character-knight',
+        'character-zombie'
+      ];
+    }
+
+    function requiredPointsForAvatarCharacter(charId) {
+      return (charId == 'character-robot' || charId == 'character-alien') ? 1500
+        : (charId == 'character-knight') ? 3000
+        : (charId == 'character-zombie') ? 6000
+        : (isValidKenneyCharacterId(charId) ? 0 : 999999999);
+    }
+
+    function getAuthoritativeUserCredits(userId) {
+      let uPath = /databases/$(database)/documents/users/$(userId);
+      return exists(uPath) ? get(uPath).data.get('credits', 0) : 0;
+    }
+
+    function isAllowedAvatarConfigForCredits(cfg, credits) {
+      return (!('characterId' in cfg)
+          || (isValidKenneyCharacterId(cfg.characterId)
+              && credits >= requiredPointsForAvatarCharacter(cfg.characterId)))
+        && (!('coronaDorada' in cfg) || cfg.coronaDorada == false || credits >= 10000)
+        && (!('peanaDorada' in cfg) || cfg.peanaDorada == false || credits >= 10000);
+    }
+
     function isValidAvatarConfig(cfg) {
       return cfg is map
         && cfg.keys().hasAll(['genero', 'cabezaTipo', 'pielColor', 'peloId', 'peloColor', 'peloDegradadoColor', 'ojosTipo', 'ojosColor', 'cejasTipo', 'barbaTipo', 'bocaTipo', 'ropaId', 'ropaColor', 'pantalonId', 'pantalonColor', 'zapatillasId', 'zapatillasColor', 'accesoriosIds', 'fondoEscena', 'gestoEquipadoId'])
-        && cfg.keys().hasOnly(['genero', 'cabezaTipo', 'pielColor', 'peloId', 'peloColor', 'peloDegradadoColor', 'ojosTipo', 'ojosColor', 'cejasTipo', 'barbaTipo', 'bocaTipo', 'ropaId', 'ropaColor', 'pantalonId', 'pantalonColor', 'zapatillasId', 'zapatillasColor', 'accesoriosIds', 'fondoEscena', 'gestoEquipadoId', 'tipoCara', 'colorOjos', 'tipoOjos', 'cejas', 'tonoPiel', 'parteSuperior', 'parteInferior', 'zapatillas', 'accesorios', 'coloresSeleccionados'])
+        && cfg.keys().hasOnly(['characterId', 'coronaDorada', 'peanaDorada', 'genero', 'cabezaTipo', 'pielColor', 'peloId', 'peloColor', 'peloDegradadoColor', 'ojosTipo', 'ojosColor', 'cejasTipo', 'barbaTipo', 'bocaTipo', 'ropaId', 'ropaColor', 'pantalonId', 'pantalonColor', 'zapatillasId', 'zapatillasColor', 'accesoriosIds', 'fondoEscena', 'gestoEquipadoId', 'tipoCara', 'colorOjos', 'tipoOjos', 'cejas', 'tonoPiel', 'parteSuperior', 'parteInferior', 'zapatillas', 'accesorios', 'coloresSeleccionados'])
+        && (!('characterId' in cfg) || isValidKenneyCharacterId(cfg.characterId))
+        && (!('coronaDorada' in cfg) || cfg.coronaDorada is bool)
+        && (!('peanaDorada' in cfg) || cfg.peanaDorada is bool)
         && cfg.genero in ['chico', 'chica', 'neutro']
         && cfg.cabezaTipo in ['oval', 'round', 'square', 'chubby']
         && cfg.pielColor is string && cfg.pielColor.size() == 7
@@ -261,12 +306,14 @@ service cloud.firestore {
 
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll(['uid', 'name', 'faculty', 'credits', 'status', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'name', 'faculty', 'credits', 'careerStartAcademicYear', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'faculty', 'credits', 'careerStartAcademicYear', 'avatarCharacterId', 'coronaDorada', 'status', 'updatedAt'])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 120
         && data.credits is number && data.credits >= 0 && data.credits <= 100000
         && (!('careerStartAcademicYear' in data) || (data.careerStartAcademicYear is number && data.careerStartAcademicYear >= 1980 && data.careerStartAcademicYear <= 2100))
+        && (!('avatarCharacterId' in data) || isValidKenneyCharacterId(data.avatarCharacterId))
+        && (!('coronaDorada' in data) || data.coronaDorada is bool)
         && data.status in ['active', 'archived']
         && data.updatedAt is timestamp;
     }
@@ -838,6 +885,8 @@ service cloud.firestore {
           || isBootstrappedModerator()
         )
         && incoming().isBanned == false
+        && (!('credits' in incoming()) || incoming().credits == 0)
+        && (!('avatarConfig' in incoming()) || isAllowedAvatarConfigForCredits(incoming().avatarConfig, 0))
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -849,11 +898,15 @@ service cloud.firestore {
           (isOwner(userId)
             && incoming().role == existing().role
             && incoming().isBanned == existing().isBanned
+            && (!('credits' in incoming()) || incoming().credits <= existing().get('credits', 0) + 25)
+            && !incoming().diff(existing()).affectedKeys().hasAll(['credits', 'avatarConfig'])
+            && (!('avatarConfig' in incoming()) || isAllowedAvatarConfigForCredits(incoming().avatarConfig, existing().get('credits', 0)))
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'age', 'faculty', 'degree', 'barrio', 'photo', 'miiConfig', 'avatarConfig', 'careerStartAcademicYear', 'credits', 'favorites', 'enrolledSubjectIds', 'customExamDates', 'habits', 'onboardingCompleted', 'onboardingStep', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
           || (isOwner(userId)
             && incoming().role == existing().role
             && incoming().isBanned == existing().isBanned
             && incoming().credits <= existing().get('credits', 0)
+            && (!('avatarConfig' in incoming()) || isAllowedAvatarConfigForCredits(incoming().avatarConfig, existing().get('credits', 0)))
             && incoming().diff(existing()).affectedKeys().hasOnly(['credits', 'creditsManuallyAdjusted', 'avatarConfig', 'updatedAt']))
           || (isOwner(userId)
             && existing().role in ['client', 'student', 'business']
@@ -862,6 +915,7 @@ service cloud.firestore {
             && incoming().role in ['student', 'business']
             && (incoming().role != 'student' || existing().role == 'student' || isInstitutionalStudentEmail())
             && incoming().isBanned == existing().isBanned
+            && (!('avatarConfig' in incoming()) || isAllowedAvatarConfigForCredits(incoming().avatarConfig, existing().get('credits', 0)))
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'onboardingCompleted', 'onboardingStep', 'name', 'age', 'faculty', 'degree', 'barrio', 'careerStartAcademicYear', 'habits', 'avatarConfig', 'businessName', 'businessEmail', 'businessPhone', 'businessCategory', 'updatedAt']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'isBanned', 'credits', 'creditsManuallyAdjusted', 'updatedAt']))
@@ -1495,6 +1549,11 @@ service cloud.firestore {
         && isValidLeaderboardEntry(incoming())
         && incoming().uid == userId
         && incoming().status == 'active'
+        && (isModerator() || (
+          incoming().credits <= getAuthoritativeUserCredits(userId)
+          && (!('avatarCharacterId' in incoming()) || getAuthoritativeUserCredits(userId) >= requiredPointsForAvatarCharacter(incoming().avatarCharacterId))
+          && (!('coronaDorada' in incoming()) || incoming().coronaDorada == false || getAuthoritativeUserCredits(userId) >= 10000)
+        ))
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
         && isValidLeaderboardEntry(incoming())
@@ -1503,7 +1562,10 @@ service cloud.firestore {
         && (
           (isOwner(userId) && isNotBanned()
             && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'faculty', 'credits', 'careerStartAcademicYear', 'updatedAt']))
+            && incoming().credits <= getAuthoritativeUserCredits(userId)
+            && (!('avatarCharacterId' in incoming()) || getAuthoritativeUserCredits(userId) >= requiredPointsForAvatarCharacter(incoming().avatarCharacterId))
+            && (!('coronaDorada' in incoming()) || incoming().coronaDorada == false || getAuthoritativeUserCredits(userId) >= 10000)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'faculty', 'credits', 'careerStartAcademicYear', 'avatarCharacterId', 'coronaDorada', 'updatedAt']))
           || (isModerator()
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'credits', 'updatedAt']))
         );
@@ -1713,6 +1775,7 @@ service cloud.firestore {
           && isValidId(commentId)
           && isNotBanned()
           && isValidFiestaComment(incoming())
+          && (!('avatarConfig' in incoming()) || isAllowedAvatarConfigForCredits(incoming().avatarConfig, getAuthoritativeUserCredits(request.auth.uid)))
           && incoming().id == commentId
           && incoming().fiestaId == fiestaId
           && incoming().userId == request.auth.uid
@@ -1738,12 +1801,16 @@ service cloud.firestore {
         && isNotBanned()
         && isValidAvatarUsuario(incoming())
         && incoming().usuarioId == userId
+        && incoming().puntosUnilife <= getAuthoritativeUserCredits(userId)
+        && isAllowedAvatarConfigForCredits(incoming().avatarConfig, getAuthoritativeUserCredits(userId))
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
         && isOwner(userId)
         && isNotBanned()
         && isValidAvatarUsuario(incoming())
         && incoming().usuarioId == existing().usuarioId
+        && incoming().puntosUnilife <= getAuthoritativeUserCredits(userId)
+        && isAllowedAvatarConfigForCredits(incoming().avatarConfig, getAuthoritativeUserCredits(userId))
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['avatarConfig', 'puntosUnilife', 'updatedAt']);
       allow delete: if isValidId(userId) && (isOwner(userId) || isModerator());

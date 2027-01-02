@@ -7,6 +7,7 @@ import googlePayHandler from './api/payments/google-pay.ts';
 import createFiestaCheckoutHandler from './api/payments/stripe/create-fiesta-checkout.ts';
 import verifyFiestaCheckoutHandler from './api/payments/stripe/verify-fiesta-checkout.ts';
 import unlockGestureHandler from './api/avatar/desbloquear-gesto.ts';
+import equipAvatarHandler from './api/avatar/equipar.ts';
 import sendTopicPushHandler from './api/notifications/send-topic-push.ts';
 import confirmTicketPurchaseHandler from './api/fiestas/confirm-ticket-purchase.ts';
 import {
@@ -79,6 +80,10 @@ async function startServer() {
 
   app.post('/api/avatar/desbloquear-gesto', async (req: Request, res: Response) => {
     await unlockGestureHandler(req, res);
+  });
+
+  app.post('/api/avatar/equipar', async (req: Request, res: Response) => {
+    await equipAvatarHandler(req, res);
   });
 
   app.post('/api/notifications/send-topic-push', async (req: Request, res: Response) => {

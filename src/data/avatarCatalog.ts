@@ -2,6 +2,7 @@ import type {
   AvatarAccessoryId,
   AvatarBodyBase,
   AvatarBrowType,
+  AvatarCharacterId,
   AvatarConfig,
   AvatarEyeType,
   AvatarFacialHairType,
@@ -14,9 +15,183 @@ import type {
   AvatarPantsId,
   AvatarSceneTheme,
   AvatarShoesId,
+  KenneyAvatarCharacter,
 } from '../types/unilife';
 
+export const DEFAULT_AVATAR_CHARACTER_ID: AvatarCharacterId = 'character-male-a';
+export const GOLDEN_CROWN_REQUIRED_POINTS = 10000;
+export const GOLDEN_CROWN_LEVEL_NAME = 'Mito de Algeciras';
+
+const AVATAR_MODELS_BASE = '/models/avatares';
+
+function makeNormalCharacter(
+  id: AvatarCharacterId,
+  name: string,
+  shortLabel: string,
+  accentColor: string,
+  tagline: string
+): KenneyAvatarCharacter {
+  return {
+    id,
+    name,
+    shortLabel,
+    category: 'normal',
+    modelUrl: `${AVATAR_MODELS_BASE}/${id}.glb`,
+    previewUrl: `${AVATAR_MODELS_BASE}/previews/${id}.png`,
+    requiredPoints: 0,
+    requiredLevelName: 'Novato',
+    requiredLevelId: 'novato',
+    accentColor,
+    tagline,
+  };
+}
+
+export const KENNEY_AVATAR_CHARACTERS: KenneyAvatarCharacter[] = [
+  // 13 Normal characters — available from the start (0 pts)
+  makeNormalCharacter('character-male-a', 'Chico Campus A', 'Chico A', '#3B82F6', 'Estilo clásico del campus'),
+  makeNormalCharacter('character-male-b', 'Chico Campus B', 'Chico B', '#0EA5E9', 'Look relajado de facultad'),
+  makeNormalCharacter('character-male-c', 'Chico Campus C', 'Chico C', '#6366F1', 'Listo para apuntes y café'),
+  makeNormalCharacter('character-male-d', 'Chico Campus D', 'Chico D', '#8B5CF6', 'Vibra urbana en Algeciras'),
+  makeNormalCharacter('character-male-e', 'Chico Campus E', 'Chico E', '#14B8A6', 'Siempre al día en quedadas'),
+  makeNormalCharacter('character-male-f', 'Chico Campus F', 'Chico F', '#F59E0B', 'Energía de fiesta y biblioteca'),
+  makeNormalCharacter('character-male-g', 'Chico Campus G', 'Chico G', '#EC4899', 'Perfil creativo del grado'),
+  makeNormalCharacter('character-female-a', 'Chica Campus A', 'Chica A', '#EC4899', 'Estilo fresco universitario'),
+  makeNormalCharacter('character-female-b', 'Chica Campus B', 'Chica B', '#A855F7', 'Look moderno de campus'),
+  makeNormalCharacter('character-female-c', 'Chica Campus C', 'Chica C', '#F43F5E', 'Siempre lista para el plan'),
+  makeNormalCharacter('character-female-d', 'Chica Campus D', 'Chica D', '#06B6D4', 'Actitud positiva en clase'),
+  makeNormalCharacter('character-female-e', 'Chica Campus E', 'Chica E', '#10B981', 'Espíritu aventurero UCA'),
+  makeNormalCharacter('character-female-f', 'Chica Campus F', 'Chica F', '#6366F1', 'Estilo único en el ranking'),
+  // 4 Special characters — permanently unlocked by reputation level (points are NEVER spent)
+  {
+    id: 'character-robot',
+    name: 'Robot',
+    shortLabel: 'Robot',
+    category: 'especial',
+    modelUrl: `${AVATAR_MODELS_BASE}/character-robot.glb`,
+    previewUrl: `${AVATAR_MODELS_BASE}/previews/character-robot.png`,
+    requiredPoints: 1500,
+    requiredLevelName: 'Veterano',
+    requiredLevelId: 'veterano',
+    accentColor: '#38BDF8',
+    tagline: 'Especial · Ingeniería y tecnología futurista',
+  },
+  {
+    id: 'character-alien',
+    name: 'Alien',
+    shortLabel: 'Alien',
+    category: 'especial',
+    modelUrl: `${AVATAR_MODELS_BASE}/character-alien.glb`,
+    previewUrl: `${AVATAR_MODELS_BASE}/previews/character-alien.png`,
+    requiredPoints: 1500,
+    requiredLevelName: 'Veterano',
+    requiredLevelId: 'veterano',
+    accentColor: '#34D399',
+    tagline: 'Especial · De otro planeta en el campus',
+  },
+  {
+    id: 'character-knight',
+    name: 'Caballero',
+    shortLabel: 'Caballero',
+    category: 'especial',
+    modelUrl: `${AVATAR_MODELS_BASE}/character-knight.glb`,
+    previewUrl: `${AVATAR_MODELS_BASE}/previews/character-knight.png`,
+    requiredPoints: 3000,
+    requiredLevelName: 'Jefe de facultad',
+    requiredLevelId: 'jefe_facultad',
+    accentColor: '#A855F7',
+    tagline: 'Especial · Armadura de honor universitario',
+  },
+  {
+    id: 'character-zombie',
+    name: 'Zombi',
+    shortLabel: 'Zombi',
+    category: 'especial',
+    modelUrl: `${AVATAR_MODELS_BASE}/character-zombie.glb`,
+    previewUrl: `${AVATAR_MODELS_BASE}/previews/character-zombie.png`,
+    requiredPoints: 6000,
+    requiredLevelName: 'Leyenda',
+    requiredLevelId: 'leyenda',
+    accentColor: '#EC4899',
+    tagline: 'Especial · Superviviente oficial de exámenes finales',
+  },
+];
+
+export const NORMAL_AVATAR_CHARACTERS = KENNEY_AVATAR_CHARACTERS.filter(
+  (c) => c.category === 'normal'
+);
+
+export const SPECIAL_AVATAR_CHARACTERS = KENNEY_AVATAR_CHARACTERS.filter(
+  (c) => c.category === 'especial'
+);
+
+const ALLOWED_CHARACTER_ID_SET = new Set<string>(KENNEY_AVATAR_CHARACTERS.map((c) => c.id));
+
+export function isValidAvatarCharacterId(value: unknown): value is AvatarCharacterId {
+  return typeof value === 'string' && ALLOWED_CHARACTER_ID_SET.has(value);
+}
+
+export function getAvatarCharacterById(id?: string | null): KenneyAvatarCharacter {
+  if (id && ALLOWED_CHARACTER_ID_SET.has(id)) {
+    const found = KENNEY_AVATAR_CHARACTERS.find((c) => c.id === id);
+    if (found) return found;
+  }
+  return KENNEY_AVATAR_CHARACTERS[0];
+}
+
+export function getRequiredPointsForCharacter(id?: string | null): number {
+  return getAvatarCharacterById(id).requiredPoints;
+}
+
+export function isAvatarCharacterUnlocked(
+  characterId: string | null | undefined,
+  reputationPoints: number
+): boolean {
+  if (!isValidAvatarCharacterId(characterId)) return false;
+  const safePoints = Math.max(0, Math.round(Number(reputationPoints) || 0));
+  return safePoints >= getRequiredPointsForCharacter(characterId);
+}
+
+export function isGoldenCrownUnlocked(reputationPoints: number): boolean {
+  const safePoints = Math.max(0, Math.round(Number(reputationPoints) || 0));
+  return safePoints >= GOLDEN_CROWN_REQUIRED_POINTS;
+}
+
+export function getAvatarPreviewUrl(id?: string | null): string {
+  return getAvatarCharacterById(id).previewUrl;
+}
+
+export function resolveFallbackCharacterForUid(seed?: string | null): AvatarCharacterId {
+  if (!seed) return DEFAULT_AVATAR_CHARACTER_ID;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return NORMAL_AVATAR_CHARACTERS[hash % NORMAL_AVATAR_CHARACTERS.length].id;
+}
+
+export function sanitizeAvatarConfigForCredits(
+  raw: Partial<AvatarConfig> | null | undefined,
+  reputationPoints: number
+): AvatarConfig {
+  const normalized = normalizeAvatarConfig(raw);
+  const safePoints = Math.max(0, Math.round(Number(reputationPoints) || 0));
+  const candidateId = normalized.characterId || DEFAULT_AVATAR_CHARACTER_ID;
+  const safeCharacterId: AvatarCharacterId = isAvatarCharacterUnlocked(candidateId, safePoints)
+    ? candidateId
+    : DEFAULT_AVATAR_CHARACTER_ID;
+  const canUseGold = isGoldenCrownUnlocked(safePoints);
+  return syncAvatarConfigFields({
+    ...normalized,
+    characterId: safeCharacterId,
+    coronaDorada: canUseGold ? normalized.coronaDorada !== false : false,
+    peanaDorada: canUseGold ? normalized.peanaDorada !== false : false,
+  });
+}
+
 export const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
+  characterId: DEFAULT_AVATAR_CHARACTER_ID,
+  coronaDorada: false,
+  peanaDorada: false,
   genero: 'neutro',
   cabezaTipo: 'oval',
   pielColor: '#F6CAA8',
@@ -317,8 +492,14 @@ const isHex = (v: unknown): v is string =>
   typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
 
 export function syncAvatarConfigFields(cfg: AvatarConfig): AvatarConfig {
+  const safeCharId: AvatarCharacterId = isValidAvatarCharacterId(cfg.characterId)
+    ? cfg.characterId
+    : DEFAULT_AVATAR_CHARACTER_ID;
   return {
     ...cfg,
+    characterId: safeCharId,
+    coronaDorada: Boolean(cfg.coronaDorada),
+    peanaDorada: Boolean(cfg.peanaDorada),
     tipoCara: cfg.cabezaTipo,
     colorOjos: cfg.ojosColor,
     tipoOjos: cfg.ojosTipo,
@@ -384,7 +565,14 @@ export function normalizeAvatarConfig(
     ? rawHairGrad
     : peloColor;
 
+  const safeCharacterId: AvatarCharacterId = isValidAvatarCharacterId(raw.characterId)
+    ? raw.characterId
+    : DEFAULT_AVATAR_CHARACTER_ID;
+
   return syncAvatarConfigFields({
+    characterId: safeCharacterId,
+    coronaDorada: Boolean(raw.coronaDorada),
+    peanaDorada: Boolean(raw.peanaDorada),
     genero: AVATAR_BODY_BASES.some((b) => b.id === raw.genero)
       ? (raw.genero as AvatarBodyBase)
       : DEFAULT_AVATAR_CONFIG.genero,
@@ -441,9 +629,17 @@ export function normalizeAvatarConfig(
 }
 
 export function buildRandomAvatarConfig(
-  unlockedGestureIds: AvatarGestureId[] = FREE_AVATAR_GESTURE_IDS
+  unlockedGestureIds: AvatarGestureId[] = FREE_AVATAR_GESTURE_IDS,
+  reputationPoints = 0
 ): AvatarConfig {
   const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+  const unlockedCharacters = KENNEY_AVATAR_CHARACTERS.filter((c) =>
+    isAvatarCharacterUnlocked(c.id, reputationPoints)
+  );
+  const chosenChar = pick(
+    unlockedCharacters.length > 0 ? unlockedCharacters : NORMAL_AVATAR_CHARACTERS
+  );
+  const canUseGold = isGoldenCrownUnlocked(reputationPoints);
   const hairColor = pick(AVATAR_HAIR_COLORS).hex;
   const useGradient = Math.random() > 0.5;
   const gradientColor = useGradient ? pick(AVATAR_HAIR_COLORS).hex : hairColor;
@@ -468,6 +664,9 @@ export function buildRandomAvatarConfig(
     unlockedGestureIds.length > 0 ? unlockedGestureIds : FREE_AVATAR_GESTURE_IDS;
 
   return syncAvatarConfigFields({
+    characterId: chosenChar.id,
+    coronaDorada: canUseGold,
+    peanaDorada: canUseGold,
     genero: pick(AVATAR_BODY_BASES).id,
     cabezaTipo: pick(AVATAR_HEAD_TYPES).id,
     pielColor: pick(AVATAR_SKIN_TONES).hex,

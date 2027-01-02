@@ -52,7 +52,13 @@ import {
   SEEDED_ITEM_IDS,
 } from '../lib/ranks';
 import { triggerTopicPushNotification } from '../lib/pushNotifications';
-import { DEFAULT_AVATAR_CONFIG, normalizeAvatarConfig } from '../data/avatarCatalog';
+import {
+  DEFAULT_AVATAR_CONFIG,
+  isAvatarCharacterUnlocked,
+  isGoldenCrownUnlocked,
+  normalizeAvatarConfig,
+  sanitizeAvatarConfigForCredits,
+} from '../data/avatarCatalog';
 import type {
   AcademicAlert,
   AcademicAlertType,
@@ -512,6 +518,10 @@ export async function syncLeaderboardEntryFromProfile(profile: Partial<UserProfi
         ? clampAcademicYear(profile.careerStartAcademicYear)
         : undefined;
 
+    const safeAvatar = profile.avatarConfig
+      ? sanitizeAvatarConfigForCredits(profile.avatarConfig, safeCredits)
+      : null;
+
     const lbRef = doc(db, 'leaderboard', profile.uid);
     const existingSnap = await getDoc(lbRef);
 
@@ -526,6 +536,10 @@ export async function syncLeaderboardEntryFromProfile(profile: Partial<UserProfi
         };
         if (typeof validCareerYear === 'number') {
           patch.careerStartAcademicYear = validCareerYear;
+        }
+        if (safeAvatar?.characterId) {
+          patch.avatarCharacterId = safeAvatar.characterId;
+          patch.coronaDorada = Boolean(safeAvatar.coronaDorada && isGoldenCrownUnlocked(safeCredits));
         }
         await updateDoc(lbRef, patch);
       } else {
@@ -549,6 +563,10 @@ export async function syncLeaderboardEntryFromProfile(profile: Partial<UserProfi
     };
     if (typeof validCareerYear === 'number') {
       entry.careerStartAcademicYear = validCareerYear;
+    }
+    if (safeAvatar?.characterId) {
+      entry.avatarCharacterId = safeAvatar.characterId;
+      entry.coronaDorada = Boolean(safeAvatar.coronaDorada && isGoldenCrownUnlocked(safeCredits));
     }
     await setDoc(lbRef, entry);
   } catch {
@@ -661,14 +679,18 @@ export async function completeProfileOnboarding(
       };
     }
     if (payload.avatarConfig) {
-      patch.avatarConfig = normalizeAvatarConfig(payload.avatarConfig);
+      const currentCredits = Math.max(0, Math.round(Number(currentData?.credits) || 0));
+      const safeAvatar = sanitizeAvatarConfigForCredits(payload.avatarConfig, currentCredits);
+      patch.avatarConfig = safeAvatar;
     }
     await updateDoc(userRef, patch);
     if (payload.avatarConfig) {
+      const currentCredits = Math.max(0, Math.round(Number(currentData?.credits) || 0));
+      const safeAvatar = sanitizeAvatarConfigForCredits(payload.avatarConfig, currentCredits);
       await setDoc(doc(db, 'avatars', uid), {
         usuarioId: uid,
-        avatarConfig: normalizeAvatarConfig(payload.avatarConfig),
-        puntosUnilife: Math.max(0, Math.round(Number(currentData?.credits) || 0)),
+        avatarConfig: safeAvatar,
+        puntosUnilife: currentCredits,
         updatedAt: serverTimestamp(),
       });
     }
@@ -5714,8 +5736,70 @@ export async function saveUserAvatarConfig(
   rawConfig: AvatarConfig,
   puntosUnilife: number
 ): Promise<AvatarConfig> {
-  const cleanConfig = normalizeAvatarConfig(rawConfig);
+  const normalized = normalizeAvatarConfig(rawConfig);
   const safePoints = Math.min(100000, Math.max(0, Math.round(Number(puntosUnilife) || 0)));
+
+  // Client-side guard before server/Firestore validation
+  if (!isAvatarCharacterUnlocked(normalized.characterId, safePoints)) {
+    throw new Error('Ese personaje está bloqueado para tu nivel de reputación actual.');
+  }
+  if ((normalized.coronaDorada || normalized.peanaDorada) && !isGoldenCrownUnlocked(safePoints)) {
+    throw new Error('La corona dorada y peana dorada se desbloquean en el nivel Mito de Algeciras (10.000 pts).');
+  }
+
+  const cleanConfig = sanitizeAvatarConfigForCredits(normalized, safePoints);
+
+  // Authoritative server validation (/api/avatar/equipar)
+  const currentUser = auth.currentUser;
+  if (currentUser && currentUser.uid === uid) {
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/avatar/equipar', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          characterId: cleanConfig.characterId,
+          coronaDorada: Boolean(cleanConfig.coronaDorada),
+          peanaDorada: Boolean(cleanConfig.peanaDorada),
+          avatarConfig: cleanConfig,
+        }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+        code?: string;
+        avatarConfig?: Partial<AvatarConfig>;
+      } | null;
+
+      if (res.ok && payload?.success) {
+        return normalizeAvatarConfig(payload.avatarConfig || cleanConfig);
+      }
+
+      // Hard reject security/authorization denials — never fall back to client write!
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        throw new Error(
+          payload?.error || 'El servidor ha rechazado este avatar por nivel insuficiente.'
+        );
+      }
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message.includes('bloqueado') ||
+          err.message.includes('rechazado') ||
+          err.message.includes('nivel') ||
+          err.message.includes('suspendida') ||
+          err.message.includes('no válido'))
+      ) {
+        throw err;
+      }
+      // Network/API unavailable (e.g. static preview): fall through to Firestore Rules-protected write
+    }
+  }
+
   try {
     await setDoc(doc(db, 'avatars', uid), {
       usuarioId: uid,
@@ -5732,7 +5816,16 @@ export async function saveUserAvatarConfig(
       updatedAt: serverTimestamp(),
     });
   } catch {
-    // Non-fatal: avatars/{uid} is authoritative; ignore legacy users/{uid} profile validation edge cases
+    // Non-fatal: avatars/{uid} is authoritative; Firestore rules still validate both
+  }
+  try {
+    await updateDoc(doc(db, 'leaderboard', uid), {
+      avatarCharacterId: cleanConfig.characterId,
+      coronaDorada: Boolean(cleanConfig.coronaDorada && isGoldenCrownUnlocked(safePoints)),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal if user has no leaderboard entry yet
   }
   return cleanConfig;
 }

@@ -12,6 +12,7 @@ import type {
   HousingListing,
   LocalSpot,
   Meetup,
+  ReputationLevelId,
   StudyNote,
   SubjectReview,
   TutorOffer,
@@ -184,41 +185,123 @@ export const CREDIT_REWARDS = {
   tutor: 20,
 } as const;
 
-export interface ActivityRankInfo {
-  title: 'Novato de 1º' | 'Veterano de Biblioteca' | 'RRPP del Campus';
-  credits: number;
-  nextTitle: string | null;
-  nextThreshold: number | null;
+export interface ReputationLevelDef {
+  id: ReputationLevelId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  title: 'Novato' | 'Veterano' | 'Jefe de facultad' | 'Leyenda' | 'Mito de Algeciras';
+  minCredits: number;
+  unlockSummary: string;
   colorClass: string;
+  badgeBgClass: string;
+  accentHex: string;
+}
+
+export const REPUTATION_LEVELS: ReputationLevelDef[] = [
+  {
+    id: 'novato',
+    tier: 1,
+    title: 'Novato',
+    minCredits: 0,
+    unlockSummary: '13 personajes base disponibles',
+    colorClass: 'text-emerald-600 dark:text-emerald-400',
+    badgeBgClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/35',
+    accentHex: '#10B981',
+  },
+  {
+    id: 'veterano',
+    tier: 2,
+    title: 'Veterano',
+    minCredits: 1500,
+    unlockSummary: 'Robot y Alien',
+    colorClass: 'text-sky-600 dark:text-sky-400',
+    badgeBgClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-400/35',
+    accentHex: '#38BDF8',
+  },
+  {
+    id: 'jefe_facultad',
+    tier: 3,
+    title: 'Jefe de facultad',
+    minCredits: 3000,
+    unlockSummary: 'Caballero',
+    colorClass: 'text-violet-600 dark:text-violet-400',
+    badgeBgClass: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/35',
+    accentHex: '#A855F7',
+  },
+  {
+    id: 'leyenda',
+    tier: 4,
+    title: 'Leyenda',
+    minCredits: 6000,
+    unlockSummary: 'Zombi',
+    colorClass: 'text-fuchsia-600 dark:text-fuchsia-400',
+    badgeBgClass: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-400/35',
+    accentHex: '#EC4899',
+  },
+  {
+    id: 'mito_algeciras',
+    tier: 5,
+    title: 'Mito de Algeciras',
+    minCredits: 10000,
+    unlockSummary: 'Corona dorada y peana dorada para cualquier personaje',
+    colorClass: 'text-amber-600 dark:text-amber-400',
+    badgeBgClass: 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-400/45',
+    accentHex: '#F59E0B',
+  },
+];
+
+export interface ActivityRankInfo {
+  id: ReputationLevelId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  title: ReputationLevelDef['title'];
+  credits: number;
+  currentFloor: number;
+  nextTitle: ReputationLevelDef['title'] | null;
+  nextThreshold: number | null;
+  nextUnlockSummary: string | null;
+  pointsToNext: number;
+  progressPct: number;
+  hasGoldenCrown: boolean;
+  colorClass: string;
+  badgeBgClass: string;
+  accentHex: string;
+}
+
+export function getReputationLevelInfo(credits: number): ActivityRankInfo {
+  const safeCredits = Math.max(0, Math.round(Number(credits) || 0));
+  let currentIdx = 0;
+  for (let i = REPUTATION_LEVELS.length - 1; i >= 0; i--) {
+    if (safeCredits >= REPUTATION_LEVELS[i].minCredits) {
+      currentIdx = i;
+      break;
+    }
+  }
+  const current = REPUTATION_LEVELS[currentIdx];
+  const next = REPUTATION_LEVELS[currentIdx + 1] || null;
+  const span = next ? Math.max(1, next.minCredits - current.minCredits) : 1;
+  const progressPct = next
+    ? Math.min(100, Math.max(0, Math.round(((safeCredits - current.minCredits) / span) * 100)))
+    : 100;
+
+  return {
+    id: current.id,
+    tier: current.tier,
+    title: current.title,
+    credits: safeCredits,
+    currentFloor: current.minCredits,
+    nextTitle: next ? next.title : null,
+    nextThreshold: next ? next.minCredits : null,
+    nextUnlockSummary: next ? next.unlockSummary : null,
+    pointsToNext: next ? Math.max(0, next.minCredits - safeCredits) : 0,
+    progressPct,
+    hasGoldenCrown: safeCredits >= 10000,
+    colorClass: current.colorClass,
+    badgeBgClass: current.badgeBgClass,
+    accentHex: current.accentHex,
+  };
 }
 
 export function getActivityRankInfo(credits: number): ActivityRankInfo {
-  const safeCredits = Math.max(0, Math.round(credits || 0));
-  if (safeCredits >= 140) {
-    return {
-      title: 'RRPP del Campus',
-      credits: safeCredits,
-      nextTitle: null,
-      nextThreshold: null,
-      colorClass: 'text-amber-600',
-    };
-  }
-  if (safeCredits >= 50) {
-    return {
-      title: 'Veterano de Biblioteca',
-      credits: safeCredits,
-      nextTitle: 'RRPP del Campus',
-      nextThreshold: 140,
-      colorClass: 'text-[#2563EB]',
-    };
-  }
-  return {
-    title: 'Novato de 1º',
-    credits: safeCredits,
-    nextTitle: 'Veterano de Biblioteca',
-    nextThreshold: 50,
-    colorClass: 'text-emerald-600',
-  };
+  return getReputationLevelInfo(credits);
 }
 
 export const SEEDED_ITEM_IDS = new Set<string>([
@@ -317,17 +400,14 @@ export function resolveRealUserCredits(params: {
     activityCredits,
     ticketPurchaseCredits = 0,
     totalPenaltiesDeducted,
-    gesturesSpent = 0,
     creditsManuallyAdjusted,
   } = params;
   const safeActivity = Math.max(0, Math.round(activityCredits || 0));
   const safeTickets = Math.max(0, Math.round(ticketPurchaseCredits || 0));
   const safeDeducted = Math.max(0, Math.round(totalPenaltiesDeducted || 0));
-  const safeSpent = Math.max(0, Math.round(gesturesSpent || 0));
 
-  // Derive strictly from persisted active non-seed items + confirmed ticket purchases
-  // minus penalties and unlocked gestures (no create -> delete farming).
-  const derivedBalance = Math.max(0, safeActivity + safeTickets - safeDeducted - safeSpent);
+  // Points are pure reputation and are never spent on avatars or unlocks.
+  const derivedBalance = Math.max(0, safeActivity + safeTickets - safeDeducted);
 
   if (creditsManuallyAdjusted && typeof storedCredits === 'number') {
     const safeStored = Math.max(0, Math.round(storedCredits));
